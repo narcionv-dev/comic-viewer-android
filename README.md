@@ -20,7 +20,7 @@ Pickle 앱 없이 단독으로 실행되고, `main`에 푸시할 때마다 GitHu
 
 | 파트 | 담당 | 내용 |
 | --- | --- | --- |
-| 프로젝트 초기 세팅, `core/`, `.github/workflows/build-apk.yml` | 까비 | 앱 골격, 이미지 추출기, Referer 이미지 로더, 다음 화 프리로드, 이어보기 위치 저장, APK 자동 빌드 |
+| 프로젝트 초기 세팅, `core/`, `.github/workflows/build-apk.yml` | 까비 | 앱 골격, 이미지 추출기, Referer 이미지 로더, 다음 화 프리로드, 이어보기 위치 저장, 즐겨찾기·보관함 저장소, 반반모드 분할 계산, 소형 이미지 필터, APK 자동 빌드 |
 | `ui/` | 까바 | 세로 웹툰/가로 1·2장 뷰어, 90도 회전, 상·하단 바 숨김, 즐겨찾기·최근기록·보관함 화면, 테마·아이콘 |
 
 `core/`는 ui와 무관하게 동작하므로, ui 작업 중에도 빌드는 계속 초록이어야 합니다.
@@ -36,7 +36,10 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── ComicExtractor.kt        페이지 HTML → 제목·이미지 목록·이전/다음 화 추출
 │   ├── ComicRepository.kt       ui가 코어를 부르는 통로 (suspend, Result)
 │   ├── NextChapterPreloader.kt  다음 화 이미지를 Coil 캐시에 미리 받아 둠
-│   └── ReaderPositionStore.kt   화별 이어보기 위치 + 최근 기록 (DataStore)
+│   ├── ReaderPositionStore.kt   화별 이어보기 위치 + 최근 기록 (DataStore)
+│   ├── FavoritesStore.kt        즐겨찾기 + 보관함/완독 여부 (DataStore)
+│   ├── HalfSplitHelper.kt       반반모드: 양면 스캔 이미지 → 좌/우 가상 페이지
+│   └── ImageFilter.kt           아이콘·배너 주소와 110px 미만 소형 이미지 걸러 내기
 └── ui/
     ├── ReaderUiState.kt         화면이 그릴 상태
     ├── ReaderViewModel.kt       상태·동작 (열기/이전화/다음화/위치 저장)
@@ -67,6 +70,30 @@ val pos = positionStore.load(chapter.url)    // Position(index, total, updatedAt
 positionStore.save(chapter.url, index = 12, total = 40)
 positionStore.remember(chapter.url, chapter.title, 12, 40)  // 최근 기록에 남기기
 positionStore.recent()                        // 최근 기록 목록
+
+// 즐겨찾기 · 보관함 (DataStore, 앱을 껐다 켜도 유지)
+val favorites = FavoritesStore(context)
+favorites.toggleFavorite(chapter.url, chapter.title)  // true = 방금 담음, false = 방금 뺌
+favorites.favorites()                                 // List<Favorite>(url, title, addedAt) 최근 담은 순
+favorites.saveToLibrary(chapter.url, chapter.title)   // 보관함에 담기
+favorites.touchLibrary(chapter.url, chapter.title)    // 읽던 작품으로 올리기(lastReadAt 갱신)
+favorites.markFinished(chapter.url)                   // 완독 → 보관함 완독 칸으로
+favorites.library(finished = null)                    // 전체 / true 완독만 / false 읽는 중만
+// 화면 구독: favorites.favoritesFlow, favorites.libraryFlow (값이 바뀌면 자동 갱신)
+
+// 반반모드 — 양면 스캔 이미지만 좌/우 두 페이지로 나눈다
+val sizes: List<ImageSize?> = ...   // 이미지 번호 순서대로, 모르면 null
+val pages = HalfSplitHelper.pages(chapter.pageCount, sizes, order = HalfOrder.LR) // LR=한국, RL=일본
+pages[pageIdx].imgIdx               // 원본 이미지 번호
+pages[pageIdx].side                 // HalfSide.LEFT / RIGHT / FULL
+HalfSplitHelper.pageForImage(pages, imgIdx)  // 세로 보기에서 보던 곳으로 맞출 페이지
+HalfSplitHelper.pageCount(chapter.pageCount, sizes)  // 가상 페이지 수
+
+// 소형 이미지·아이콘 필터
+ImageFilter.isSkippedUrl(url)       // 로고·배너·아이콘·1x1 픽셀 (추출기와 같은 규칙)
+ImageFilter.isSkippedFileName(url)  // 파일 이름만 보기(쿼리의 logo 때문에 멀쩡한 이미지가 빠지지 않게)
+ImageFilter.isTooSmall(600, 80)     // 한 변이라도 110px 미만인지 (기준은 minSize로 변경)
+ImageFilter.filterImages(chapter.images, sizes)  // 목록에서 한 번에 걸러 내기
 ```
 
 `ReaderViewModel`이 위 코어를 이미 연결해 두었으므로, ui는 뷰모델만 쓰면 됩니다.
@@ -81,12 +108,23 @@ positionStore.recent()                        // 최근 기록 목록
 - 페이지 자체가 이미지 주소인 경우, `og:image`만 있는 경우
 - EUC-KR 등 charset이 다른 페이지도 헤더/meta 태그를 보고 디코딩
 
+## 코어에만 있는 계산 (ui가 그대로 쓰면 됨)
+
+- **반반모드** `HalfSplitHelper` — 가로가 세로의 1.15배를 넘는 양면 스캔 이미지만 `HalfPage(imgIdx, side)` 두 장으로 나눈다.
+  세로 웹툰과 크기를 아직 모르는 이미지는 `FULL` 한 장. `HalfOrder.LR`(한국 만화, 기본) / `HalfOrder.RL`(일본 만화).
+  안드로이드 API를 쓰지 않는 순수 함수라 단위 테스트(`HalfSplitHelperTest`)로 계산을 고정해 두었다.
+- **소형 이미지 필터** `ImageFilter` — 추출기와 같은 `SKIP_PATTERNS`(로고·아이콘·배너·1x1 픽셀)와
+  110px(`MIN_SIZE_PX`) 미만 이미지를 거른다. 크기는 받아 봐야 알 수 있으므로 크기를 모르면(`null`) 숨기지 않는다.
+- **즐겨찾기·보관함** `FavoritesStore` — 이어보기(`ReaderPositionStore`)와 별도 DataStore(`comic_favorites`)에
+  즐겨찾기(주소·제목·담은 시각)와 보관함(마지막 읽은 시각·완독 여부)을 저장한다. 같은 작품은 중복으로 쌓이지 않고,
+  각각 200개까지 남긴다. 화면은 `favoritesFlow` / `libraryFlow`를 구독하면 된다.
+
 ## 로컬 빌드
 
 Android Studio(최신)에서 이 폴더를 열고 Run. 또는 JDK 17 + Android SDK 35가 있는 환경에서:
 
 ```
-gradle testDebugUnitTest   # 코어 추출 로직 테스트
+gradle testDebugUnitTest   # 코어 테스트(추출·반반모드 분할·소형 이미지 필터)
 gradle assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -95,6 +133,6 @@ Android Studio의 Gradle을 쓰면 됩니다. CI도 `gradle/actions/setup-gradle
 
 ## 협업 규칙
 
-- `core/`(추출·프리로드·이어보기)는 까비, `ui/`는 까바가 맡습니다. 서로의 폴더는 필요한 부분만 건드립니다.
+- `core/`(추출·프리로드·이어보기·반반모드·즐겨찾기)는 까비, `ui/`는 까바가 맡습니다. 서로의 폴더는 필요한 부분만 건드립니다.
 - ui 작업은 `ui-<작업명>` 브랜치에 올리고 Pull Request로 합칩니다. `main`은 항상 빌드가 초록인 상태로 둡니다.
 - 모델(`ComicChapter`, `ComicImage`)이나 뷰모델 API를 바꿔야 하면 PR 설명에 적어 주세요. 양쪽 화면이 같이 깨질 수 있습니다.
