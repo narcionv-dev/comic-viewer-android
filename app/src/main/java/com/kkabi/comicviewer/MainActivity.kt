@@ -3,21 +3,20 @@ package com.kkabi.comicviewer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import com.kkabi.comicviewer.ui.basic.BasicReaderScreen
+import androidx.activity.enableEdgeToEdge
+import com.kkabi.comicviewer.ui.ComicViewerApp
 
 /**
- * 앱 진입점. 화면은 ui 파트의 [BasicReaderScreen]이 그린다.
- * ui 파트가 새 루트 화면을 만들면 setContent 안만 바꾸면 된다.
+ * 앱 진입점. 실제 화면은 ui 파트의 [ComicViewerApp]이 그린다.
+ * 테마·언어·화면 전환은 모두 그 안에서 [com.kkabi.comicviewer.ui.ReaderViewModel] 설정을 따라간다.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 상태바·내비게이션 바 뒤까지 그림을 채우고, 여백은 각 화면이 직접 잡는다.
+        enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                BasicReaderScreen()
-            }
+            ComicViewerApp()
         }
     }
 }

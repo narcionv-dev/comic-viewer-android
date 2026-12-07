@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 홈 화면과 뷰어 안의 문장은 ui/i18n/Strings.kt에 있고(앱 안에서 한국어/English 전환),
+         여기에는 시스템이 읽는 이름만 둔다. -->
     <string name="app_name">만화 뷰어</string>
 </resources>
