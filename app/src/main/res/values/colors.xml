@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 앱 아이콘·창 배경에 쓰는 잉크빛 색. Compose 테마(ui/theme/Color.kt)와 같은 값. -->
+    <color name="ink_950">#FF0B0B10</color>
+    <color name="ic_launcher_background">#FF14131A</color>
+</resources>
