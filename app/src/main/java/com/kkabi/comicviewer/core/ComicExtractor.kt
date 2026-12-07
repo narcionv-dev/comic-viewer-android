@@ -1,0 +1,338 @@
+package com.kkabi.comicviewer.core
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import java.io.IOException
+import java.nio.charset.Charset
+import java.util.concurrent.TimeUnit
+
+/** 페이지를 열거나 이미지를 찾지 못했을 때 던진다. message는 사용자에게 그대로 보여 줄 수 있는 문장이다. */
+class ComicExtractException(message: String) : Exception(message)
+
+/** [ComicExtractor.parsePage]의 결과. 이미지 주소는 모두 절대 주소다. */
+data class ParsedPage(
+    val title: String,
+    val images: List<String>,
+    val prevUrl: String?,
+    val nextUrl: String?
+)
+
+/**
+ * 웹 만화 페이지 하나를 열어 제목·이미지 목록·이전화/다음화 주소를 뽑아낸다.
+ *
+ * 기존 미니앱(`mini-apps/web-comic-viewer/app.py`)의 추출 로직을 안드로이드로 옮긴 것으로,
+ * - 일반 `<img>` 태그(지연 로딩 속성 포함)
+ * - 스크립트에 이미지 목록을 심어 두는 뷰어(`const urls = "...", folder, folder2, parentId, id`)
+ * 두 가지 방식을 모두 처리한다.
+ */
+class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
+
+    /** [rawUrl]을 열어 [ComicChapter]를 만든다. 네트워크 작업이므로 IO 스레드에서 호출한다. */
+    fun extract(rawUrl: String): ComicChapter {
+        val url = normalizeUrl(rawUrl)
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
+            .build()
+
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: IOException) {
+            throw ComicExtractException("페이지를 열지 못했어요: ${e.message}")
+        }
+
+        response.use { resp ->
+            if (!resp.isSuccessful) {
+                throw ComicExtractException("페이지를 열지 못했어요 (HTTP ${resp.code})")
+            }
+            val finalUrl = resp.request.url.toString()
+            val contentType = resp.header("Content-Type").orEmpty()
+
+            // 주소 자체가 이미지인 경우
+            if (contentType.startsWith("image/", ignoreCase = true)) {
+                return ComicChapter(
+                    title = "이미지 보기",
+                    url = finalUrl,
+                    images = listOf(ComicImage(finalUrl, finalUrl))
+                )
+            }
+
+            val body = resp.body ?: throw ComicExtractException("페이지 내용을 읽지 못했어요.")
+            val bytes = try {
+                body.bytes()
+            } catch (e: IOException) {
+                throw ComicExtractException("페이지 내용을 읽지 못했어요: ${e.message}")
+            }
+            if (bytes.size > MAX_HTML_BYTES) {
+                throw ComicExtractException("페이지가 너무 커서 열지 못했어요.")
+            }
+
+            val html = decode(bytes, body.contentType())
+            val dns = if (scriptUrlList(html) != null) resolveViewerDns(finalUrl) else DEFAULT_DNS1 to DEFAULT_DNS2
+            val parsed = parsePage(html, finalUrl, dns.first, dns.second)
+
+            if (parsed.images.isEmpty()) {
+                throw ComicExtractException("이 페이지에서 불러올 수 있는 이미지를 찾지 못했어요.")
+            }
+
+            return ComicChapter(
+                title = parsed.title,
+                url = finalUrl,
+                prevUrl = parsed.prevUrl,
+                nextUrl = parsed.nextUrl,
+                images = parsed.images.map { ComicImage(it, finalUrl) }
+            )
+        }
+    }
+
+    companion object {
+        /** 사이트들이 모바일 브라우저가 아니면 다른 페이지를 주는 경우가 많아 모바일 UA를 쓴다. */
+        const val UA =
+            "Mozilla/5.0 (Linux; Android 14; SM-S928N) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/126.0.0.0 Mobile Safari/537.36"
+
+        const val DEFAULT_DNS1 = "https://www.11angle.net"
+        const val DEFAULT_DNS2 = "https://www.pl3040.com"
+
+        private const val MAX_HTML_BYTES = 2 * 1024 * 1024
+        private const val MAX_IMAGES = 120
+
+        /** 광고·아이콘·로고처럼 만화 이미지가 아닌 것들을 거른다. */
+        val SKIP_PATTERNS = Regex(
+            "(favicon|logo|avatar|profile|emoji|emoticon|sticker|badge|button|arrow|spinner|loading|" +
+                "banner|adserver|doubleclick|googlesyndication|1x1|pixel|blank\\.gif|spacer|\\.svg(\\?|$))",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val IMG_ATTRS = listOf("data-original", "data-lazy-src", "data-src", "data-url", "src")
+
+        private val URLS_RE = Regex("""\bconst\s+urls\s*=\s*["']([^"']+)["']""")
+        private val META_CHARSET = Regex("""charset\s*=\s*["']?([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
+        private val WHITESPACE = Regex("""\s+""")
+
+        private val DETAIL_PREV = Regex(
+            """<a[^>]*class="[^"]*\bmDetailRouteSwitch\b[^"]*\bprev\b[^"]*"[^>]*data-id="([^"]*)"""",
+            RegexOption.IGNORE_CASE
+        )
+        private val DETAIL_PREV_REVERSED = Regex(
+            """<a[^>]*data-id="([^"]*)"[^>]*class="[^"]*\bmDetailRouteSwitch\b[^"]*\bprev\b[^"]*"""",
+            RegexOption.IGNORE_CASE
+        )
+        private val DETAIL_NEXT = Regex(
+            """<a[^>]*class="[^"]*\bmDetailRouteSwitch\b[^"]*\bnext\b[^"]*"[^>]*data-id="([^"]*)"""",
+            RegexOption.IGNORE_CASE
+        )
+        private val DETAIL_NEXT_REVERSED = Regex(
+            """<a[^>]*data-id="([^"]*)"[^>]*class="[^"]*\bmDetailRouteSwitch\b[^"]*\bnext\b[^"]*"""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val PREV_LABELS = setOf("이전화", "이전 화", "이전", "prev", "previous")
+        private val NEXT_LABELS = setOf("다음화", "다음 화", "다음", "next")
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+        /** 사용자가 넣은 주소를 정리한다. 스킴이 없으면 https로 붙인다. */
+        fun normalizeUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) throw ComicExtractException("인터넷 주소를 입력해 주세요.")
+            val withScheme =
+                if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
+                else "https://$trimmed"
+            val parsed = withScheme.toHttpUrlOrNull()
+                ?: throw ComicExtractException("인터넷 주소를 확인해 주세요: $raw")
+            return parsed.toString()
+        }
+
+        /** 상대 주소를 [base] 기준 절대 주소로 바꾼다. http(s)가 아니면 null. */
+        fun absoluteUrl(base: String, ref: String): String? {
+            val trimmed = ref.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) return null
+            val baseUrl = base.toHttpUrlOrNull() ?: return null
+            return baseUrl.resolve(trimmed)?.toString()
+        }
+
+        /**
+         * HTML만으로 제목·이미지·이전/다음 주소를 뽑는다. 네트워크를 타지 않아 단위 테스트에서 그대로 쓴다.
+         * [dns1], [dns2]는 스크립트형 뷰어가 이미지 서버로 쓰는 주소다(config.js에서 읽어 온 값).
+         */
+        fun parsePage(
+            html: String,
+            finalUrl: String,
+            dns1: String = DEFAULT_DNS1,
+            dns2: String = DEFAULT_DNS2
+        ): ParsedPage {
+            val doc = Jsoup.parse(html, finalUrl)
+            var title = doc.title().replace(WHITESPACE, " ").trim().ifEmpty { finalUrl }
+
+            val seen = LinkedHashSet<String>()
+            val candidates = ArrayList<String>()
+
+            fun addAbsolute(abs: String) {
+                if (candidates.size >= MAX_IMAGES) return
+                if (!abs.startsWith("http://", true) && !abs.startsWith("https://", true)) return
+                if (SKIP_PATTERNS.containsMatchIn(abs)) return
+                if (seen.add(abs)) candidates.add(abs)
+            }
+
+            // 1) 스크립트에 이미지 목록을 심어 두는 뷰어
+            val urlsMatch = scriptUrlList(html)
+            if (urlsMatch != null) {
+                val toonTitle = jsVar(html, "toonTitle")
+                if (toonTitle.isNotBlank()) title = toonTitle
+
+                val folder = jsVar(html, "folder")
+                val folder2 = jsVar(html, "folder2")
+                val parentId = jsVar(html, "parentId")
+                val episodeId = jsVar(html, "id")
+
+                for (item in urlsMatch.split(",")) {
+                    val name = item.trim()
+                    if (name.isEmpty()) continue
+                    val abs = when {
+                        folder2.isNotEmpty() ->
+                            "$dns2/kr/${folder2.substringBefore("/")}/$parentId/$episodeId/${name.substringAfterLast("/")}"
+                        folder.isNotEmpty() ->
+                            "$dns1/image_pst-123/$folder/$parentId/$name"
+                        else ->
+                            "$dns1/toon_pst-123/$name"
+                    }
+                    if (candidates.size < MAX_IMAGES && seen.add(abs)) candidates.add(abs)
+                }
+            }
+
+            // 2) 일반 <img> 태그 (지연 로딩 속성을 먼저 본다)
+            for (el in doc.select("img")) {
+                if (candidates.size >= MAX_IMAGES) break
+                val src = firstImageUrl(el) ?: continue
+                val abs = absoluteUrl(finalUrl, src) ?: continue
+                addAbsolute(abs)
+            }
+
+            // 3) 이미지가 하나도 없으면 og:image / twitter:image로 한 번 더 시도
+            if (candidates.isEmpty()) {
+                val og = doc.select("meta").firstOrNull {
+                    it.attr("property").equals("og:image", true) || it.attr("name").equals("og:image", true) ||
+                        it.attr("name").equals("twitter:image", true)
+                }?.attr("content")
+                if (!og.isNullOrBlank()) {
+                    val abs = absoluteUrl(finalUrl, og)
+                    if (abs != null) addAbsolute(abs)
+                }
+            }
+
+            // 4) 이전화 / 다음화
+            var prevUrl: String? = null
+            var nextUrl: String? = null
+
+            if (urlsMatch != null) {
+                val parentId = jsVar(html, "parentId")
+                if (parentId.isNotEmpty()) {
+                    detailId(DETAIL_PREV, DETAIL_PREV_REVERSED, html)?.let { id ->
+                        prevUrl = absoluteUrl(finalUrl, "/detail/$parentId/$id")
+                    }
+                    detailId(DETAIL_NEXT, DETAIL_NEXT_REVERSED, html)?.let { id ->
+                        nextUrl = absoluteUrl(finalUrl, "/detail/$parentId/$id")
+                    }
+                }
+            }
+
+            if (prevUrl == null || nextUrl == null) {
+                for (a in doc.select("a[href]")) {
+                    if (prevUrl != null && nextUrl != null) break
+                    val href = a.attr("href")
+                    if (href.isBlank() || href.startsWith("javascript:", true) || href.startsWith("#")) continue
+                    val abs = absoluteUrl(finalUrl, href) ?: continue
+                    val rels = a.attr("rel").lowercase().split(Regex("""\s+""")).toSet()
+                    val label = a.text().trim().lowercase()
+                    if (prevUrl == null && ("prev" in rels || label in PREV_LABELS)) {
+                        prevUrl = abs
+                    } else if (nextUrl == null && ("next" in rels || label in NEXT_LABELS)) {
+                        nextUrl = abs
+                    }
+                }
+            }
+
+            return ParsedPage(
+                title = title.take(80),
+                images = candidates,
+                prevUrl = prevUrl,
+                nextUrl = nextUrl
+            )
+        }
+
+        private fun scriptUrlList(html: String): String? = URLS_RE.find(html)?.groupValues?.get(1)
+
+        private fun jsVar(html: String, name: String): String {
+            val re = Regex("""\bconst\s+${Regex.escape(name)}\s*=\s*["']([^"']*)["']""")
+            return re.find(html)?.groupValues?.get(1)?.trim() ?: ""
+        }
+
+        private fun detailId(first: Regex, second: Regex, html: String): String? {
+            val value = (first.find(html) ?: second.find(html))?.groupValues?.get(1)?.trim() ?: return null
+            return value.ifEmpty { null }
+        }
+
+        private fun firstImageUrl(el: Element): String? {
+            for (name in IMG_ATTRS) {
+                val raw = el.attr(name)
+                if (raw.isBlank() || raw.startsWith("data:", true)) continue
+                val abs = el.absUrl(name)
+                return if (abs.isNotEmpty()) abs else raw
+            }
+            return null
+        }
+
+        private fun decode(bytes: ByteArray, mediaType: MediaType?): String {
+            var charset: Charset? = mediaType?.charset()
+            if (charset == null) {
+                val head = String(bytes, 0, minOf(bytes.size, 2048), Charsets.ISO_8859_1)
+                val name = META_CHARSET.find(head)?.groupValues?.get(1)
+                if (!name.isNullOrBlank()) {
+                    charset = runCatching { Charset.forName(name) }.getOrNull()
+                }
+            }
+            return String(bytes, charset ?: Charsets.UTF_8)
+        }
+    }
+
+    /** 스크립트형 뷰어의 이미지 서버 주소를 /js/config.js에서 읽는다. 실패하면 기본값. */
+    private fun resolveViewerDns(pageUrl: String): Pair<String, String> {
+        var dns1 = DEFAULT_DNS1
+        var dns2 = DEFAULT_DNS2
+        try {
+            val cfgUrl = absoluteUrl(pageUrl, "/js/config.js") ?: return dns1 to dns2
+            val request = Request.Builder()
+                .url(cfgUrl)
+                .header("User-Agent", UA)
+                .header("Referer", pageUrl)
+                .build()
+            val txt = client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return dns1 to dns2
+                resp.body?.string().orEmpty()
+            }
+            Regex("""export\s+const\s+dnsSrc\s*=\s*["']([^"']+)["']""")
+                .find(txt)?.groupValues?.get(1)?.let { value ->
+                    absoluteUrl(pageUrl, value)?.trimEnd('/')?.let { dns1 = it }
+                }
+            Regex("""export\s+const\s+dnsSrc2\s*=\s*["']([^"']+)["']""")
+                .find(txt)?.groupValues?.get(1)?.let { value ->
+                    absoluteUrl(pageUrl, value)?.trimEnd('/')?.let { dns2 = it }
+                }
+        } catch (e: Exception) {
+            // 기본 주소로 계속 진행한다.
+        }
+        return dns1 to dns2
+    }
+}
