@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -757,28 +758,12 @@ private fun PageScrubber(page: Int, pageCount: Int, onSeek: (Int) -> Unit) {
                     .fillMaxWidth()
                     .height(26.dp)
             ) {
-                AnimatedVisibility(
+                SeekBubble(
                     visible = dragging && safeCount > 1,
-                    modifier = Modifier.offset(x = maxShift * fraction),
-                    enter = fadeIn(tween(100)) + scaleIn(tween(140), initialScale = 0.85f),
-                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.9f)
-                ) {
-                    Surface(
-                        modifier = Modifier.width(pillWidth),
-                        shape = CircleShape,
-                        color = Coral400,
-                        contentColor = Color(0xFF1A0B05)
-                    ) {
-                        Text(
-                            text = pageCounter(safePage + 1, safeCount),
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1
-                        )
-                    }
-                }
+                    offsetX = maxShift * fraction,
+                    text = pageCounter(safePage + 1, safeCount),
+                    width = pillWidth
+                )
             }
         }
         if (safeCount > 1) {
@@ -830,6 +815,36 @@ private fun PageScrubber(page: Int, pageCount: Int, onSeek: (Int) -> Unit) {
                     fontWeight = FontWeight.SemiBold
                 )
             }
+        }
+    }
+}
+
+/**
+ * 페이지 스크러버를 끄는 동안 손가락 위치에 뜨는 페이지 알약.
+ * (Column/Row 안쪽 깊이 들어가 있어도 되도록 별도 composable로 뺐다.)
+ */
+@Composable
+private fun SeekBubble(visible: Boolean, offsetX: Dp, text: String, width: Dp) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.offset(x = offsetX),
+        enter = fadeIn(tween(100)) + scaleIn(tween(140), initialScale = 0.85f),
+        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.9f)
+    ) {
+        Surface(
+            modifier = Modifier.width(width),
+            shape = CircleShape,
+            color = Coral400,
+            contentColor = Color(0xFF1A0B05)
+        ) {
+            Text(
+                text = text,
+                modifier = Modifier.padding(vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
         }
     }
 }
