@@ -233,6 +233,78 @@ class ChapterDownloadStoreTest {
         assertNull(store.states.value[chapter.url])
     }
 
+    // ---------------------------------------------------------------- 취소·재저장 경합
+
+    /** 화 주소 해시(저장 폴더 이름)의 앞 16자. 코어와 같은 방식으로 계산한다. */
+    private fun hashPrefix(url: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(url.trim().toByteArray(Charsets.UTF_8))
+        val hex = StringBuilder(digest.size * 2)
+        for (byte in digest) hex.append("%02x".format(byte.toInt() and 0xFF))
+        return hex.substring(0, 16)
+    }
+
+    @Test
+    fun `저장을 취소한 직후 다시 저장해도 첫 재시도가 성공한다`() {
+        server.imageDelayMs = 200L
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 3)
+
+        store.downloadChapter(chapter)
+        awaitState(store, chapter.url) { it is DownloadState.Downloading && it.completed >= 1 }
+
+        // 취소된 옛 작업은 아직 이미지를 받는 중이다(취소는 협조적이라 요청이 끝나야 멈춘다).
+        store.cancelDownload(chapter.url)
+        // 그 사이 같은 화를 다시 저장한다. 새 작업은 느리게(장당 700ms) 받아,
+        // 옛 작업의 정리가 새 작업 도중에 일어나게 만든다.
+        server.imageDelayMs = 700L
+        store.downloadChapter(chapter)
+
+        val state = awaitFinished(store, chapter.url, timeoutMs = 20_000)
+        assertTrue("첫 재시도가 성공해야 해요: $state", state is DownloadState.Completed)
+        assertTrue(store.isDownloaded(chapter.url))
+        val loaded = store.loadDownloadedChapter(chapter.url)
+        assertNotNull("저장본을 열 수 있어야 해요", loaded)
+        assertEquals(3, loaded!!.pageCount)
+
+        // 옛 작업의 정리가 끝날 시간을 준 뒤에도 저장본은 그대로여야 한다.
+        Thread.sleep(900)
+        assertTrue(store.isDownloaded(chapter.url))
+        assertEquals(listOf(chapter.url), store.downloadedList.value.map { it.url })
+        assertTrue(
+            "임시 폴더가 남으면 안 돼요: ${root.list().orEmpty().toList()}",
+            root.listFiles().orEmpty().none { it.name.contains(".part") }
+        )
+    }
+
+    @Test
+    fun `받다 만 임시 폴더가 남아 있으면 다음 저장 때 치운다`() {
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 2)
+
+        // 예전에 취소된 작업이 남긴 것처럼 `.part-...` 폴더를 만들어 둔다.
+        val orphan = File(root, hashPrefix(chapter.url) + ".part-0000dead")
+        assertTrue("임시 폴더를 만들어야 해요", orphan.mkdirs())
+        File(orphan, "001.jpg").writeText("junk")
+        assertTrue(store.downloadedList.value.isEmpty())
+
+        store.downloadChapter(chapter)
+        val state = awaitFinished(store, chapter.url)
+
+        assertTrue("완료 상태여야 해요: $state", state is DownloadState.Completed)
+        assertFalse("고아 임시 폴더가 남으면 안 돼요: ${orphan.absolutePath}", orphan.exists())
+        val loaded = store.loadDownloadedChapter(chapter.url)
+        assertNotNull(loaded)
+        assertEquals(2, loaded!!.pageCount)
+        assertEquals(2, store.downloadedList.value.single().pageCount)
+        assertTrue(
+            "정상 저장본만 남아야 해요: ${root.list().orEmpty().toList()}",
+            root.listFiles().orEmpty().none { it.name.contains(".part") }
+        )
+    }
+
     // ---------------------------------------------------------------- 리포지토리
 
     @Test

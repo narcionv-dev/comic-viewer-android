@@ -16,6 +16,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -55,8 +56,11 @@ sealed interface DownloadState {
  *   meta.json               ← 제목·주소·이전/다음 화·이미지 목록·저장 시각
  * ```
  *
- * 받는 중에는 `{해시}.part` 임시 폴더에 쓰고, 전부 성공했을 때만 본 폴더로 옮긴다.
+ * 받는 중에는 `{해시}.part-{작업번호}` 임시 폴더에 쓰고, 전부 성공했을 때만 본 폴더로 옮긴다.
  * 그래서 중간에 실패하거나 취소해도 반쯤 받은 화가 "저장됨"으로 보이지 않는다.
+ * 임시 폴더 이름이 작업마다 달라서, 어떤 화의 저장을 취소한 직후 같은 화를 다시 저장해도
+ * 취소된 옛 작업의 정리가 새 작업의 파일을 지우지 않는다. 받기 시작할 때 같은 화에 남아 있던
+ * 옛 임시 폴더는 먼저 치운다(고아 폴더가 쌓이지 않게).
  *
  * 이미지 요청에는 [ComicImage.referer]와 [ComicExtractor.UA]를 반드시 함께 보낸다.
  * 대부분의 만화 사이트가 Referer가 없으면 이미지를 403으로 막기 때문이다.
@@ -179,7 +183,7 @@ class ChapterDownloadStore(
         val job = synchronized(lock) { jobs.remove(key) }
         job?.cancel()
         deleteRecursively(chapterDir(key))
-        deleteRecursively(tempDirFor(key))
+        purgeTempDirs(key)
         synchronized(lock) { _states.value = _states.value - key }
         refreshDownloadedList()
     }
@@ -187,9 +191,13 @@ class ChapterDownloadStore(
     // ---------------------------------------------------------------- 내부
 
     private suspend fun runDownload(chapter: ComicChapter, url: String) {
-        val tempDir = tempDirFor(url)
+        // 이 작업이 어떤 코루틴인지 기억해 둔다. 취소된 옛 작업이 늦게 끝나면서
+        // 같은 화의 새 작업 상태·등록을 건드리지 않게 하려면 필요하다.
+        val self = coroutineContext[Job]
+        val tempDir = newTempDirFor(url)
         try {
-            deleteRecursively(tempDir)
+            // 취소된 옛 작업이 남긴 임시 폴더를 먼저 치운다(내 폴더는 건드리지 않는다).
+            purgeTempDirs(url, keep = tempDir)
             if (!tempDir.mkdirs() && !tempDir.isDirectory) {
                 throw IOException("저장 폴더를 만들지 못했어요.")
             }
@@ -200,12 +208,13 @@ class ChapterDownloadStore(
 
             for ((index, image) in images.withIndex()) {
                 coroutineContext.ensureActive()
+                throwIfSuperseded(url, self)
                 val bytes = fetchImage(image)
                 totalBytes += bytes.size
                 val name = imageFileName(index, image.url)
                 File(tempDir, name).writeBytes(bytes)
                 metaImages.add(MetaImage(name, image.referer))
-                setState(url, DownloadState.Downloading(index + 1, images.size))
+                setStateFrom(url, self, DownloadState.Downloading(index + 1, images.size))
             }
 
             coroutineContext.ensureActive()
@@ -222,26 +231,45 @@ class ChapterDownloadStore(
             File(tempDir, META_NAME).writeText(meta.toJson(), Charsets.UTF_8)
 
             // 다 받은 것만 본 폴더로 옮긴다. 같은 화를 다시 받았으면 옛 저장본을 대체한다.
+            // 옮기기 전에 내가 아직 이 화의 현재 작업인지 다시 본다(취소 직후 다시 눌렀으면 내 결과는 버린다).
             val target = chapterDir(url)
-            deleteRecursively(target)
-            if (!tempDir.renameTo(target)) {
-                tempDir.copyRecursively(target, overwrite = true)
-                deleteRecursively(tempDir)
+            synchronized(lock) {
+                throwIfSuperseded(url, self)
+                deleteRecursively(target)
+                if (!tempDir.renameTo(target)) {
+                    tempDir.copyRecursively(target, overwrite = true)
+                    deleteRecursively(tempDir)
+                }
             }
 
             refreshDownloadedList()
-            setState(url, DownloadState.Completed(totalBytes))
+            setStateFrom(url, self, DownloadState.Completed(totalBytes))
         } catch (cancelled: CancellationException) {
             deleteRecursively(tempDir)
-            setState(url, DownloadState.Idle)
+            setStateFrom(url, self, DownloadState.Idle)
             throw cancelled
         } catch (error: Exception) {
             deleteRecursively(tempDir)
             val message = error.message?.takeIf { it.isNotBlank() } ?: "다운로드에 실패했어요."
-            setState(url, DownloadState.Failed(message))
+            setStateFrom(url, self, DownloadState.Failed(message))
         } finally {
-            synchronized(lock) { jobs.remove(url) }
+            synchronized(lock) {
+                // 이미 같은 화의 새 작업이 등록돼 있으면 그 등록은 내 것이 아니다(내리지 않는다).
+                if (self == null || jobs[url] === self) jobs.remove(url)
+            }
         }
+    }
+
+    /**
+     * 이 작업이 같은 화의 새 저장에게 자리를 내줬으면 취소로 끝낸다.
+     * 파일을 더 쓰거나 저장본을 바꾸면 새 작업의 결과를 덮어쓸 수 있기 때문이다.
+     */
+    private fun throwIfSuperseded(url: String, self: Job?) {
+        val superseded = synchronized(lock) {
+            val current = jobs[url]
+            self != null && current != null && current !== self
+        }
+        if (superseded) throw CancellationException("같은 화를 다시 저장해 이 작업은 버렸어요.")
     }
 
     /** 이미지 한 장을 받는다. 일시적인 실패는 최대 [MAX_RETRIES]번 다시 시도한다. */
@@ -273,11 +301,26 @@ class ChapterDownloadStore(
     }
 
     private fun setState(url: String, state: DownloadState) {
+        synchronized(lock) { applyStateLocked(url, state) }
+    }
+
+    /**
+     * [self]가 아직 이 화의 현재 작업일 때만 상태를 바꾼다.
+     * 취소된 옛 작업이 늦게 끝나면서 같은 화의 새 작업 진행 상태를 덮어쓰지 않게 한다.
+     */
+    private fun setStateFrom(url: String, self: Job?, state: DownloadState) {
         synchronized(lock) {
-            val next = HashMap(_states.value)
-            if (state == DownloadState.Idle) next.remove(url) else next[url] = state
-            _states.value = next
+            val current = jobs[url]
+            if (self != null && current != null && current !== self) return
+            applyStateLocked(url, state)
         }
+    }
+
+    /** [lock]을 잡은 채로 [states]를 바꾼다. */
+    private fun applyStateLocked(url: String, state: DownloadState) {
+        val next = HashMap(_states.value)
+        if (state == DownloadState.Idle) next.remove(url) else next[url] = state
+        _states.value = next
     }
 
     /** 디스크를 다시 훑어 [downloadedList]를 채운다. 저장본이 있으면 상태도 Completed로 맞춘다. */
@@ -285,7 +328,7 @@ class ChapterDownloadStore(
         val summaries = runCatching {
             if (!rootDir.isDirectory) return@runCatching emptyList<DownloadedChapterSummary>()
             rootDir.listFiles().orEmpty()
-                .filter { it.isDirectory && !it.name.endsWith(TEMP_SUFFIX) }
+                .filter { it.isDirectory && !isTempDirName(it.name) }
                 .mapNotNull { dir ->
                     val metaFile = File(dir, META_NAME)
                     if (!metaFile.isFile) return@mapNotNull null
@@ -319,7 +362,27 @@ class ChapterDownloadStore(
 
     private fun chapterDir(url: String): File = File(rootDir, hashPrefix(url))
 
-    private fun tempDirFor(url: String): File = File(rootDir, hashPrefix(url) + TEMP_SUFFIX)
+    /**
+     * 이번 작업만의 임시 폴더. 작업마다 이름이 달라서 옛 작업의 정리가 새 작업 파일을 지우지 않는다.
+     */
+    private fun newTempDirFor(url: String): File =
+        File(rootDir, hashPrefix(url) + TEMP_SUFFIX + "-" + UUID.randomUUID().toString().replace("-", "").take(8))
+
+    /** [url]의 화에 속한 임시 폴더들(받는 중이거나 받다 만 것). */
+    private fun tempDirsFor(url: String): List<File> {
+        val prefix = hashPrefix(url) + TEMP_SUFFIX
+        return rootDir.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith(prefix) }
+    }
+
+    /** [url]의 임시 폴더 중 [keep]만 남기고 지운다. 저장을 시작할 때 옛 잔여 폴더를 치우는 데 쓴다. */
+    private fun purgeTempDirs(url: String, keep: File? = null) {
+        for (dir in tempDirsFor(url)) {
+            if (keep != null && dir.absolutePath == keep.absolutePath) continue
+            deleteRecursively(dir)
+        }
+    }
+
+    private fun isTempDirName(name: String): Boolean = name.contains(TEMP_SUFFIX)
 
     private fun hashPrefix(url: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(url.trim().toByteArray(Charsets.UTF_8))
@@ -402,7 +465,7 @@ class ChapterDownloadStore(
         /** 화 폴더 안의 정보 파일 이름. */
         const val META_NAME = "meta.json"
 
-        /** 받는 중인 임시 폴더에 붙는 꼬리표. */
+        /** 받는 중인 임시 폴더에 붙는 꼬리표(`{해시}.part-{작업번호}`). */
         private const val TEMP_SUFFIX = ".part"
 
         /** 이미지 요청을 다시 시도하는 횟수(처음 시도 말고 추가로). */
