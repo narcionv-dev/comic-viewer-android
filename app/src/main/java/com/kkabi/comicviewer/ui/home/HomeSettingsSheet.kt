@@ -1,6 +1,12 @@
 package com.kkabi.comicviewer.ui.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,33 +14,42 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.ui.ReaderViewModel
+import com.kkabi.comicviewer.ui.components.ModeGlyph
 import com.kkabi.comicviewer.ui.components.PillChoiceGrid
-import com.kkabi.comicviewer.ui.components.PillTabRow
 import com.kkabi.comicviewer.ui.components.SectionLabel
+import com.kkabi.comicviewer.ui.components.SheetHeader
+import com.kkabi.comicviewer.ui.components.ThemeSwatch
+import com.kkabi.comicviewer.ui.components.ToggleRow
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
-import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
+import com.kkabi.comicviewer.ui.i18n.UiStrings
+import com.kkabi.comicviewer.ui.theme.Ink900
+import com.kkabi.comicviewer.ui.theme.Ink100
+import com.kkabi.comicviewer.ui.theme.Paper50
 import com.kkabi.comicviewer.ui.theme.ThemeMode
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
 
 /**
- * 홈의 설정 시트. 테마·언어·기본 읽기 모드·반반모드 방향을 앱 안에서 바로 바꾸고 저장한다.
+ * 홈의 설정 시트. 테마·언어·기본 읽기 모드·반반모드 방향·화면 유지 옵션을 앱 안에서 바로 바꾸고 저장한다.
  * 바꾼 값은 [ReaderViewModel.settings]를 통해 앱 전체(테마·문장)에 즉시 반영된다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,57 +67,74 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            SheetHeader(
+                title = strings.settings,
+                onClose = onDismiss,
+                closeDescription = strings.close
+            )
+
+            SectionLabel(strings.theme)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = strings.settings,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.onSurface
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = strings.close)
+                ThemeMode.entries.forEach { mode ->
+                    ThemeOption(
+                        mode = mode,
+                        selected = vm.settings.themeMode == mode,
+                        label = when (mode) {
+                            ThemeMode.SYSTEM -> strings.themeSystem
+                            ThemeMode.LIGHT -> strings.themeLight
+                            ThemeMode.DARK -> strings.themeDark
+                        },
+                        onClick = { vm.setThemeMode(mode) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
-            SectionLabel(strings.theme)
-            PillChoiceGrid(
-                options = ThemeMode.entries,
-                selected = vm.settings.themeMode,
-                onSelect = vm::setThemeMode,
-                columns = 3,
-                label = { mode ->
-                    when (mode) {
-                        ThemeMode.SYSTEM -> strings.themeSystem
-                        ThemeMode.LIGHT -> strings.themeLight
-                        ThemeMode.DARK -> strings.themeDark
-                    }
-                }
-            )
-
-            Spacer(Modifier.height(2.dp))
             SectionLabel(strings.defaultMode)
-            PillTabRow(
-                labels = ReaderMode.entries.map { modeShortLabel(it, strings) },
-                selectedIndex = ReaderMode.entries.indexOf(vm.settings.defaultMode).coerceAtLeast(0),
-                onSelect = { index -> vm.setDefaultMode(ReaderMode.entries[index]) },
-                height = 42.dp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ReaderMode.entries.take(2).forEach { mode ->
+                    ModeOption(
+                        mode = mode,
+                        selected = vm.settings.defaultMode == mode,
+                        strings = strings,
+                        onClick = { vm.setDefaultMode(mode) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ReaderMode.entries.drop(2).forEach { mode ->
+                    ModeOption(
+                        mode = mode,
+                        selected = vm.settings.defaultMode == mode,
+                        strings = strings,
+                        onClick = { vm.setDefaultMode(mode) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
             Text(
-                text = modeLabel(vm.settings.defaultMode, strings),
+                text = modeHint(vm.settings.defaultMode, strings),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp)
             )
 
-            Spacer(Modifier.height(2.dp))
             SectionLabel(strings.splitDirection)
             PillChoiceGrid(
                 options = HalfOrder.entries,
@@ -114,42 +146,155 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 }
             )
 
-            Spacer(Modifier.height(2.dp))
             SectionLabel(strings.language)
             PillChoiceGrid(
                 options = AppLanguage.entries,
                 selected = vm.settings.language,
                 onSelect = vm::setLanguage,
-                columns = 2,
+                columns = 3,
                 label = { language ->
-                    if (language == AppLanguage.EN) strings.languageEn else strings.languageKo
+                    when (language) {
+                        AppLanguage.KO -> strings.languageKo
+                        AppLanguage.EN -> strings.languageEn
+                        AppLanguage.ZH -> strings.languageZh
+                    }
                 }
             )
 
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (vm.settings.language == AppLanguage.EN) "Hide tiny images" else "작은 아이콘·배너 숨기기",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurface
-                )
-                Switch(
-                    checked = vm.settings.hideSmallImages,
-                    onCheckedChange = { vm.setHideSmallImages(it) }
-                )
-            }
+            SectionLabel(strings.appearance)
+            ToggleRow(
+                title = strings.keepScreenOn,
+                hint = strings.keepScreenOnHint,
+                checked = vm.settings.keepScreenOn,
+                onCheckedChange = vm::setKeepScreenOn
+            )
+            ToggleRow(
+                title = strings.tapZoneGuide,
+                hint = strings.tapZoneGuideHint,
+                checked = vm.settings.tapZoneGuide,
+                onCheckedChange = vm::setTapZoneGuide
+            )
+            ToggleRow(
+                title = strings.hideSmallImages,
+                hint = strings.hideSmallImagesHint,
+                checked = vm.settings.hideSmallImages,
+                onCheckedChange = vm::setHideSmallImages
+            )
 
             Text(
                 text = strings.settingsHint,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+            )
+        }
+    }
+}
+
+/** 테마 한 칸. 지금 고른 테마의 종이빛·잉크빛을 견본으로 보여 준다. */
+@Composable
+private fun ThemeOption(
+    mode: ThemeMode,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(18.dp)
+    val container by animateColorAsState(
+        targetValue = if (selected) {
+            colors.primary.copy(alpha = 0.14f)
+        } else {
+            colors.surfaceVariant.copy(alpha = 0.4f)
+        },
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "themeOptionBg"
+    )
+    Surface(
+        modifier = modifier
+            .height(76.dp)
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = container,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            ThemeSwatch(
+                light = if (mode == ThemeMode.DARK) Ink900 else Paper50,
+                dark = Ink900,
+                split = mode == ThemeMode.SYSTEM,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) colors.primary else colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** 읽기 모드 한 칸. 페이지가 놓이는 모양을 그려 글자 없이도 구분되게 한다. */
+@Composable
+private fun ModeOption(
+    mode: ReaderMode,
+    selected: Boolean,
+    strings: UiStrings,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(18.dp)
+    val container by animateColorAsState(
+        targetValue = if (selected) {
+            colors.primary.copy(alpha = 0.14f)
+        } else {
+            colors.surfaceVariant.copy(alpha = 0.4f)
+        },
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "modeOptionBg"
+    )
+    Surface(
+        modifier = modifier
+            .height(64.dp)
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = container,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ModeGlyph(
+                    mode = mode,
+                    modifier = Modifier.size(22.dp),
+                    tint = if (selected) colors.primary else colors.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = modeShortLabel(mode, strings),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) colors.primary else colors.onSurface
             )
         }
     }
@@ -169,4 +314,12 @@ fun modeShortLabel(mode: ReaderMode, strings: UiStrings): String = when (mode) {
     ReaderMode.SINGLE -> strings.modeShortSingle
     ReaderMode.DOUBLE -> strings.modeShortDouble
     ReaderMode.SPLIT -> strings.modeShortSplit
+}
+
+/** 모드의 설명. 홈 설정과 뷰어 보기 설정이 같은 문장을 쓴다. */
+fun modeHint(mode: ReaderMode, strings: UiStrings): String = when (mode) {
+    ReaderMode.WEBTOON -> strings.modeWebtoonHint
+    ReaderMode.SINGLE -> strings.modeSingleHint
+    ReaderMode.DOUBLE -> strings.modeDoubleHint
+    ReaderMode.SPLIT -> strings.modeSplitHint
 }

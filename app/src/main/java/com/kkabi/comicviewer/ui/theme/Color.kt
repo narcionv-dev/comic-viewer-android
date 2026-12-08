@@ -33,3 +33,14 @@ val Teal300 = Color(0xFF7BD8C9)
 val White = Color(0xFFFFFFFF)
 val ErrorDark = Color(0xFFFFB4AB)
 val ErrorLight = Color(0xFFB3261E)
+
+// 화면 장식(빛무리·그라데이션). 홈 상단의 은은한 광원과 뷰어 HUD에 쓴다.
+val Ink990 = Color(0xFF07070B)
+val CoralGlow = Color(0x33FF8A65)
+val AmberGlow = Color(0x26FFD166)
+val TealGlow = Color(0x1F7BD8C9)
+
+// 뷰어 HUD(상·하단 바) 표면. 반투명 검정 위에 흰 선을 얹어 유리처럼 보이게 한다.
+val HudScrim = Color(0xE60A0A11)
+val HudScrimSoft = Color(0x000A0A11)
+val HudOutline = Color(0x1FFFFFFF)

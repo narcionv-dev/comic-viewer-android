@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kkabi.comicviewer.core.HalfOrder
@@ -24,17 +25,23 @@ private val Context.uiSettings: DataStore<Preferences> by preferencesDataStore(n
  * 앱 설정 값. 뷰어 기본값과 화면 분위기를 정한다.
  *
  * - [themeMode]: 시스템/라이트/다크
- * - [language]: 한국어/English (앱 안에서 즉시 바뀐다)
+ * - [language]: 한국어/English/中文 (앱 안에서 즉시 바뀐다)
  * - [defaultMode]: 뷰어를 열 때의 기본 읽기 모드
  * - [splitOrder]: 반반 모드의 기본 방향(LR=좌→우 한국 만화, RL=우→좌 일본 만화)
+ * - [rotation]: 본문 회전 각도(0/90/180/270). 화를 넘겨도 그대로 유지한다.
  * - [hideSmallImages]: 110px 미만 아이콘·배너를 목록에서 감출지
+ * - [keepScreenOn]: 읽는 동안 화면이 꺼지지 않게 할지
+ * - [tapZoneGuide]: 뷰어를 열 때 좌·중앙·우 터치 안내를 잠깐 보여 줄지
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.KO,
     val defaultMode: ReaderMode = ReaderMode.WEBTOON,
     val splitOrder: HalfOrder = HalfOrder.LR,
-    val hideSmallImages: Boolean = true
+    val rotation: Int = 0,
+    val hideSmallImages: Boolean = true,
+    val keepScreenOn: Boolean = false,
+    val tapZoneGuide: Boolean = true
 )
 
 /**
@@ -53,7 +60,10 @@ class SettingsStore(private val context: Context) {
             language = parseLanguage(prefs[LANGUAGE_KEY]),
             defaultMode = parseReaderMode(prefs[MODE_KEY]),
             splitOrder = parseHalfOrder(prefs[ORDER_KEY]),
-            hideSmallImages = prefs[HIDE_SMALL_KEY] ?: true
+            rotation = parseRotation(prefs[ROTATION_KEY]),
+            hideSmallImages = prefs[HIDE_SMALL_KEY] ?: true,
+            keepScreenOn = prefs[KEEP_AWAKE_KEY] ?: false,
+            tapZoneGuide = prefs[TAP_GUIDE_KEY] ?: true
         )
     }
 
@@ -73,8 +83,20 @@ class SettingsStore(private val context: Context) {
         context.uiSettings.edit { it[ORDER_KEY] = order.name }
     }
 
+    suspend fun setRotation(degrees: Int) {
+        context.uiSettings.edit { it[ROTATION_KEY] = parseRotation(degrees) }
+    }
+
     suspend fun setHideSmallImages(hide: Boolean) {
         context.uiSettings.edit { it[HIDE_SMALL_KEY] = hide }
+    }
+
+    suspend fun setKeepScreenOn(keep: Boolean) {
+        context.uiSettings.edit { it[KEEP_AWAKE_KEY] = keep }
+    }
+
+    suspend fun setTapZoneGuide(show: Boolean) {
+        context.uiSettings.edit { it[TAP_GUIDE_KEY] = show }
     }
 
     private fun parseThemeMode(raw: String?): ThemeMode =
@@ -89,11 +111,19 @@ class SettingsStore(private val context: Context) {
     private fun parseHalfOrder(raw: String?): HalfOrder =
         HalfOrder.entries.firstOrNull { it.name == raw } ?: HalfOrder.LR
 
+    /** 저장된 회전 값은 90° 단위 네 값만 받아들인다. */
+    private fun parseRotation(degrees: Int?): Int =
+        ROTATIONS.firstOrNull { it == degrees } ?: 0
+
     companion object {
+        private val ROTATIONS = listOf(0, 90, 180, 270)
         private val THEME_KEY = stringPreferencesKey("theme_mode")
         private val LANGUAGE_KEY = stringPreferencesKey("language")
         private val MODE_KEY = stringPreferencesKey("default_mode")
         private val ORDER_KEY = stringPreferencesKey("split_order")
+        private val ROTATION_KEY = intPreferencesKey("rotation_degrees")
         private val HIDE_SMALL_KEY = booleanPreferencesKey("hide_small_images")
+        private val KEEP_AWAKE_KEY = booleanPreferencesKey("keep_screen_on")
+        private val TAP_GUIDE_KEY = booleanPreferencesKey("tap_zone_guide")
     }
 }
