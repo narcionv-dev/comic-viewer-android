@@ -1,12 +1,23 @@
 package com.kkabi.comicviewer.ui.viewer
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,28 +27,38 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -50,22 +71,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.kkabi.comicviewer.core.ComicChapter
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.HalfSplitHelper
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.ReaderViewModel
-import com.kkabi.comicviewer.ui.components.PagePill
-import com.kkabi.comicviewer.ui.home.modeLabel
+import com.kkabi.comicviewer.ui.components.RoundIconButton
+import com.kkabi.comicviewer.ui.home.modeShortLabel
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.pageCounter
 import com.kkabi.comicviewer.ui.theme.Coral400
+import com.kkabi.comicviewer.ui.theme.HudOutline
+import com.kkabi.comicviewer.ui.theme.HudScrim
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,16 +107,16 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val ReaderBackdrop = Color(0xFF05050A)
-private val BarTop = Color(0xF20A0A10)
-private val BarClear = Color(0x000A0A10)
 
 /**
  * 뷰어 화면.
  *
  * - 읽기 모드 4종(세로 웹툰·가로 1장·가로 2장·반반)을 보기 설정에서 바꾼다.
- * - 본문을 한 번 탭하면 상·하단 바가 슬라이드+페이드로 숨고 나타난다.
+ * - 본문을 한 번 탭하면 상·하단 HUD가 슬라이드+페이드로 숨고 나타난다.
+ *   HUD가 숨으면 시스템 바(상태바·내비게이션 바)까지 함께 숨겨 화면을 가득 채운다.
  * - 페이지를 넘길 때마다 이어보기 위치를 자동 저장하고, 열 때 마지막 위치로 돌아간다.
- * - 90° 단위 회전은 본문만 돌리고, 상·하단 바는 항상 똑바로 둔다.
+ * - 90° 단위 회전은 본문만 돌리고, HUD는 항상 똑바로 둔다. 회전 값은 저장돼 다음 화에도 이어진다.
+ * - 첫 진입(또는 설정이 켜져 있을 때)에는 좌·중앙·우 탭 존 안내를 잠깐 보여 준다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,13 +138,16 @@ fun ReaderScreen(
     var orderName by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.splitOrder.name) }
     val order = HalfOrder.entries.firstOrNull { it.name == orderName } ?: HalfOrder.LR
 
-    var rotationDegrees by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
+    var rotationDegrees by rememberSaveable(chapter.url) { mutableIntStateOf(vm.settings.rotation) }
     val rotation = Rotation.ofDegrees(rotationDegrees)
 
     var barsVisible by remember { mutableStateOf(true) }
     var imageIndex by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
     var restored by remember(chapter.url) { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
+    var guideVisible by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.tapZoneGuide) }
+    var readerError by remember { mutableStateOf<String?>(null) }
+    var retryAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -121,6 +158,15 @@ fun ReaderScreen(
             imageIndex = saved.index.coerceIn(0, (chapter.pageCount - 1).coerceAtLeast(0))
         }
         restored = true
+        readerError = null
+    }
+
+    // 좌·중앙·우 안내는 잠깐만 띄우고 스스로 사라진다(첫 탭으로도 닫힌다).
+    LaunchedEffect(guideVisible) {
+        if (guideVisible) {
+            delay(6000)
+            guideVisible = false
+        }
     }
 
     // 반반 모드는 이미지 크기를 알아야 좌/우로 나눌 수 있다(크기를 받는 대로 다시 계산된다).
@@ -181,15 +227,34 @@ fun ReaderScreen(
             }
     }
 
-    // 이전화/다음화를 여는 데 실패하면 알리고 오류를 비운다(읽던 화면은 그대로 둔다).
-    LaunchedEffect(vm.state.error) {
+    // 이전화/다음화를 여는 데 실패하면 화면 위에 그대로 알리고, 같은 동작을 다시 시도할 수 있게 둔다.
+    LaunchedEffect(vm.state.error, chapter.url) {
         val message = vm.state.error ?: return@LaunchedEffect
+        readerError = message
         notify(message)
         vm.clearError()
     }
 
+    // 다음 화를 미리 받아 뒀는지 가끔 확인한다(코어가 알려 주는 값은 화면 상태가 아니라서 직접 확인한다).
+    var nextReady by remember(chapter.url) { mutableStateOf(vm.isChapterPrefetched(chapter.nextUrl)) }
+    LaunchedEffect(chapter.url) {
+        val next = chapter.nextUrl
+        if (next.isNullOrBlank()) {
+            nextReady = false
+            return@LaunchedEffect
+        }
+        var tries = 0
+        while (!vm.isChapterPrefetched(next) && tries < 30) {
+            delay(1000)
+            tries++
+        }
+        nextReady = vm.isChapterPrefetched(next)
+    }
+
     val isFavorite = vm.isFavorite(chapter.url)
     val isFinished = vm.isFinished(chapter.url)
+
+    ReaderWindowEffects(barsVisible = barsVisible, keepScreenOn = vm.settings.keepScreenOn)
 
     fun seekTo(page: Int) {
         val target = page.coerceIn(0, pageCount - 1)
@@ -214,6 +279,12 @@ fun ReaderScreen(
         orderName = next.name
         vm.setSplitOrder(next)
         notify(if (next == HalfOrder.RL) strings.splitRtl else strings.splitLtr)
+    }
+
+    fun changeRotation(next: Rotation) {
+        rotationDegrees = next.degrees
+        vm.setRotation(next.degrees)
+        notify(strings.rotated.format(next.degrees))
     }
 
     Box(
@@ -257,6 +328,103 @@ fun ReaderScreen(
             }
         }
 
+        // 좌·중앙·우 탭 존 안내(페이지 단위 모드에서만 의미가 있다)
+        if (mode != ReaderMode.WEBTOON) {
+            TapZoneGuide(
+                visible = guideVisible,
+                reversed = order == HalfOrder.RL,
+                strings = strings,
+                onDismiss = { guideVisible = false }
+            )
+        }
+
+        // 페이지를 한 장씩 넘기는 모드에서만 뜨는 좌우 빠른 이동 버튼
+        AnimatedVisibility(
+            visible = barsVisible && pagerState != null,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(120))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickPageOrb(
+                    icon = Icons.Filled.KeyboardArrowLeft,
+                    contentDescription = strings.prevPage,
+                    enabled = currentPage > 0,
+                    onClick = { seekTo(currentPage - 1) }
+                )
+                QuickPageOrb(
+                    icon = Icons.Filled.KeyboardArrowRight,
+                    contentDescription = strings.nextPage,
+                    enabled = currentPage < pageCount - 1,
+                    onClick = { seekTo(currentPage + 1) }
+                )
+            }
+        }
+
+        // 화를 여는 동안(다음 화 등)의 진행 표시
+        AnimatedVisibility(
+            visible = vm.state.loading,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 70.dp),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150))
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = HudScrim,
+                border = BorderStroke(1.dp, HudOutline)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = Coral400
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = strings.loading,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                }
+            }
+        }
+
+        // 열기에 실패했을 때: 메시지 + 다시 시도
+        AnimatedVisibility(
+            visible = readerError != null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp)
+                .padding(bottom = if (barsVisible) 186.dp else 20.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 }
+        ) {
+            ErrorBanner(
+                message = readerError.orEmpty(),
+                retryLabel = strings.retry,
+                closeLabel = strings.close,
+                onRetry = {
+                    val action = retryAction
+                    readerError = null
+                    if (action != null) action() else vm.reload()
+                },
+                onClose = { readerError = null }
+            )
+        }
+
         AnimatedVisibility(
             visible = barsVisible,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -265,7 +433,8 @@ fun ReaderScreen(
         ) {
             TopReaderBar(
                 title = chapter.title,
-                subtitle = "${modeLabel(mode, strings)} · ${pageCounter(currentPage + 1, pageCount)}",
+                modeBadge = modeShortLabel(mode, strings),
+                pageText = pageCounter(currentPage + 1, pageCount),
                 isFavorite = isFavorite,
                 rotation = rotation,
                 onBack = onBack,
@@ -274,11 +443,7 @@ fun ReaderScreen(
                         notify(if (favorite) strings.favoriteAdded else strings.favoriteRemoved)
                     }
                 },
-                onRotate = {
-                    val next = rotation.next()
-                    rotationDegrees = next.degrees
-                    notify(strings.rotated.format(next.degrees))
-                },
+                onRotate = { changeRotation(rotation.next()) },
                 onOpenSettings = { sheetOpen = true }
             )
         }
@@ -293,9 +458,16 @@ fun ReaderScreen(
                 chapter = chapter,
                 page = currentPage,
                 pageCount = pageCount,
+                nextPrefetched = nextReady,
                 onSeek = ::seekTo,
-                onPrevChapter = vm::openPrev,
-                onNextChapter = vm::openNext
+                onPrevChapter = {
+                    retryAction = vm::openPrev
+                    vm.openPrev()
+                },
+                onNextChapter = {
+                    retryAction = vm::openNext
+                    vm.openNext()
+                }
             )
         }
     }
@@ -307,26 +479,93 @@ fun ReaderScreen(
             order = order,
             rotation = rotation,
             isFinished = isFinished,
+            keepScreenOn = vm.settings.keepScreenOn,
+            tapZoneGuide = vm.settings.tapZoneGuide,
+            hideSmallImages = vm.settings.hideSmallImages,
             onMode = ::changeMode,
             onOrder = ::changeOrder,
-            onRotation = { next ->
-                rotationDegrees = next.degrees
-                notify(strings.rotated.format(next.degrees))
-            },
+            onRotation = ::changeRotation,
             onToggleFinished = {
                 vm.setFinished(chapter.url, chapter.title, !isFinished) {
                     notify(if (!isFinished) strings.markedFinished else strings.unmarkedFinished)
                 }
             },
+            onToggleKeepScreenOn = vm::setKeepScreenOn,
+            onToggleTapZoneGuide = { show ->
+                vm.setTapZoneGuide(show)
+                if (show) guideVisible = true
+            },
+            onToggleHideSmallImages = vm::setHideSmallImages,
             onDismiss = { sheetOpen = false }
         )
     }
 }
 
+// ---------------------------------------------------------------- 창(시스템 바·화면 유지)
+
+/**
+ * 읽는 동안의 창 설정.
+ * - HUD가 숨으면 상태바·내비게이션 바도 숨겨 몰입 모드로 들어간다(가장자리 스와이프로 잠깐 꺼낼 수 있다).
+ * - 화면 꺼짐 방지가 켜져 있으면 읽는 동안 화면이 꺼지지 않는다.
+ * - 뷰어를 벗어나면 둘 다 원래대로 돌려놓는다.
+ */
+@Composable
+private fun ReaderWindowEffects(barsVisible: Boolean, keepScreenOn: Boolean) {
+    val view = LocalView.current
+    val window = remember(view) { view.context.findActivity()?.window }
+
+    DisposableEffect(window) {
+        onDispose {
+            window?.let {
+                WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars())
+                it.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    DisposableEffect(window, barsVisible) {
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (controller != null) {
+            if (barsVisible) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose { }
+    }
+
+    DisposableEffect(window, keepScreenOn) {
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepScreenOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+}
+
+/** Compose의 View 컨텍스트에서 실제 Activity를 찾는다(테마 래퍼로 감싸여 있을 수 있다). */
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+// ---------------------------------------------------------------- 상단 HUD
+
 @Composable
 private fun TopReaderBar(
     title: String,
-    subtitle: String,
+    modeBadge: String,
+    pageText: String,
     isFavorite: Boolean,
     rotation: Rotation,
     onBack: () -> Unit,
@@ -335,66 +574,102 @@ private fun TopReaderBar(
     onOpenSettings: () -> Unit
 ) {
     val strings = LocalStrings.current
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(BarTop, BarClear)))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xF205050A),
+                        Color(0xB305050A),
+                        Color.Transparent
+                    )
+                )
+            )
             .statusBarsPadding()
-            .padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 8.dp)
+            .padding(top = 6.dp, bottom = 14.dp)
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RoundIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = strings.back,
-                tint = Color.White
+                onClick = onBack,
+                tint = Color.White,
+                background = Color.White.copy(alpha = 0.12f)
             )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.65f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        IconButton(onClick = onToggleFavorite) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HudPill(text = modeBadge, emphasized = true)
+                    Spacer(Modifier.width(6.dp))
+                    HudPill(text = pageText)
+                }
+            }
+            RoundIconButton(
+                icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                 contentDescription = strings.favorite,
-                tint = if (isFavorite) Coral400 else Color.White
+                onClick = onToggleFavorite,
+                tint = if (isFavorite) Coral400 else Color.White,
+                background = Color.White.copy(alpha = 0.12f)
             )
-        }
-        TextButton(onClick = onRotate) {
-            Text(
-                text = "${rotation.degrees}°",
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White
+            Spacer(Modifier.width(6.dp))
+            RoundIconButton(
+                icon = Icons.Filled.Refresh,
+                contentDescription = strings.rotation,
+                onClick = onRotate,
+                tint = Color.White,
+                background = Color.White.copy(alpha = 0.12f),
+                iconRotation = rotation.degrees.toFloat()
             )
-        }
-        IconButton(onClick = onOpenSettings) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
+            Spacer(Modifier.width(6.dp))
+            RoundIconButton(
+                icon = Icons.Filled.Settings,
                 contentDescription = strings.viewSettings,
-                tint = Color.White
+                onClick = onOpenSettings,
+                tint = Color.White,
+                background = Color.White.copy(alpha = 0.12f)
             )
         }
     }
 }
+
+/** HUD 위에 얹는 작은 알약(모드·페이지). 어두운 바탕에서도 읽히도록 흰 계열만 쓴다. */
+@Composable
+private fun HudPill(text: String, emphasized: Boolean = false) {
+    Surface(
+        shape = CircleShape,
+        color = if (emphasized) Coral400.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+        contentColor = Color.White
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 하단 HUD
 
 @Composable
 private fun BottomReaderBar(
     chapter: ComicChapter,
     page: Int,
     pageCount: Int,
+    nextPrefetched: Boolean,
     onSeek: (Int) -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit
@@ -403,74 +678,449 @@ private fun BottomReaderBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(BarClear, BarTop)))
-            .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (pageCount > 1) {
-                Slider(
-                    value = page.coerceIn(0, pageCount - 1).toFloat(),
-                    onValueChange = { value -> onSeek(value.roundToInt()) },
-                    valueRange = 0f..(pageCount - 1).toFloat(),
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Coral400,
-                        activeTrackColor = Coral400,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.Transparent,
+                        Color(0xB305050A),
+                        Color(0xF205050A)
                     )
                 )
-                Spacer(Modifier.width(10.dp))
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            PagePill(text = pageCounter(page + 1, pageCount), emphasized = true)
-        }
-        Spacer(Modifier.height(2.dp))
-        Row(
+            )
+            .navigationBarsPadding()
+            .padding(horizontal = 10.dp)
+            .padding(top = 18.dp, bottom = 8.dp)
+    ) {
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            shape = RoundedCornerShape(24.dp),
+            color = HudScrim,
+            border = BorderStroke(1.dp, HudOutline)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                PageScrubber(page = page, pageCount = pageCount, onSeek = onSeek)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ChapterStep(
+                        label = strings.prevChapter,
+                        enabled = chapter.hasPrev,
+                        forward = false,
+                        onClick = onPrevChapter
+                    )
+                    Text(
+                        text = strings.readerHint,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.42f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    ChapterStep(
+                        label = strings.nextChapter,
+                        enabled = chapter.hasNext,
+                        forward = true,
+                        prefetched = nextPrefetched,
+                        prefetchedLabel = strings.prefetchReady,
+                        onClick = onNextChapter
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 페이지 스크러버. 끌고 있는 동안 현재 페이지 알약이 손가락 위에 떠오른다.
+ */
+@Composable
+private fun PageScrubber(page: Int, pageCount: Int, onSeek: (Int) -> Unit) {
+    val safeCount = pageCount.coerceAtLeast(1)
+    val safePage = page.coerceIn(0, safeCount - 1)
+    val interaction = remember { MutableInteractionSource() }
+    val dragging by interaction.collectIsDraggedAsState()
+    val fraction = if (safeCount > 1) safePage.toFloat() / (safeCount - 1).toFloat() else 0f
+
+    Column(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val pillWidth = 80.dp
+            val maxShift = (maxWidth - pillWidth).coerceAtLeast(0.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+            ) {
+                SeekBubble(
+                    visible = dragging && safeCount > 1,
+                    offsetX = maxShift * fraction,
+                    text = pageCounter(safePage + 1, safeCount),
+                    width = pillWidth
+                )
+            }
+        }
+        if (safeCount > 1) {
+            Slider(
+                value = safePage.toFloat(),
+                onValueChange = { value -> onSeek(value.roundToInt()) },
+                valueRange = 0f..(safeCount - 1).toFloat(),
+                interactionSource = interaction,
+                modifier = Modifier.fillMaxWidth(),
+                colors = SliderDefaults.colors(
+                    thumbColor = Coral400,
+                    activeTrackColor = Coral400,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "1",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.4f)
+                )
+                Text(
+                    text = pageCounter(safePage + 1, safeCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = safeCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.4f)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = pageCounter(safePage + 1, safeCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 페이지 스크러버를 끄는 동안 손가락 위치에 뜨는 페이지 알약.
+ * (Column/Row 안쪽 깊이 들어가 있어도 되도록 별도 composable로 뺐다.)
+ */
+@Composable
+private fun SeekBubble(visible: Boolean, offsetX: Dp, text: String, width: Dp) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.offset(x = offsetX),
+        enter = fadeIn(tween(100)) + scaleIn(tween(140), initialScale = 0.85f),
+        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.9f)
+    ) {
+        Surface(
+            modifier = Modifier.width(width),
+            shape = CircleShape,
+            color = Coral400,
+            contentColor = Color(0xFF1A0B05)
+        ) {
+            Text(
+                text = text,
+                modifier = Modifier.padding(vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** 이전화/다음화 버튼. 다음 화를 미리 받아 뒀으면 ⚡ 배지를 붙인다. */
+@Composable
+private fun ChapterStep(
+    label: String,
+    enabled: Boolean,
+    forward: Boolean,
+    onClick: () -> Unit,
+    prefetched: Boolean = false,
+    prefetchedLabel: String = ""
+) {
+    val alpha = if (enabled) 1f else 0.35f
+    Row(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (!forward) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = alpha),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = alpha),
+            maxLines = 1
+        )
+        if (forward && prefetched) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "\u26A1",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.semantics { contentDescription = prefetchedLabel }
+            )
+        }
+        if (forward) {
+            Spacer(Modifier.width(5.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = alpha),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/** ⚡ 배지에 화면 읽기용 설명을 붙인다. */
+
+// ---------------------------------------------------------------- 탭 존 안내
+
+/**
+ * 좌·중앙·우 탭 존 안내. 화면을 한 번 탭하면(또는 잠시 뒤) 스스로 사라진다.
+ * 일본 만화(우→좌)로 읽는 중이면 좌우 화살표 방향을 바꿔 보여 준다.
+ */
+@Composable
+private fun TapZoneGuide(
+    visible: Boolean,
+    reversed: Boolean,
+    strings: UiStrings,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(220)),
+        exit = fadeOut(tween(200))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) {
+                    detectTapGestures { onDismiss() }
+                }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 90.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ZonePanel(
+                    label = if (reversed) strings.tapZoneNext else strings.tapZonePrev,
+                    arrowRight = reversed,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(10.dp))
+                ZonePanel(
+                    label = strings.tapZoneCenter,
+                    arrowRight = null,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(10.dp))
+                ZonePanel(
+                    label = if (reversed) strings.tapZonePrev else strings.tapZoneNext,
+                    arrowRight = !reversed,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = HudScrim,
+                border = BorderStroke(1.dp, HudOutline)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = strings.tapGuideTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = strings.tapGuideBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.75f)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .heightIn(min = 44.dp)
+                            .clip(CircleShape)
+                            .background(Coral400)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = strings.tapGuideGotIt,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFF1A0B05),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZonePanel(
+    label: String,
+    arrowRight: Boolean?,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            maxLines = 2,
+            textAlign = TextAlign.Center
+        )
+        if (arrowRight != null) {
+            Spacer(Modifier.height(4.dp))
+            Icon(
+                imageVector = if (arrowRight) {
+                    Icons.Filled.KeyboardArrowRight
+                } else {
+                    Icons.Filled.KeyboardArrowLeft
+                },
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 실패 알림
+
+@Composable
+private fun ErrorBanner(
+    message: String,
+    retryLabel: String,
+    closeLabel: String,
+    onRetry: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xF21A1012),
+        border = BorderStroke(1.dp, Color(0x33FFB4AB))
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onPrevChapter, enabled = chapter.hasPrev) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = if (chapter.hasPrev) 1f else 0.3f),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(4.dp))
+            Text(
+                text = message,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFFFB4AB),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = strings.prevChapter,
-                    color = Color.White.copy(alpha = if (chapter.hasPrev) 1f else 0.3f),
-                    style = MaterialTheme.typography.labelLarge
+                    text = retryLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
                 )
             }
-            Text(
-                text = strings.readerHint,
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.45f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-            TextButton(onClick = onNextChapter, enabled = chapter.hasNext) {
-                Text(
-                    text = strings.nextChapter,
-                    color = Color.White.copy(alpha = if (chapter.hasNext) 1f else 0.3f),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Spacer(Modifier.width(4.dp))
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = if (chapter.hasNext) 1f else 0.3f),
-                    modifier = Modifier.size(18.dp)
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = closeLabel,
+                    tint = Color.White.copy(alpha = 0.6f),
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
+    }
+}
+
+/** 본문 위에 떠 있는 작은 원형 페이지 이동 버튼. */
+@Composable
+private fun QuickPageOrb(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = if (enabled) 0.32f else 0.12f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White.copy(alpha = if (enabled) 0.85f else 0.3f),
+            modifier = Modifier.size(24.dp)
+        )
     }
 }

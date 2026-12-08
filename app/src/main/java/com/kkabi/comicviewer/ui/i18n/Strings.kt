@@ -3,12 +3,12 @@ package com.kkabi.comicviewer.ui.i18n
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /** 앱에서 고를 수 있는 표시 언어. 설정 시트에서 바로 바꾼다. */
-enum class AppLanguage { KO, EN }
+enum class AppLanguage { KO, EN, ZH }
 
 /**
  * 화면에 보이는 모든 문장을 한곳에 모아 둔다.
  *
- * 안드로이드 리소스 대신 코드에 둔 이유: 앱 안에서 언어를 즉시 바꾸는 기능(한국어/English)을
+ * 안드로이드 리소스 대신 코드에 둔 이유: 앱 안에서 언어를 즉시 바꾸는 기능(한국어/English/中文)을
  * appcompat 없이 구현해야 하고, 4개 보기 모드·설정 시트처럼 같은 문장을 뷰어와 홈이 함께 쓰기 때문이다.
  * (앱 이름처럼 시스템이 읽는 값은 `res/values/strings.xml`에서 그대로 쓴다.)
  */
@@ -24,6 +24,10 @@ data class UiStrings(
     val open: String,
     val opening: String,
     val openEmpty: String,
+    val openHint: String,
+    val recentLinks: String,
+    val clearInput: String,
+    val fillInput: String,
     val tabRecent: String,
     val tabFavorites: String,
     val tabLibrary: String,
@@ -75,6 +79,15 @@ data class UiStrings(
     val unmarkedFinished: String,
     val prevChapter: String,
     val nextChapter: String,
+    val prevPage: String,
+    val nextPage: String,
+    val prefetchReady: String,
+    val tapGuideTitle: String,
+    val tapGuideBody: String,
+    val tapGuideGotIt: String,
+    val tapZonePrev: String,
+    val tapZoneCenter: String,
+    val tapZoneNext: String,
     val retry: String,
     val loading: String,
     val closeBars: String,
@@ -91,6 +104,14 @@ data class UiStrings(
     val language: String,
     val languageKo: String,
     val languageEn: String,
+    val languageZh: String,
+    val appearance: String,
+    val keepScreenOn: String,
+    val keepScreenOnHint: String,
+    val tapZoneGuide: String,
+    val tapZoneGuideHint: String,
+    val hideSmallImages: String,
+    val hideSmallImagesHint: String,
     val settingsHint: String
 )
 
@@ -105,6 +126,10 @@ val KoreanStrings = UiStrings(
     open = "열기",
     opening = "여는 중",
     openEmpty = "주소를 먼저 넣어 주세요",
+    openHint = "주소를 넣고 열기를 누르면 바로 읽어요",
+    recentLinks = "최근에 연 주소",
+    clearInput = "지우기",
+    fillInput = "주소를 채웠어요",
     tabRecent = "최근 기록",
     tabFavorites = "즐겨찾기",
     tabLibrary = "보관함",
@@ -155,6 +180,15 @@ val KoreanStrings = UiStrings(
     unmarkedFinished = "완독 표시를 풀었어요",
     prevChapter = "이전화",
     nextChapter = "다음화",
+    prevPage = "이전 페이지",
+    nextPage = "다음 페이지",
+    prefetchReady = "다음 화를 미리 받아 뒀어요",
+    tapGuideTitle = "화면을 눌러 넘겨요",
+    tapGuideBody = "왼쪽·오른쪽 끝을 누르면 넘기고,\n가운데를 누르면 위아래 메뉴가 나타나요.",
+    tapGuideGotIt = "알겠어요",
+    tapZonePrev = "이전 화면",
+    tapZoneCenter = "메뉴",
+    tapZoneNext = "다음 화면",
     retry = "다시 시도",
     loading = "불러오는 중",
     closeBars = "화면을 탭하면 위아래 바가 숨겨져요",
@@ -170,6 +204,14 @@ val KoreanStrings = UiStrings(
     language = "언어",
     languageKo = "한국어",
     languageEn = "English",
+    languageZh = "中文",
+    appearance = "화면",
+    keepScreenOn = "화면 꺼짐 방지",
+    keepScreenOnHint = "읽는 동안 화면이 꺼지지 않아요",
+    tapZoneGuide = "탭 존 안내",
+    tapZoneGuideHint = "뷰어를 열 때 좌·중앙·우 터치 안내를 잠깐 보여 줘요",
+    hideSmallImages = "작은 아이콘·배너 숨기기",
+    hideSmallImagesHint = "110px 미만 이미지는 빼고 그려요",
     settingsHint = "설정은 이 기기에 저장돼요"
 )
 
@@ -184,6 +226,10 @@ val EnglishStrings = UiStrings(
     open = "Open",
     opening = "Opening",
     openEmpty = "Enter a URL first",
+    openHint = "Paste a link and press Open to start reading",
+    recentLinks = "Recently opened",
+    clearInput = "Clear",
+    fillInput = "URL filled in",
     tabRecent = "Recent",
     tabFavorites = "Favorites",
     tabLibrary = "Library",
@@ -234,6 +280,15 @@ val EnglishStrings = UiStrings(
     unmarkedFinished = "Marked as reading",
     prevChapter = "Previous",
     nextChapter = "Next",
+    prevPage = "Previous page",
+    nextPage = "Next page",
+    prefetchReady = "Next chapter is preloaded",
+    tapGuideTitle = "Tap the page to move",
+    tapGuideBody = "Tap the left or right edge to turn the page,\nor tap the center to show the bars.",
+    tapGuideGotIt = "Got it",
+    tapZonePrev = "Previous",
+    tapZoneCenter = "Menu",
+    tapZoneNext = "Next",
     retry = "Retry",
     loading = "Loading",
     closeBars = "Tap the page to hide the bars",
@@ -249,11 +304,122 @@ val EnglishStrings = UiStrings(
     language = "Language",
     languageKo = "한국어",
     languageEn = "English",
+    languageZh = "中文",
+    appearance = "Display",
+    keepScreenOn = "Keep screen on",
+    keepScreenOnHint = "The screen stays awake while you read",
+    tapZoneGuide = "Tap zone guide",
+    tapZoneGuideHint = "Briefly shows the left · center · right tap areas when you open the reader",
+    hideSmallImages = "Hide tiny images",
+    hideSmallImagesHint = "Skips images narrower than 110px",
     settingsHint = "Settings are saved on this device"
 )
 
-fun stringsFor(language: AppLanguage): UiStrings =
-    if (language == AppLanguage.EN) EnglishStrings else KoreanStrings
+val ChineseStrings = UiStrings(
+    appName = "漫画阅读器",
+    tagline = "粘贴链接即可开始阅读",
+    urlLabel = "漫画地址",
+    urlPlaceholder = "https://example.com/episode/12",
+    paste = "粘贴",
+    pasteDone = "已粘贴链接",
+    pasteEmpty = "剪贴板里没有地址",
+    open = "打开",
+    opening = "打开中",
+    openEmpty = "请先输入地址",
+    openHint = "粘贴地址后点打开即可阅读",
+    recentLinks = "最近打开",
+    clearInput = "清空",
+    fillInput = "已填入地址",
+    tabRecent = "最近",
+    tabFavorites = "收藏",
+    tabLibrary = "书架",
+    emptyRecentTitle = "还没有读过漫画",
+    emptyRecentBody = "在上方粘贴链接并点打开，\n阅读进度会保存在这里。",
+    emptyFavoriteTitle = "还没有收藏",
+    emptyFavoriteBody = "在阅读页顶部点爱心，\n想再看一遍的作品会放在这里。",
+    emptyLibraryTitle = "书架是空的",
+    emptyLibraryBody = "开始阅读的作品会自动加入书架，\n读到结尾会标记为已读完。",
+    continueReading = "继续阅读",
+    delete = "删除",
+    removed = "已从列表中移除",
+    reading = "阅读中",
+    finished = "已读完",
+    settings = "设置",
+    close = "关闭",
+    justNow = "刚刚",
+    minutesAgo = "%d分钟前",
+    hoursAgo = "%d小时前",
+    daysAgo = "%d天前",
+    libraryHint = "读过的作品会自动加入书架",
+
+    back = "返回",
+    readingMode = "阅读模式",
+    viewSettings = "显示设置",
+    modeWebtoon = "竖排条漫",
+    modeSingle = "单页",
+    modeDouble = "双页",
+    modeSplit = "对半模式",
+    modeWebtoonHint = "图片上下无缝滚动",
+    modeSingleHint = "一次一页，左右翻页",
+    modeDoubleHint = "两页并排（平板·横屏）",
+    modeSplitHint = "把跨页扫描图左右拆开放大",
+    modeShortWebtoon = "条漫",
+    modeShortSingle = "单页",
+    modeShortDouble = "双页",
+    modeShortSplit = "对半",
+    splitDirection = "对半模式方向",
+    splitLtr = "左 → 右（韩国漫画）",
+    splitRtl = "右 → 左（日本漫画）",
+    rotation = "画面旋转",
+    rotated = "已旋转 %d°",
+    favorite = "收藏",
+    favoriteAdded = "已加入收藏",
+    favoriteRemoved = "已取消收藏",
+    markFinished = "标记为已读完",
+    markedFinished = "已标记为读完",
+    unmarkedFinished = "已取消读完标记",
+    prevChapter = "上一话",
+    nextChapter = "下一话",
+    prevPage = "上一页",
+    nextPage = "下一页",
+    prefetchReady = "下一话已预载",
+    tapGuideTitle = "点画面即可翻页",
+    tapGuideBody = "点左、右边缘翻页，\n点中间会显示上下菜单。",
+    tapGuideGotIt = "知道了",
+    tapZonePrev = "上一页",
+    tapZoneCenter = "菜单",
+    tapZoneNext = "下一页",
+    retry = "重试",
+    loading = "加载中",
+    closeBars = "点一下画面可隐藏上下栏",
+    showBars = "点一下画面可显示上下栏",
+    finishedBadge = "已读完",
+    readerHint = "单击：隐藏栏 · 双击：放大 · 双指：缩放",
+
+    theme = "主题",
+    themeSystem = "跟随系统",
+    themeLight = "浅色",
+    themeDark = "深色",
+    defaultMode = "默认阅读模式",
+    language = "语言",
+    languageKo = "한국어",
+    languageEn = "English",
+    languageZh = "中文",
+    appearance = "画面",
+    keepScreenOn = "防止息屏",
+    keepScreenOnHint = "阅读时屏幕不会熄灭",
+    tapZoneGuide = "点击区域提示",
+    tapZoneGuideHint = "打开阅读器时短暂显示左·中·右点击提示",
+    hideSmallImages = "隐藏小图标·横幅",
+    hideSmallImagesHint = "不显示小于 110px 的图片",
+    settingsHint = "设置会保存在本机"
+)
+
+fun stringsFor(language: AppLanguage): UiStrings = when (language) {
+    AppLanguage.KO -> KoreanStrings
+    AppLanguage.EN -> EnglishStrings
+    AppLanguage.ZH -> ChineseStrings
+}
 
 val LocalStrings = staticCompositionLocalOf { KoreanStrings }
 
@@ -261,7 +427,7 @@ val LocalStrings = staticCompositionLocalOf { KoreanStrings }
 fun pageCounter(page: Int, total: Int): String =
     "${page.coerceAtLeast(0)} / ${total.coerceAtLeast(0)}"
 
-/** [timestamp]를 "3시간 전"처럼 사람이 읽기 쉬운 문장으로 바꾼다. */
+/** [timestamp]를 "3시간 전"처럼 사람이 읽기 쉽게(그 언어로) 바꾼다. */
 fun relativeTime(timestamp: Long, strings: UiStrings, now: Long = System.currentTimeMillis()): String {
     if (timestamp <= 0L) return strings.justNow
     val diff = (now - timestamp).coerceAtLeast(0L)

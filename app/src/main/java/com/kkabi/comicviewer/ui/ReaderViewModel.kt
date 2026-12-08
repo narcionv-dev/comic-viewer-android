@@ -219,6 +219,28 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsStore.setHideSmallImages(hide) }
     }
 
+    /** 본문 회전을 저장한다. 다음 화를 열거나 앱을 다시 켜도 같은 각도로 시작한다. */
+    fun setRotation(degrees: Int) {
+        viewModelScope.launch { settingsStore.setRotation(degrees) }
+    }
+
+    fun setKeepScreenOn(keep: Boolean) {
+        viewModelScope.launch { settingsStore.setKeepScreenOn(keep) }
+    }
+
+    fun setTapZoneGuide(show: Boolean) {
+        viewModelScope.launch { settingsStore.setTapZoneGuide(show) }
+    }
+
+    // ------------------------------------------------------------ 다음 화 미리 받기
+
+    /**
+     * 다음 화를 미리 받아 두었는지. 코어의 [NextChapterPreloader.prefetchedChapters]를 읽기만 한다
+     * (코어는 건드리지 않는다). 값이 바뀌어도 자동으로 다시 그려지지는 않으므로 뷰어가 가끔 확인한다.
+     */
+    fun isChapterPrefetched(url: String?): Boolean =
+        !url.isNullOrBlank() && url in preloader.prefetchedChapters
+
     // ------------------------------------------------------------ 이미지 크기
 
     /** 이미지를 받았을 때 뷰어가 알려 준다. 반반 모드 분할과 소형 이미지 판정에 쓴다. */
