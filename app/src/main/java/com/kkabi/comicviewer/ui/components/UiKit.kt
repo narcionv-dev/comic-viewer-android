@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
  *
  * 홈의 최근 기록·즐겨찾기·보관함 전환처럼 "같은 자리의 여러 목록"을 바꿀 때 쓴다.
  * [counts]를 주면 라벨 옆에 목록 개수를 작게 붙인다(0이면 흐리게).
+ * 탭이 4개처럼 많을 때는 [compact]로 글자를 한 단계 줄여 좁은 화면(320dp)에서도 라벨이 잘리지 않게 한다.
  */
 @Composable
 fun PillTabRow(
@@ -66,7 +67,8 @@ fun PillTabRow(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 44.dp,
-    counts: List<Int>? = null
+    counts: List<Int>? = null,
+    compact: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -122,7 +124,11 @@ fun PillTabRow(
                         Text(
                             text = label,
                             color = textColor,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = if (compact) {
+                                MaterialTheme.typography.labelMedium
+                            } else {
+                                MaterialTheme.typography.labelLarge
+                            },
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

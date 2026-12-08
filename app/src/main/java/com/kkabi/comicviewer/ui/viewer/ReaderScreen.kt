@@ -43,12 +43,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -57,9 +60,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,11 +92,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.kkabi.comicviewer.core.ComicChapter
+import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.HalfSplitHelper
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.ReaderViewModel
+import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.RoundIconButton
 import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.home.modeShortLabel
@@ -258,6 +267,66 @@ fun ReaderScreen(
 
     val isFavorite = vm.isFavorite(chapter.url)
     val isFinished = vm.isFinished(chapter.url)
+
+    // 이 화의 저장(오프라인) 상태. 코어 저장소의 StateFlow를 그대로 구독한다.
+    val downloadStates by vm.downloadStates.collectAsState()
+    val downloadState = downloadStates[chapter.url]
+    var deleteDownloadOpen by remember(chapter.url) { mutableStateOf(false) }
+
+    // 받기 시작 → 완료/실패로 바뀔 때만 한 번 알린다(이미 저장된 화를 열었을 때는 조용히).
+    var saving by remember(chapter.url) { mutableStateOf(false) }
+    LaunchedEffect(downloadState) {
+        when (val current = downloadState) {
+            is DownloadState.Downloading -> saving = true
+            is DownloadState.Completed -> if (saving) {
+                saving = false
+                notify(strings.downloadDone)
+            }
+
+            is DownloadState.Failed -> if (saving) {
+                saving = false
+                notify(current.message)
+            }
+
+            DownloadState.Idle, null -> saving = false
+        }
+    }
+
+    val onDownloadClick: () -> Unit = {
+        when (downloadChipModel(downloadState, strings).action) {
+            DownloadChipAction.DOWNLOAD, DownloadChipAction.RETRY -> {
+                vm.downloadChapter(chapter)
+                notify(strings.downloadStarted)
+            }
+
+            DownloadChipAction.CANCEL -> {
+                vm.cancelDownload(chapter.url)
+                notify(strings.downloadCancelled)
+            }
+
+            DownloadChipAction.DELETE -> deleteDownloadOpen = true
+        }
+    }
+
+    // 앱이 백그라운드로 가면(ON_STOP) 미리 받아 둔 임시 캐시를 비우고,
+    // 다시 돌아오면(ON_START) 지금 화 기준으로 다음 화 미리 받기를 다시 시작한다.
+    // 이웃 화로 넘어가는 것만으로는 화면이 그대로라 여기가 불리지 않으므로,
+    // 2화 이내 이동은 캐시를 그대로 쓰고 진짜로 앱을 벗어날 때만 정리된다.
+    val cacheCleared = remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        cacheCleared.value = true
+        vm.clearTempCache()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (cacheCleared.value) {
+            cacheCleared.value = false
+            vm.prefetchNext(chapter.nextUrl)
+        }
+    }
+    // 뷰어를 떠나 홈으로 돌아갈 때도 임시 캐시를 비운다(저장해 둔 화는 그대로 남는다).
+    DisposableEffect(Unit) {
+        onDispose { vm.clearTempCache() }
+    }
 
     ReaderWindowEffects(barsVisible = barsVisible, keepScreenOn = vm.settings.keepScreenOn)
 
@@ -454,6 +523,7 @@ fun ReaderScreen(
                 isFavorite = isFavorite,
                 rotation = rotation,
                 refreshLabel = strings.refresh,
+                downloadState = downloadState,
                 onBack = onBack,
                 onRefresh = ::refreshChapter,
                 onToggleFavorite = {
@@ -462,7 +532,8 @@ fun ReaderScreen(
                     }
                 },
                 onRotate = { changeRotation(rotation.next()) },
-                onOpenSettings = { sheetOpen = true }
+                onOpenSettings = { sheetOpen = true },
+                onDownload = onDownloadClick
             )
         }
 
@@ -488,6 +559,30 @@ fun ReaderScreen(
                 }
             )
         }
+    }
+
+    if (deleteDownloadOpen) {
+        AlertDialog(
+            onDismissRequest = { deleteDownloadOpen = false },
+            title = { Text(strings.downloadDeleteTitle) },
+            text = { Text(strings.downloadDeleteBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteDownloadOpen = false
+                        vm.deleteDownload(chapter.url)
+                        notify(strings.downloadRemoved)
+                    }
+                ) {
+                    Text(strings.downloadDeleteConfirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteDownloadOpen = false }) {
+                    Text(strings.close)
+                }
+            }
+        )
     }
 
     if (sheetOpen) {
@@ -587,11 +682,13 @@ private fun TopReaderBar(
     isFavorite: Boolean,
     rotation: Rotation,
     refreshLabel: String,
+    downloadState: DownloadState?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRotate: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onDownload: () -> Unit
 ) {
     val strings = LocalStrings.current
     Column(
@@ -607,9 +704,11 @@ private fun TopReaderBar(
                 )
             )
             .statusBarsPadding()
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 6.dp)
             .padding(top = 6.dp, bottom = 14.dp)
     ) {
+        // 버튼 간격을 2dp로 좁혀(각 버튼의 44dp 터치 영역은 그대로) 320dp 좁은 화면에서도
+        // 제목이 최대한 남도록 한다. 저장 버튼은 아래 줄에 두어 제목 폭을 더 잡아 먹지 않는다.
         Row(verticalAlignment = Alignment.CenterVertically) {
             RoundIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -618,19 +717,19 @@ private fun TopReaderBar(
                 tint = Color.White,
                 background = Color.White.copy(alpha = 0.12f)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = title,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 6.dp),
+                    .padding(end = 4.dp),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            // 화 전체 새로고침: 지금 화의 모든 이미지를 다시 받는다(실패한 이미지 포함).
+            // 화 전체 새로고침: 지금 화의 모든 이미지를 다시 받고, 회차도 저장본을 건너뛰고 새로 읽는다.
             RoundIconButton(
                 icon = Icons.Filled.Refresh,
                 contentDescription = refreshLabel,
@@ -638,7 +737,7 @@ private fun TopReaderBar(
                 tint = Color.White,
                 background = Color.White.copy(alpha = 0.12f)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             RoundIconButton(
                 icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                 contentDescription = strings.favorite,
@@ -646,14 +745,14 @@ private fun TopReaderBar(
                 tint = if (isFavorite) Coral400 else Color.White,
                 background = Color.White.copy(alpha = 0.12f)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             // 회전은 지금 각도를 글자로 보여 준다(새로고침 아이콘과 헷갈리지 않도록).
             RotateDegreeButton(
                 rotation = rotation,
                 contentDescription = strings.rotation,
                 onClick = onRotate
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             RoundIconButton(
                 icon = Icons.Filled.Settings,
                 contentDescription = strings.viewSettings,
@@ -663,11 +762,80 @@ private fun TopReaderBar(
             )
         }
         // 모드·페이지는 둘째 줄에 두어, 버튼이 많아도 제목과 서로 밀리지 않게 한다.
+        // 이 화의 저장(오프라인) 상태는 오른쪽 끝 칩으로 두어 진행률까지 보여 준다.
         Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             HudPill(text = modeBadge, emphasized = true)
             Spacer(Modifier.width(6.dp))
             HudPill(text = pageText)
+            Spacer(Modifier.weight(1f))
+            DownloadChip(state = downloadState, onClick = onDownload)
+        }
+    }
+}
+
+/**
+ * 상단 바의 저장 칩. 상태에 따라 "저장 / 3/20 / 저장됨 / 다시 시도"로 바뀌고,
+ * 누르면 받기 시작·취소·지우기 확인·다시 시도로 이어진다.
+ */
+@Composable
+private fun DownloadChip(
+    state: DownloadState?,
+    onClick: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val model = downloadChipModel(state, strings)
+    val container = if (model.active) Coral400.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.14f)
+    val contentColor = if (model.active) Color(0xFF1A0B05) else Color.White
+    Box(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = model.actionLabel, onClick = onClick)
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(shape = CircleShape, color = container, contentColor = contentColor) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when (state) {
+                    is DownloadState.Downloading -> CircularProgressIndicator(
+                        modifier = Modifier.size(11.dp),
+                        strokeWidth = 1.5.dp,
+                        color = contentColor
+                    )
+
+                    is DownloadState.Completed -> Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp)
+                    )
+
+                    is DownloadState.Failed -> Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp)
+                    )
+
+                    DownloadState.Idle, null -> Icon(
+                        imageVector = AppGlyphs.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = model.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

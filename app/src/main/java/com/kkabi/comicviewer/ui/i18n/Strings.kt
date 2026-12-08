@@ -120,7 +120,25 @@ data class UiStrings(
     val openFailed: String = "페이지를 열지 못했어요.",
     val refresh: String = "새로고침",
     val refreshed: String = "이미지를 다시 불러오는 중이에요",
-    val modeStaysForSession: String = "고른 모드는 다음 화에도 이어져요"
+    val modeStaysForSession: String = "고른 모드는 다음 화에도 이어져요",
+
+    // 화 저장(오프라인)·보관함 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val download: String = "저장",
+    val downloaded: String = "저장됨",
+    val downloadRetry: String = "다시 시도",
+    val downloadCancel: String = "저장 취소",
+    val downloadStarted: String = "이 화를 저장하기 시작했어요",
+    val downloadCancelled: String = "저장을 취소했어요",
+    val downloadDone: String = "저장을 마쳤어요",
+    val downloadRemoved: String = "저장된 화를 지웠어요",
+    val downloadDeleteTitle: String = "저장된 화를 지울까요?",
+    val downloadDeleteBody: String = "인터넷 없이 보려고 받아 둔 이미지를 지워요.\n나중에 사이트에서 다시 받을 수 있어요.",
+    val downloadDeleteConfirm: String = "지우기",
+    val tabOffline: String = "저장됨",
+    val emptyOfflineTitle: String = "저장된 화가 없어요",
+    val emptyOfflineBody: String = "뷰어 위쪽 저장 버튼을 누르면\n이 화를 인터넷 없이 볼 수 있게 받아 둡니다.",
+    val offlineBadge: String = "오프라인",
+    val chapterPages: String = "%d장"
 )
 
 val KoreanStrings = UiStrings(
@@ -441,6 +459,30 @@ val LocalStrings = staticCompositionLocalOf { KoreanStrings }
 /** "12 / 40" 처럼 페이지 표시를 만든다. 언어와 무관하게 같은 모양을 쓴다. */
 fun pageCounter(page: Int, total: Int): String =
     "${page.coerceAtLeast(0)} / ${total.coerceAtLeast(0)}"
+
+/**
+ * 저장한 화의 크기를 "820KB" · "1.2MB"처럼 짧게 쓴다.
+ * 보관함 목록과 저장 완료 안내에서 쓴다(숫자 단위는 언어와 상관없이 KB·MB로 통일).
+ */
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0KB"
+    val unit = 1024.0
+    return when {
+        bytes < 1024L -> "${bytes}B"
+        bytes < 1024L * 1024L -> "${oneDecimal(bytes / unit)}KB"
+        else -> "${oneDecimal(bytes / (unit * unit))}MB"
+    }
+}
+
+/** 소수 첫째 자리까지 쓰되 .0은 떼어 낸다(1.2, 12). */
+private fun oneDecimal(value: Double): String {
+    val tenths = kotlin.math.round(value * 10.0).toLong()
+    return if (tenths % 10L == 0L) {
+        (tenths / 10L).toString()
+    } else {
+        String.format(java.util.Locale.US, "%.1f", tenths / 10.0)
+    }
+}
 
 /** [timestamp]를 "3시간 전"처럼 사람이 읽기 쉽게(그 언어로) 바꾼다. */
 fun relativeTime(timestamp: Long, strings: UiStrings, now: Long = System.currentTimeMillis()): String {

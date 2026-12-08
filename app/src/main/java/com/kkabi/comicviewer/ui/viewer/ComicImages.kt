@@ -3,6 +3,7 @@ package com.kkabi.comicviewer.ui.viewer
 import android.content.Context
 import coil.Coil
 import coil.ImageLoader
+import coil.disk.DiskCache
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -20,6 +21,16 @@ private const val IMAGE_ACCEPT = "image/avif,image/webp,image/apng,image/*,*/*;q
 
 /** 일시적 실패를 다시 시도하는 횟수(처음 요청 + 2회). */
 private const val MAX_RETRIES = 2
+
+/**
+ * 이미지 디스크 캐시 상한(80MB).
+ *
+ * Coil 기본값(디스크의 2%)은 기기마다 너무 작거나 커서, 만화 이미지를 한 화씩 넘길 때
+ * 캐시가 금방 밀리거나 오래 남았다. 상한을 정해 두면 읽는 동안에는 충분히 재사용되고,
+ * 그 이상은 Coil이 오래된 것부터 스스로 지운다(앱 내부 저장소의 오프라인 저장 화는
+ * `filesDir/downloaded_chapters/`라 이 캐시와 별개로 남는다).
+ */
+private const val MAX_DISK_CACHE_BYTES = 80L * 1024L * 1024L
 
 /** 첫 재시도 전에 쉬는 시간. 재시도마다 두 배로 늘린다(0.4초 → 0.8초). */
 private const val FIRST_BACKOFF_MS = 400L
@@ -66,10 +77,19 @@ object ComicImages {
                     .addInterceptor(TransientRetryInterceptor())
                     .build()
             )
+            .diskCache(
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve(DISK_CACHE_DIR))
+                    .maxSizeBytes(MAX_DISK_CACHE_BYTES)
+                    .build()
+            )
             .crossfade(120)
             // 서버가 no-store를 보내도 받아 둔 이미지는 다시 쓴다(읽는 동안 같은 이미지를 또 받지 않도록).
             .respectCacheHeaders(false)
             .build()
+
+    /** 이미지 캐시 폴더 이름(`cacheDir` 아래). */
+    private const val DISK_CACHE_DIR = "image_cache"
 }
 
 /** 이미지 형식을 알려 주는 Accept 헤더를 붙인다. */

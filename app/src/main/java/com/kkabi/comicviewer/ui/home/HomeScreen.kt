@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,9 +68,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kkabi.comicviewer.core.DownloadedChapterSummary
 import com.kkabi.comicviewer.core.FavoritesStore
 import com.kkabi.comicviewer.core.ReaderPositionStore
 import com.kkabi.comicviewer.ui.ReaderViewModel
+import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.EmptyState
 import com.kkabi.comicviewer.ui.components.InfoPill
 import com.kkabi.comicviewer.ui.components.PillTabRow
@@ -78,6 +81,7 @@ import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
+import com.kkabi.comicviewer.ui.i18n.formatBytes
 import com.kkabi.comicviewer.ui.i18n.pageCounter
 import com.kkabi.comicviewer.ui.i18n.relativeTime
 import com.kkabi.comicviewer.ui.theme.Amber300
@@ -88,10 +92,11 @@ import com.kkabi.comicviewer.ui.theme.Teal300
 import kotlin.math.roundToInt
 
 /**
- * 보관함(홈). 위에서 만화 주소를 붙여넣어 열고, 아래 알약 탭으로 최근 기록·즐겨찾기·보관함을 오간다.
+ * 보관함(홈). 위에서 만화 주소를 붙여넣어 열고, 아래 알약 탭으로 최근 기록·즐겨찾기·보관함·저장된 화를 오간다.
  *
  * 코어의 [ReaderPositionStore.recent]와 [FavoritesStore.favoritesFlow]·[FavoritesStore.libraryFlow]를
- * 뷰모델이 구독해 둔 값을 그대로 그리기만 한다.
+ * 뷰모델이 구독해 둔 값을 그대로 그리기만 하고, "저장됨" 탭은 오프라인 저장소([com.kkabi.comicviewer.core.ChapterDownloadStore])의
+ * 목록을 그대로 그린다.
  */
 @Composable
 fun HomeScreen(
@@ -107,6 +112,9 @@ fun HomeScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var pendingOpen by remember { mutableStateOf(false) }
+
+    // 오프라인으로 저장한 화 목록(코어 저장소의 StateFlow).
+    val downloads by vm.downloadedChapters.collectAsState()
 
     // 주소를 열어 화가 도착하면 그때 뷰어로 넘어간다(로딩·오류는 홈에서 보여 준다).
     LaunchedEffect(pendingOpen, state.loading, state.chapter?.url) {
@@ -184,10 +192,11 @@ fun HomeScreen(
 
             Spacer(Modifier.height(16.dp))
             PillTabRow(
-                labels = listOf(strings.tabRecent, strings.tabFavorites, strings.tabLibrary),
+                labels = listOf(strings.tabRecent, strings.tabFavorites, strings.tabLibrary, strings.tabOffline),
                 selectedIndex = tab,
                 onSelect = { tab = it },
-                counts = listOf(vm.recent.size, vm.favorites.size, vm.library.size)
+                counts = listOf(vm.recent.size, vm.favorites.size, vm.library.size, downloads.size),
+                compact = true
             )
             Spacer(Modifier.height(10.dp))
 
@@ -220,12 +229,21 @@ fun HomeScreen(
                             }
                         )
 
-                        else -> LibraryList(
+                        2 -> LibraryList(
                             items = vm.library,
                             onOpen = open,
                             onRemove = { url ->
                                 vm.removeFromLibrary(url)
                                 notify(strings.removed)
+                            }
+                        )
+
+                        else -> OfflineList(
+                            items = downloads,
+                            onOpen = open,
+                            onDelete = { summary ->
+                                vm.deleteDownload(summary.url)
+                                notify(strings.downloadRemoved)
                             }
                         )
                     }
@@ -689,6 +707,49 @@ private fun LibraryList(
                 badgeText = if (item.finished) badge else null,
                 onOpen = { onOpen(item.url) },
                 onRemove = { onRemove(item.url) }
+            )
+        }
+    }
+}
+
+/**
+ * 저장된 화(오프라인 보관함) 목록. 제목·장수·용량·저장 시각을 보여 주고,
+ * 탭하면 그 화를 저장본에서 바로 열고(오프라인 우선), ✕는 받아 둔 이미지를 지운다.
+ */
+@Composable
+private fun OfflineList(
+    items: List<DownloadedChapterSummary>,
+    onOpen: (String) -> Unit,
+    onDelete: (DownloadedChapterSummary) -> Unit
+) {
+    val strings = LocalStrings.current
+    if (items.isEmpty()) {
+        EmptyState(
+            icon = AppGlyphs.Download,
+            title = strings.emptyOfflineTitle,
+            body = strings.emptyOfflineBody
+        )
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 16.dp)
+    ) {
+        items(items = items, key = { it.url }) { item ->
+            val parts = listOf(
+                strings.chapterPages.format(item.pageCount),
+                formatBytes(item.totalBytes),
+                relativeTime(item.savedAtMillis, strings)
+            )
+            ChapterCard(
+                title = item.title.ifBlank { hostOf(item.url).ifBlank { item.url } },
+                subtitle = parts.joinToString(" · "),
+                seed = item.url,
+                fraction = null,
+                badgeText = strings.offlineBadge,
+                onOpen = { onOpen(item.url) },
+                onRemove = { onDelete(item) }
             )
         }
     }

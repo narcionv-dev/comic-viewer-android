@@ -12,6 +12,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,8 +45,9 @@ fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
     val settings = vm.settings
     val context = LocalContext.current
 
-    // 만화 이미지 로더(넉넉한 타임아웃·자동 재시도)를 앱 전체 이미지 로더로 한 번만 꽂는다.
-    remember(context) { ComicImages.install(context) }
+    // 만화 이미지 로더(넉넉한 타임아웃·자동 재시도·80MB 디스크 캐시)를 앱 전체 이미지 로더로 한 번만 꽂는다.
+    // 컴포지션 중에 remember로 설치하지 않고, 컴포지션이 끝난 뒤 부수효과 블록에서 한 번만 실행한다.
+    LaunchedEffect(context) { ComicImages.install(context) }
 
     ComicViewerTheme(themeMode = settings.themeMode) {
         val strings = stringsFor(settings.language)

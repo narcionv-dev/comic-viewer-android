@@ -7,8 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kkabi.comicviewer.core.ChapterDownloadStore
 import com.kkabi.comicviewer.core.ComicChapter
 import com.kkabi.comicviewer.core.ComicRepository
+import com.kkabi.comicviewer.core.DownloadState
+import com.kkabi.comicviewer.core.DownloadedChapterSummary
 import com.kkabi.comicviewer.core.FavoritesStore
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.ImageSize
@@ -19,6 +22,7 @@ import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
 import com.kkabi.comicviewer.ui.theme.ThemeMode
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -30,7 +34,12 @@ import kotlinx.coroutines.launch
  */
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = ComicRepository()
+    /**
+     * 화 하나를 앱 내부 저장소에 받아 두는 저장소(오프라인 보관함).
+     * [ComicRepository]에 넘겨서, 저장해 둔 화는 네트워크 없이 바로 열린다.
+     */
+    private val downloadStore = ChapterDownloadStore(application)
+    private val repository = ComicRepository(downloadStore = downloadStore)
     private val positionStore = ReaderPositionStore(application)
     private val preloader = NextChapterPreloader(application, repository)
     private val favoritesStore = FavoritesStore(application)
@@ -54,6 +63,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 지금 화에서 크기를 확인한 이미지들(번호 → 픽셀 크기). 반반 모드 분할과 소형 이미지 판정에 쓴다. */
     val imageSizes = mutableStateMapOf<Int, ImageSize>()
+
+    /** 화 주소별 저장(다운로드) 진행 상태. 없으면 처음 받기 상태다. */
+    val downloadStates: StateFlow<Map<String, DownloadState>> = downloadStore.states
+
+    /** 저장해 둔 화 목록(최근에 받은 것부터). 홈의 "저장됨" 탭이 그대로 그린다. */
+    val downloadedChapters: StateFlow<List<DownloadedChapterSummary>> = downloadStore.downloadedList
 
     /**
      * 이번 실행에서 마지막으로 고른 읽기 모드. 뷰어에서 모드를 바꾸면 다음 화도 이 모드로 연다.
@@ -82,15 +97,20 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * [url]을 열어 이미지 목록을 받는다. 비어 있으면 [state]의 입력값을 쓴다.
+     * [forceNetwork]가 true면 저장해 둔 화가 있어도 사이트에서 새로 읽는다(새로고침).
      * [onLoaded]는 성공했을 때만 메인 스레드에서 불린다(홈에서 뷰어로 넘어갈 때 사용).
      */
-    fun load(url: String = state.urlInput, onLoaded: (ComicChapter) -> Unit = {}) {
+    fun load(
+        url: String = state.urlInput,
+        forceNetwork: Boolean = false,
+        onLoaded: (ComicChapter) -> Unit = {}
+    ) {
         val target = url.trim()
         if (target.isEmpty() || state.loading) return
         preloader.cancel()
         viewModelScope.launch {
             state = state.copy(urlInput = target, loading = true, error = null)
-            repository.loadChapter(target)
+            repository.loadChapter(target, forceNetwork = forceNetwork)
                 .onSuccess { chapter ->
                     imageSizes.clear()
                     state = state.copy(loading = false, chapter = chapter, error = null)
@@ -124,8 +144,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         state.chapter?.nextUrl?.let { load(it) }
     }
 
+    /** 뷰어의 새로고침(↻). 저장본을 건너뛰고 사이트에서 이 화를 다시 읽는다. */
     fun reload() {
-        state.chapter?.url?.let { load(it) }
+        state.chapter?.url?.let { load(it, forceNetwork = true) }
     }
 
     fun clearError() {
@@ -206,7 +227,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        preloader.cancel()
+        // 앱(액티비티)을 벗어날 때 미리 받아 둔 임시 캐시도 함께 비운다.
+        // 오프라인 저장 화(filesDir/downloaded_chapters)는 그대로 남는다.
+        preloader.clearTempCache()
         super.onCleared()
     }
 
@@ -262,6 +285,40 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun isChapterPrefetched(url: String?): Boolean =
         !url.isNullOrBlank() && url in preloader.prefetchedChapters
+
+    /** 다음 화를 다시 미리 받아 둔다(임시 캐시를 비운 뒤 뷰어로 돌아왔을 때). */
+    fun prefetchNext(url: String?) {
+        preloader.prefetch(url)
+    }
+
+    /**
+     * 미리 받아 둔 임시 캐시를 모두 비운다(프리로드 취소 + Coil 메모리·디스크 캐시).
+     * 뷰어를 떠나거나 앱이 백그라운드로 갈 때 부른다. 저장해 둔 화는 지우지 않는다.
+     */
+    fun clearTempCache() {
+        preloader.clearTempCache()
+    }
+
+    // ------------------------------------------------------------ 화 저장(오프라인)
+
+    /** 지금 화를 앱 안에 저장한다. 이미 받는 중이면 코어가 무시한다. */
+    fun downloadChapter(chapter: ComicChapter) {
+        downloadStore.downloadChapter(chapter)
+    }
+
+    /** 받는 중인 화를 멈춘다(반쯤 받은 임시 파일은 코어가 지운다). */
+    fun cancelDownload(url: String) {
+        downloadStore.cancelDownload(url)
+    }
+
+    /** 저장해 둔 화를 지운다. */
+    fun deleteDownload(url: String) {
+        downloadStore.deleteChapter(url)
+    }
+
+    /** [url]의 화를 다 받아 두었는지. */
+    fun isDownloaded(url: String?): Boolean =
+        !url.isNullOrBlank() && downloadStore.isDownloaded(url)
 
     // ------------------------------------------------------------ 이미지 크기
 
