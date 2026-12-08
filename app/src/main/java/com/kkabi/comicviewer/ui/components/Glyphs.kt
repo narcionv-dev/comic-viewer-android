@@ -9,10 +9,49 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
+
+/**
+ * material-icons-core에 없는 아이콘을 직접 그린다.
+ *
+ * 아이콘은 [androidx.compose.material3.Icon]이 tint로 칠하므로 선 색은 검정으로 두고 모양만 잡는다.
+ */
+object AppGlyphs {
+
+    /** 아래로 내려받는 화살표(저장). 상단 바 저장 칩과 빈 보관함 안내에 쓴다. */
+    val Download: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Download",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 3.5f)
+                lineTo(12f, 14.5f)
+                moveTo(7.5f, 10f)
+                lineTo(12f, 14.5f)
+                lineTo(16.5f, 10f)
+                moveTo(5f, 18.5f)
+                lineTo(19f, 18.5f)
+            }
+        }.build()
+    }
+}
 
 /**
  * 읽기 모드를 한눈에 알아보는 작은 도해.
