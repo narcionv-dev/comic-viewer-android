@@ -1,0 +1,601 @@
+package com.kkabi.comicviewer.core
+
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+
+/** 저장해 둔 화 하나의 요약. 보관함 화면에서 목록으로 보여 준다. */
+data class DownloadedChapterSummary(
+    val url: String,
+    val title: String,
+    val pageCount: Int,
+    val savedAtMillis: Long,
+    val totalBytes: Long
+)
+
+/** 화 하나의 다운로드 진행 상태. */
+sealed interface DownloadState {
+    /** 받는 중이 아니고 저장된 것도 없는 상태. */
+    data object Idle : DownloadState
+
+    /** 받는 중. [completed]장 / [total]장. */
+    data class Downloading(val completed: Int, val total: Int) : DownloadState
+
+    /** 다 받아서 저장을 마쳤다. [totalBytes]는 저장한 이미지의 합계 크기. */
+    data class Completed(val totalBytes: Long) : DownloadState
+
+    /** 실패했거나 취소됐다. [message]는 사용자에게 그대로 보여 줄 수 있는 문장이다. */
+    data class Failed(val message: String) : DownloadState
+}
+
+/**
+ * 만화 한 화의 이미지를 앱 내부 저장소에 내려받아 두고, 나중에 인터넷 없이 연다.
+ *
+ * 저장 위치는 `filesDir/downloaded_chapters/{주소 해시}/`라서 별도 저장소 권한이 필요 없고,
+ * 앱을 지우면 같이 지워진다. 한 화는 이렇게 저장된다.
+ *
+ * ```
+ * downloaded_chapters/3f2a91c0d47b8e15/
+ *   001.jpg, 002.jpg, ...   ← 이미지 원본
+ *   meta.json               ← 제목·주소·이전/다음 화·이미지 목록·저장 시각
+ * ```
+ *
+ * 받는 중에는 `{해시}.part` 임시 폴더에 쓰고, 전부 성공했을 때만 본 폴더로 옮긴다.
+ * 그래서 중간에 실패하거나 취소해도 반쯤 받은 화가 "저장됨"으로 보이지 않는다.
+ *
+ * 이미지 요청에는 [ComicImage.referer]와 [ComicExtractor.UA]를 반드시 함께 보낸다.
+ * 대부분의 만화 사이트가 Referer가 없으면 이미지를 403으로 막기 때문이다.
+ *
+ * 진행 상태는 [states], 저장된 화 목록은 [downloadedList]로 구독한다.
+ * 둘 다 StateFlow라 Compose에서는 `collectAsState()`로 그대로 쓸 수 있다.
+ *
+ * ui에서는 `val downloads = ChapterDownloadStore(context)`처럼 하나 만들어 쓰고,
+ * [ComicRepository]에 넘기면 [ComicRepository.loadChapter]가 저장본을 먼저 본다.
+ *
+ * 테스트나 다른 저장 위치가 필요하면 [File]을 받는 생성자를 쓴다(안드로이드 API를 타지 않는다).
+ */
+class ChapterDownloadStore(
+    private val rootDir: File,
+    private val client: OkHttpClient = defaultClient(),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+) {
+
+    /** 앱 내부 저장소(`filesDir/downloaded_chapters`)를 쓰는 기본 생성자. */
+    constructor(context: Context) : this(File(context.filesDir, DIR_NAME))
+
+    private val lock = Any()
+    private val jobs = HashMap<String, Job>()
+
+    private val _states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
+
+    /** 화 주소별 진행 상태. 받는 중이 아닌 화는 항목이 없을 수 있다(없으면 [DownloadState.Idle]). */
+    val states: StateFlow<Map<String, DownloadState>> = _states.asStateFlow()
+
+    private val _downloadedList = MutableStateFlow<List<DownloadedChapterSummary>>(emptyList())
+
+    /** 저장해 둔 화 목록(최근에 받은 것부터). 앱을 다시 켜도 디스크에서 다시 읽어 채운다. */
+    val downloadedList: StateFlow<List<DownloadedChapterSummary>> = _downloadedList.asStateFlow()
+
+    init {
+        refreshDownloadedList()
+    }
+
+    // ---------------------------------------------------------------- 받기
+
+    /**
+     * [chapter]의 이미지를 모두 내려받아 저장한다.
+     *
+     * 이미 받는 중인 화면 아무 것도 하지 않는다(같은 화를 두 번 눌러도 한 번만 받는다).
+     * 받기는 [Dispatchers.IO]에서 돌고, 이 함수는 바로 돌아온다. 진행 상황은 [states]로 본다.
+     */
+    fun downloadChapter(chapter: ComicChapter) {
+        val url = chapter.url.trim()
+        if (url.isEmpty()) return
+        if (chapter.images.isEmpty()) {
+            synchronized(lock) { jobs.remove(url)?.cancel() }
+            setState(url, DownloadState.Failed("저장할 이미지가 없어요."))
+            return
+        }
+        synchronized(lock) {
+            if (jobs[url]?.isActive == true) return
+            setState(url, DownloadState.Downloading(0, chapter.images.size))
+            jobs[url] = scope.launch { runDownload(chapter, url) }
+        }
+    }
+
+    /** 받기를 멈춘다. 반쯤 받은 임시 파일은 지운다. 받는 중이 아니면 아무 것도 하지 않는다. */
+    fun cancelDownload(url: String) {
+        val key = url.trim()
+        if (key.isEmpty()) return
+        val job = synchronized(lock) {
+            val running = jobs.remove(key)
+            if (running != null) setState(key, DownloadState.Idle)
+            running
+        }
+        // 임시 폴더는 취소된 작업이 스스로 지운다(쓰는 도중에 지우면 다시 생긴다).
+        job?.cancel()
+    }
+
+    // ---------------------------------------------------------------- 읽기
+
+    /**
+     * 저장해 둔 화를 [ComicChapter]로 돌려준다. 저장된 것이 없으면 null.
+     *
+     * 이미지는 `file:///...` 주소의 [ComicImage]로 담아 주므로, ui의 Coil이 네트워크 없이 그대로 읽는다.
+     * [referer]는 저장할 때 쓰인 값을 그대로 보존한다.
+     */
+    fun loadDownloadedChapter(url: String): ComicChapter? {
+        val key = url.trim()
+        if (key.isEmpty()) return null
+        return runCatching {
+            val dir = chapterDir(key)
+            val metaFile = File(dir, META_NAME)
+            if (!metaFile.isFile) return@runCatching null
+            val meta = ChapterMeta.fromJson(metaFile.readText(Charsets.UTF_8)) ?: return@runCatching null
+
+            val images = meta.images.mapNotNull { item ->
+                val file = File(dir, item.file)
+                if (!file.isFile || file.length() <= 0L) return@mapNotNull null
+                ComicImage(file.toURI().toString(), item.referer.ifBlank { meta.url })
+            }
+            if (images.isEmpty()) return@runCatching null
+
+            ComicChapter(
+                title = meta.title.ifBlank { key },
+                url = meta.url.ifBlank { key },
+                prevUrl = meta.prevUrl,
+                nextUrl = meta.nextUrl,
+                images = images
+            )
+        }.getOrNull()
+    }
+
+    /** [url]의 화를 다 받아 두었는지. 받는 중이거나 실패한 것은 false. */
+    fun isDownloaded(url: String): Boolean {
+        val key = url.trim()
+        if (key.isEmpty()) return false
+        return runCatching { File(chapterDir(key), META_NAME).isFile }.getOrDefault(false)
+    }
+
+    /** 저장해 둔 화를 지운다. 받는 중이면 먼저 멈춘다. */
+    fun deleteChapter(url: String) {
+        val key = url.trim()
+        if (key.isEmpty()) return
+        val job = synchronized(lock) { jobs.remove(key) }
+        job?.cancel()
+        deleteRecursively(chapterDir(key))
+        deleteRecursively(tempDirFor(key))
+        synchronized(lock) { _states.value = _states.value - key }
+        refreshDownloadedList()
+    }
+
+    // ---------------------------------------------------------------- 내부
+
+    private suspend fun runDownload(chapter: ComicChapter, url: String) {
+        val tempDir = tempDirFor(url)
+        try {
+            deleteRecursively(tempDir)
+            if (!tempDir.mkdirs() && !tempDir.isDirectory) {
+                throw IOException("저장 폴더를 만들지 못했어요.")
+            }
+
+            val images = chapter.images
+            val metaImages = ArrayList<MetaImage>(images.size)
+            var totalBytes = 0L
+
+            for ((index, image) in images.withIndex()) {
+                coroutineContext.ensureActive()
+                val bytes = fetchImage(image)
+                totalBytes += bytes.size
+                val name = imageFileName(index, image.url)
+                File(tempDir, name).writeBytes(bytes)
+                metaImages.add(MetaImage(name, image.referer))
+                setState(url, DownloadState.Downloading(index + 1, images.size))
+            }
+
+            coroutineContext.ensureActive()
+
+            val meta = ChapterMeta(
+                url = chapter.url,
+                title = chapter.title,
+                prevUrl = chapter.prevUrl,
+                nextUrl = chapter.nextUrl,
+                savedAtMillis = System.currentTimeMillis(),
+                totalBytes = totalBytes,
+                images = metaImages
+            )
+            File(tempDir, META_NAME).writeText(meta.toJson(), Charsets.UTF_8)
+
+            // 다 받은 것만 본 폴더로 옮긴다. 같은 화를 다시 받았으면 옛 저장본을 대체한다.
+            val target = chapterDir(url)
+            deleteRecursively(target)
+            if (!tempDir.renameTo(target)) {
+                tempDir.copyRecursively(target, overwrite = true)
+                deleteRecursively(tempDir)
+            }
+
+            refreshDownloadedList()
+            setState(url, DownloadState.Completed(totalBytes))
+        } catch (cancelled: CancellationException) {
+            deleteRecursively(tempDir)
+            setState(url, DownloadState.Idle)
+            throw cancelled
+        } catch (error: Exception) {
+            deleteRecursively(tempDir)
+            val message = error.message?.takeIf { it.isNotBlank() } ?: "다운로드에 실패했어요."
+            setState(url, DownloadState.Failed(message))
+        } finally {
+            synchronized(lock) { jobs.remove(url) }
+        }
+    }
+
+    /** 이미지 한 장을 받는다. 일시적인 실패는 최대 [MAX_RETRIES]번 다시 시도한다. */
+    private fun fetchImage(image: ComicImage): ByteArray {
+        var attempt = 0
+        while (true) {
+            try {
+                val request = Request.Builder()
+                    .url(image.url)
+                    .header("Referer", image.referer)
+                    .header("User-Agent", ComicExtractor.UA)
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("이미지를 받지 못했어요 (HTTP ${response.code}).")
+                    val body = response.body ?: throw IOException("이미지 내용을 읽지 못했어요.")
+                    return body.bytes()
+                }
+            } catch (error: IOException) {
+                if (attempt >= MAX_RETRIES) throw error
+                attempt++
+                try {
+                    Thread.sleep(RETRY_DELAY_MS)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw error
+                }
+            }
+        }
+    }
+
+    private fun setState(url: String, state: DownloadState) {
+        synchronized(lock) {
+            val next = HashMap(_states.value)
+            if (state == DownloadState.Idle) next.remove(url) else next[url] = state
+            _states.value = next
+        }
+    }
+
+    /** 디스크를 다시 훑어 [downloadedList]를 채운다. 저장본이 있으면 상태도 Completed로 맞춘다. */
+    private fun refreshDownloadedList() {
+        val summaries = runCatching {
+            if (!rootDir.isDirectory) return@runCatching emptyList<DownloadedChapterSummary>()
+            rootDir.listFiles().orEmpty()
+                .filter { it.isDirectory && !it.name.endsWith(TEMP_SUFFIX) }
+                .mapNotNull { dir ->
+                    val metaFile = File(dir, META_NAME)
+                    if (!metaFile.isFile) return@mapNotNull null
+                    val meta = runCatching {
+                        ChapterMeta.fromJson(metaFile.readText(Charsets.UTF_8))
+                    }.getOrNull() ?: return@mapNotNull null
+                    DownloadedChapterSummary(
+                        url = meta.url,
+                        title = meta.title,
+                        pageCount = meta.images.size,
+                        savedAtMillis = meta.savedAtMillis,
+                        totalBytes = meta.totalBytes
+                    )
+                }
+                .sortedByDescending { it.savedAtMillis }
+        }.getOrDefault(emptyList())
+
+        synchronized(lock) {
+            _downloadedList.value = summaries
+            if (summaries.isNotEmpty()) {
+                val next = HashMap(_states.value)
+                for (summary in summaries) {
+                    if (next[summary.url] == null) {
+                        next[summary.url] = DownloadState.Completed(summary.totalBytes)
+                    }
+                }
+                _states.value = next
+            }
+        }
+    }
+
+    private fun chapterDir(url: String): File = File(rootDir, hashPrefix(url))
+
+    private fun tempDirFor(url: String): File = File(rootDir, hashPrefix(url) + TEMP_SUFFIX)
+
+    private fun hashPrefix(url: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(url.trim().toByteArray(Charsets.UTF_8))
+        val hex = StringBuilder(digest.size * 2)
+        for (byte in digest) hex.append("%02x".format(byte.toInt() and 0xFF))
+        return hex.substring(0, HASH_CHARS)
+    }
+
+    private fun imageFileName(index: Int, imageUrl: String): String {
+        val path = imageUrl.substringBefore('?').substringBefore('#')
+        val ext = path.substringAfterLast('/', "").substringAfterLast('.', "").lowercase()
+        val safeExt = if (ext in IMAGE_EXTENSIONS) ext else "jpg"
+        return "%03d.%s".format(index + 1, safeExt)
+    }
+
+    private fun deleteRecursively(target: File) {
+        runCatching {
+            if (target.exists()) target.deleteRecursively()
+        }
+    }
+
+    /** meta.json에 적는 이미지 한 장. [file]은 화 폴더 안의 파일 이름이다. */
+    private data class MetaImage(val file: String, val referer: String)
+
+    /** meta.json의 내용. */
+    private data class ChapterMeta(
+        val url: String,
+        val title: String,
+        val prevUrl: String?,
+        val nextUrl: String?,
+        val savedAtMillis: Long,
+        val totalBytes: Long,
+        val images: List<MetaImage>
+    ) {
+        fun toJson(): String = buildString {
+            append("{\n")
+            append("  \"version\": ").append(META_JSON_VERSION).append(",\n")
+            append("  \"url\": ").append(jsonQuote(url)).append(",\n")
+            append("  \"title\": ").append(jsonQuote(title)).append(",\n")
+            append("  \"prevUrl\": ").append(jsonQuoteOrNull(prevUrl)).append(",\n")
+            append("  \"nextUrl\": ").append(jsonQuoteOrNull(nextUrl)).append(",\n")
+            append("  \"savedAtMillis\": ").append(savedAtMillis).append(",\n")
+            append("  \"totalBytes\": ").append(totalBytes).append(",\n")
+            append("  \"images\": [")
+            append(
+                images.joinToString(", ") { item ->
+                    "{\"file\": ${jsonQuote(item.file)}, \"referer\": ${jsonQuote(item.referer)}}"
+                }
+            )
+            append("]\n")
+            append("}\n")
+        }
+
+        companion object {
+            fun fromJson(text: String): ChapterMeta? {
+                val root = runCatching { MiniJson.parse(text) }.getOrNull() as? Map<*, *> ?: return null
+                val images = (root["images"] as? List<*>).orEmpty().mapNotNull { item ->
+                    val map = item as? Map<*, *> ?: return@mapNotNull null
+                    val file = map["file"] as? String ?: return@mapNotNull null
+                    if (file.isBlank()) return@mapNotNull null
+                    MetaImage(file = file, referer = map["referer"] as? String ?: "")
+                }
+                return ChapterMeta(
+                    url = root["url"] as? String ?: "",
+                    title = root["title"] as? String ?: "",
+                    prevUrl = (root["prevUrl"] as? String)?.takeIf { it.isNotBlank() },
+                    nextUrl = (root["nextUrl"] as? String)?.takeIf { it.isNotBlank() },
+                    savedAtMillis = (root["savedAtMillis"] as? Number)?.toLong() ?: 0L,
+                    totalBytes = (root["totalBytes"] as? Number)?.toLong() ?: 0L,
+                    images = images
+                )
+            }
+        }
+    }
+
+    companion object {
+        /** 앱 내부 저장소에서 저장본을 두는 폴더 이름. */
+        const val DIR_NAME = "downloaded_chapters"
+
+        /** 화 폴더 안의 정보 파일 이름. */
+        const val META_NAME = "meta.json"
+
+        /** 받는 중인 임시 폴더에 붙는 꼬리표. */
+        private const val TEMP_SUFFIX = ".part"
+
+        /** 이미지 요청을 다시 시도하는 횟수(처음 시도 말고 추가로). */
+        private const val MAX_RETRIES = 2
+
+        private const val RETRY_DELAY_MS = 300L
+
+        /** 주소 해시에서 폴더 이름으로 쓰는 앞자리 수(64비트라 겹치지 않는다). */
+        private const val HASH_CHARS = 16
+
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
+
+        /** 이미지를 받는 클라이언트. 한 장이 크면 오래 걸려 읽기 시간을 넉넉히 둔다. */
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+    }
+}
+
+/** meta.json 형식 번호. 나중에 형식이 바뀌면 올린다. */
+private const val META_JSON_VERSION = 1
+
+/** JSON 문자열 하나를 따옴표로 감싼다. */
+private fun jsonQuote(value: String): String {
+    val out = StringBuilder(value.length + 2)
+    out.append('"')
+    for (c in value) {
+        when (c) {
+            '"' -> out.append("\\\"")
+            '\\' -> out.append("\\\\")
+            '\n' -> out.append("\\n")
+            '\r' -> out.append("\\r")
+            '\t' -> out.append("\\t")
+            '\b' -> out.append("\\b")
+            '\u000C' -> out.append("\\f")
+            else -> if (c < ' ') out.append("\\u%04x".format(c.code)) else out.append(c)
+        }
+    }
+    out.append('"')
+    return out.toString()
+}
+
+/** 비어 있는 주소는 null로 쓴다(JSON null). */
+private fun jsonQuoteOrNull(value: String?): String =
+    if (value.isNullOrBlank()) "null" else jsonQuote(value)
+
+/**
+ * `org.json`을 쓰지 않는 아주 작은 JSON 읽기.
+ *
+ * 단위 테스트(`testDebugUnitTest`)에서는 안드로이드의 `org.json`이 껍데기라 호출하면 예외가 난다.
+ * meta.json은 우리가 쓴 것만 다시 읽으면 되므로, 객체·배열·문자열·숫자·true/false/null만 다루는
+ * 최소 파서를 두어 JVM 테스트에서도 그대로 돌게 한다.
+ */
+private object MiniJson {
+
+    fun parse(text: String): Any? = Parser(text).value()
+
+    private class Parser(private val text: String) {
+        private var index = 0
+
+        fun value(): Any? {
+            skipWhitespace()
+            if (index >= text.length) throw IllegalArgumentException("JSON이 비어 있어요.")
+            return when (val c = text[index]) {
+                '{' -> readObject()
+                '[' -> readArray()
+                '"' -> readString()
+                't' -> { expectWord("true"); true }
+                'f' -> { expectWord("false"); false }
+                'n' -> { expectWord("null"); null }
+                else -> {
+                    if (c == '-' || c.isDigit()) readNumber()
+                    else throw IllegalArgumentException("JSON 형식이 아니에요: $c")
+                }
+            }
+        }
+
+        private fun readObject(): Map<String, Any?> {
+            expect('{')
+            val map = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (peek() == '}') { index++; return map }
+            while (true) {
+                skipWhitespace()
+                val key = readString()
+                skipWhitespace()
+                expect(':')
+                map[key] = value()
+                skipWhitespace()
+                when (val c = next()) {
+                    ',' -> continue
+                    '}' -> return map
+                    else -> throw IllegalArgumentException("JSON 객체가 닫히지 않았어요: $c")
+                }
+            }
+        }
+
+        private fun readArray(): List<Any?> {
+            expect('[')
+            val list = ArrayList<Any?>()
+            skipWhitespace()
+            if (peek() == ']') { index++; return list }
+            while (true) {
+                list.add(value())
+                skipWhitespace()
+                when (val c = next()) {
+                    ',' -> continue
+                    ']' -> return list
+                    else -> throw IllegalArgumentException("JSON 배열이 닫히지 않았어요: $c")
+                }
+            }
+        }
+
+        private fun readString(): String {
+            expect('"')
+            val out = StringBuilder()
+            while (true) {
+                if (index >= text.length) throw IllegalArgumentException("JSON 문자열이 닫히지 않았어요.")
+                when (val c = text[index++]) {
+                    '"' -> return out.toString()
+                    '\\' -> {
+                        if (index >= text.length) throw IllegalArgumentException("JSON 이스케이프가 잘렸어요.")
+                        when (val escaped = text[index++]) {
+                            '"' -> out.append('"')
+                            '\\' -> out.append('\\')
+                            '/' -> out.append('/')
+                            'b' -> out.append('\b')
+                            'f' -> out.append('\u000C')
+                            'n' -> out.append('\n')
+                            'r' -> out.append('\r')
+                            't' -> out.append('\t')
+                            'u' -> {
+                                if (index + 4 > text.length) throw IllegalArgumentException("JSON 유니코드가 잘렸어요.")
+                                val hex = text.substring(index, index + 4)
+                                index += 4
+                                out.append(hex.toInt(16).toChar())
+                            }
+                            else -> throw IllegalArgumentException("모르는 JSON 이스케이프: $escaped")
+                        }
+                    }
+                    else -> out.append(c)
+                }
+            }
+        }
+
+        private fun readNumber(): Number {
+            val start = index
+            if (peek() == '-') index++
+            while (index < text.length && text[index].isDigit()) index++
+            var isFloat = false
+            if (index < text.length && text[index] == '.') {
+                isFloat = true
+                index++
+                while (index < text.length && text[index].isDigit()) index++
+            }
+            if (index < text.length && (text[index] == 'e' || text[index] == 'E')) {
+                isFloat = true
+                index++
+                if (index < text.length && (text[index] == '+' || text[index] == '-')) index++
+                while (index < text.length && text[index].isDigit()) index++
+            }
+            val raw = text.substring(start, index)
+            return if (isFloat) raw.toDouble() else raw.toLong()
+        }
+
+        private fun expectWord(word: String) {
+            if (!text.startsWith(word, index)) throw IllegalArgumentException("JSON 값이 아니에요: $word")
+            index += word.length
+        }
+
+        private fun expect(c: Char) {
+            skipWhitespace()
+            if (index >= text.length || text[index] != c) {
+                throw IllegalArgumentException("JSON에서 '$c'를 기대했어요.")
+            }
+            index++
+        }
+
+        private fun next(): Char {
+            if (index >= text.length) throw IllegalArgumentException("JSON이 일찍 끝났어요.")
+            return text[index++]
+        }
+
+        private fun peek(): Char? = if (index < text.length) text[index] else null
+
+        private fun skipWhitespace() {
+            while (index < text.length && text[index].isWhitespace()) index++
+        }
+    }
+}

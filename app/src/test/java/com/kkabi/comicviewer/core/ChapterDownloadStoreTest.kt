@@ -1,0 +1,288 @@
+package com.kkabi.comicviewer.core
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+/**
+ * 오프라인 회차 저장·열기·삭제 검증.
+ *
+ * 가짜 만화 사이트([LocalHttpServer])를 띄워 실제 HTTP로 이미지를 받는다.
+ * 저장 폴더는 [TemporaryFolder]를 쓰므로 앱도 안드로이드 기기 없이 JVM에서 그대로 돈다.
+ */
+class ChapterDownloadStoreTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private lateinit var server: LocalHttpServer
+
+    @Before
+    fun setUp() {
+        server = LocalHttpServer()
+    }
+
+    @After
+    fun tearDown() {
+        server.close()
+    }
+
+    private fun client(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private fun store(root: File): ChapterDownloadStore = ChapterDownloadStore(root, client())
+
+    private fun chapter(pageCount: Int = 3, title: String = "1화"): ComicChapter = ComicChapter(
+        title = title,
+        url = "${server.baseUrl}/comic/1",
+        prevUrl = "${server.baseUrl}/comic/0",
+        nextUrl = "${server.baseUrl}/comic/2",
+        images = (1..pageCount).map { index ->
+            ComicImage("${server.baseUrl}/img/$index.jpg", "${server.baseUrl}/comic/1")
+        }
+    )
+
+    /** 다운로드가 끝날 때까지(성공이든 실패든) 기다린다. */
+    private fun awaitFinished(
+        store: ChapterDownloadStore,
+        url: String,
+        timeoutMs: Long = 15_000
+    ): DownloadState {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val state = store.states.value[url]
+            if (state is DownloadState.Completed || state is DownloadState.Failed) return state
+            Thread.sleep(20)
+        }
+        throw AssertionError("시간 안에 끝나지 않았어요: ${store.states.value[url]}")
+    }
+
+    private fun awaitState(store: ChapterDownloadStore, url: String, timeoutMs: Long = 10_000, check: (DownloadState?) -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (check(store.states.value[url])) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("기다리던 상태가 되지 않았어요: ${store.states.value[url]}")
+    }
+
+    @Test
+    fun `저장본은 제목·이전다음 화·이미지를 그대로 돌려준다`() {
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val title = "1화 \"따옴표\" 와 줄바꿈\n둘째 줄"
+        val chapter = chapter(title = title)
+
+        store.downloadChapter(chapter)
+        val state = awaitFinished(store, chapter.url)
+        assertTrue("완료 상태여야 해요: $state", state is DownloadState.Completed)
+
+        val expectedBytes = (1..3).sumOf { "image:/img/$it.jpg".length }.toLong()
+        assertEquals(expectedBytes, (state as DownloadState.Completed).totalBytes)
+        assertTrue(store.isDownloaded(chapter.url))
+
+        val loaded = store.loadDownloadedChapter(chapter.url)
+        assertNotNull("저장본을 열 수 있어야 해요", loaded)
+        loaded!!
+        assertEquals(title, loaded.title)
+        assertEquals(chapter.url, loaded.url)
+        assertEquals(chapter.prevUrl, loaded.prevUrl)
+        assertEquals(chapter.nextUrl, loaded.nextUrl)
+        assertEquals(3, loaded.pageCount)
+
+        loaded.images.forEachIndexed { index, image ->
+            assertTrue("file URI여야 해요: ${image.url}", image.url.startsWith("file:"))
+            val file = File(URI(image.url))
+            assertTrue("파일이 있어야 해요: ${image.url}", file.isFile)
+            assertEquals("image:/img/${index + 1}.jpg", file.readText())
+            assertEquals(chapter.url, image.referer)
+        }
+
+        // 요청마다 Referer와 UA가 실제로 나갔는지 확인한다.
+        val imageRequests = synchronized(server.requests) { server.requests.filter { it.path.startsWith("/img/") } }
+        assertEquals(3, imageRequests.size)
+        for (request in imageRequests) {
+            assertEquals(chapter.url, request.referer)
+            assertEquals(ComicExtractor.UA, request.userAgent)
+        }
+
+        val summary = store.downloadedList.value.single()
+        assertEquals(chapter.url, summary.url)
+        assertEquals(title, summary.title)
+        assertEquals(3, summary.pageCount)
+        assertEquals(expectedBytes, summary.totalBytes)
+        assertTrue(summary.savedAtMillis > 0L)
+    }
+
+    @Test
+    fun `앱을 다시 켠 것처럼 새로 만들어도 저장본이 남아 있다`() {
+        val root = temp.newFolder("store")
+        val first = store(root)
+        val chapter = chapter()
+        first.downloadChapter(chapter)
+        awaitFinished(first, chapter.url)
+
+        val second = store(root)
+        assertTrue(second.isDownloaded(chapter.url))
+        assertEquals(listOf(chapter.url), second.downloadedList.value.map { it.url })
+        assertTrue(second.states.value[chapter.url] is DownloadState.Completed)
+        assertNotNull(second.loadDownloadedChapter(chapter.url))
+    }
+
+    @Test
+    fun `이미지 요청이 두 번 실패해도 다시 시도해 끝까지 받는다`() {
+        server.imageFailures.set(2)
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 1)
+
+        store.downloadChapter(chapter)
+        val state = awaitFinished(store, chapter.url)
+
+        assertTrue("완료 상태여야 해요: $state", state is DownloadState.Completed)
+        // 처음 1번 + 재시도 2번 = 3번 요청
+        assertEquals(3, server.requestsTo("/img/1.jpg").size)
+    }
+
+    @Test
+    fun `이미지를 받지 못하면 실패로 끝나고 반쯤 받은 파일을 남기지 않는다`() {
+        server.denyImages = true
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter()
+
+        store.downloadChapter(chapter)
+        val state = awaitFinished(store, chapter.url)
+
+        assertTrue("실패 상태여야 해요: $state", state is DownloadState.Failed)
+        assertTrue((state as DownloadState.Failed).message.isNotBlank())
+        assertFalse(store.isDownloaded(chapter.url))
+        assertTrue(store.downloadedList.value.isEmpty())
+        assertTrue("저장 폴더가 비어 있어야 해요: ${root.list().orEmpty().toList()}", root.listFiles().orEmpty().isEmpty())
+        // 403도 재시도는 하되, 첫 장에서 멈춘다(이미지 3장을 모두 시도하지 않는다).
+        assertEquals(3, server.requestsTo("/img/1.jpg").size)
+        assertTrue(server.requestsTo("/img/2.jpg").isEmpty())
+    }
+
+    @Test
+    fun `받는 중에 취소하면 저장되지 않는다`() {
+        server.imageDelayMs = 150L
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 8)
+
+        store.downloadChapter(chapter)
+        awaitState(store, chapter.url) { it is DownloadState.Downloading && it.completed >= 1 }
+
+        store.cancelDownload(chapter.url)
+        awaitState(store, chapter.url) { it == null || it is DownloadState.Idle }
+
+        // 진행 중이던 요청이 끝난 뒤에도 저장본이 남지 않아야 한다.
+        Thread.sleep(500)
+        assertFalse(store.isDownloaded(chapter.url))
+        assertTrue(store.downloadedList.value.isEmpty())
+        assertTrue("저장 폴더가 비어 있어야 해요: ${root.list().orEmpty().toList()}", root.listFiles().orEmpty().isEmpty())
+        assertTrue(store.states.value[chapter.url] == null || store.states.value[chapter.url] is DownloadState.Idle)
+    }
+
+    @Test
+    fun `같은 화를 두 번 눌러도 한 번만 받는다`() {
+        server.imageDelayMs = 100L
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 2)
+
+        store.downloadChapter(chapter)
+        store.downloadChapter(chapter)
+        awaitFinished(store, chapter.url)
+
+        // 이미지 한 장당 요청은 정확히 1번이어야 한다.
+        assertEquals(1, server.requestsTo("/img/1.jpg").size)
+        assertEquals(1, server.requestsTo("/img/2.jpg").size)
+    }
+
+    @Test
+    fun `지우면 파일과 목록에서 같이 사라진다`() {
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter()
+        store.downloadChapter(chapter)
+        awaitFinished(store, chapter.url)
+        assertTrue(store.isDownloaded(chapter.url))
+
+        store.deleteChapter(chapter.url)
+
+        assertFalse(store.isDownloaded(chapter.url))
+        assertTrue(store.downloadedList.value.isEmpty())
+        assertTrue(root.listFiles().orEmpty().isEmpty())
+        assertNull(store.states.value[chapter.url])
+    }
+
+    // ---------------------------------------------------------------- 리포지토리
+
+    @Test
+    fun `저장본이 있으면 네트워크를 타지 않고 바로 연다`() = runBlocking {
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 2)
+        store.downloadChapter(chapter)
+        awaitFinished(store, chapter.url)
+
+        val repository = ComicRepository(extractor = ComicExtractor(client()), downloadStore = store)
+        val pageRequestsBefore = synchronized(server.requests) { server.requests.count { it.path == "/comic/1" } }
+
+        val result = repository.loadChapter(chapter.url)
+
+        assertTrue("성공해야 해요: ${result.exceptionOrNull()}", result.isSuccess)
+        val loaded = result.getOrThrow()
+        assertEquals(2, loaded.pageCount)
+        assertTrue("저장본 이미지여야 해요", loaded.images.all { it.url.startsWith("file:") })
+        assertEquals(pageRequestsBefore, synchronized(server.requests) { server.requests.count { it.path == "/comic/1" } })
+    }
+
+    @Test
+    fun `forceNetwork면 저장본을 건너뛰고 네트워크에서 새로 읽는다`() = runBlocking {
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val chapter = chapter(pageCount = 2)
+        store.downloadChapter(chapter)
+        awaitFinished(store, chapter.url)
+
+        val repository = ComicRepository(extractor = ComicExtractor(client()), downloadStore = store)
+        val result = repository.loadChapter(chapter.url, forceNetwork = true)
+
+        assertTrue("성공해야 해요: ${result.exceptionOrNull()}", result.isSuccess)
+        val fresh = result.getOrThrow()
+        assertEquals("1화 원본", fresh.title)
+        assertEquals(2, fresh.pageCount)
+        assertTrue("네트워크 이미지여야 해요", fresh.images.all { it.url.startsWith("http") })
+        assertEquals(1, synchronized(server.requests) { server.requests.count { it.path == "/comic/1" } })
+    }
+
+    @Test
+    fun `저장본이 없으면 예전처럼 네트워크에서 읽는다`() = runBlocking {
+        val root = temp.newFolder("store")
+        val store = store(root)
+        val repository = ComicRepository(extractor = ComicExtractor(client()), downloadStore = store)
+
+        val result = repository.loadChapter("${server.baseUrl}/comic/9")
+
+        assertTrue("성공해야 해요: ${result.exceptionOrNull()}", result.isSuccess)
+        assertTrue(result.getOrThrow().images.all { it.url.startsWith("http") })
+    }
+}

@@ -31,9 +31,34 @@ data class ParsedPage(
  */
 class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
 
-    /** [rawUrl]을 열어 [ComicChapter]를 만든다. 네트워크 작업이므로 IO 스레드에서 호출한다. */
+    /**
+     * [rawUrl]을 열어 [ComicChapter]를 만든다. 네트워크 작업이므로 IO 스레드에서 호출한다.
+     *
+     * 일시적인 실패(연결·읽기 오류, HTTP 502/503/504)는 잠깐 쉬었다가 최대 [MAX_RETRIES]번 다시 시도한다.
+     * 403/404 같은 4xx는 다시 시도해도 달라지지 않으므로 곧바로 [ComicExtractException]을 던진다.
+     */
     fun extract(rawUrl: String): ComicChapter {
         val url = normalizeUrl(rawUrl)
+        var attempt = 0
+        while (true) {
+            try {
+                return extractOnce(url)
+            } catch (e: TransientFailure) {
+                val message = e.message ?: "페이지를 열지 못했어요."
+                if (attempt >= MAX_RETRIES) throw ComicExtractException(message)
+                attempt++
+                try {
+                    Thread.sleep(RETRY_DELAY_MS)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw ComicExtractException(message)
+                }
+            }
+        }
+    }
+
+    /** [extract]의 한 번의 시도. 다시 해 볼 만한 실패는 [TransientFailure]로 알린다. */
+    private fun extractOnce(url: String): ComicChapter {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
@@ -44,12 +69,14 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            throw ComicExtractException("페이지를 열지 못했어요: ${e.message}")
+            throw TransientFailure("페이지를 열지 못했어요: ${e.message}")
         }
 
         response.use { resp ->
             if (!resp.isSuccessful) {
-                throw ComicExtractException("페이지를 열지 못했어요 (HTTP ${resp.code})")
+                val message = "페이지를 열지 못했어요 (HTTP ${resp.code})"
+                if (resp.code in RETRYABLE_CODES) throw TransientFailure(message)
+                throw ComicExtractException(message)
             }
             val finalUrl = resp.request.url.toString()
             val contentType = resp.header("Content-Type").orEmpty()
@@ -67,7 +94,7 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
             val bytes = try {
                 body.bytes()
             } catch (e: IOException) {
-                throw ComicExtractException("페이지 내용을 읽지 못했어요: ${e.message}")
+                throw TransientFailure("페이지 내용을 읽지 못했어요: ${e.message}")
             }
             if (bytes.size > MAX_HTML_BYTES) {
                 throw ComicExtractException("페이지가 너무 커서 열지 못했어요.")
@@ -103,6 +130,15 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
         private const val MAX_HTML_BYTES = 2 * 1024 * 1024
         private const val MAX_IMAGES = 120
 
+        /** 일시적인 실패를 다시 시도하는 횟수(처음 시도 말고 추가로). */
+        private const val MAX_RETRIES = 2
+
+        /** 다시 시도하기 전에 쉬는 시간. 사이트에 부담을 주지 않을 만큼만 짧게. */
+        private const val RETRY_DELAY_MS = 300L
+
+        /** 잠시 뒤 다시 부르면 성공할 수 있는 서버 오류. */
+        private val RETRYABLE_CODES = setOf(502, 503, 504)
+
         /** 광고·아이콘·로고처럼 만화 이미지가 아닌 것들을 거른다. */
         val SKIP_PATTERNS = Regex(
             "(favicon|logo|avatar|profile|emoji|emoticon|sticker|badge|button|arrow|spinner|loading|" +
@@ -136,9 +172,15 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
         private val PREV_LABELS = setOf("이전화", "이전 화", "이전", "prev", "previous")
         private val NEXT_LABELS = setOf("다음화", "다음 화", "다음", "next")
 
+        /**
+         * 만화 사이트는 느릴 때가 있어 넉넉히 잡되, 한 번의 호출이 영영 끝나지 않게 [callTimeout]으로 상한을 둔다.
+         * 회선이 잠깐 끊긴 경우는 [OkHttpClient]가 스스로 한 번 더 시도한다.
+         */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -306,6 +348,9 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
             return String(bytes, charset ?: Charsets.UTF_8)
         }
     }
+
+    /** 다시 시도하면 성공할 수 있는 실패. [message]는 사용자에게 보여 줄 문장이다. */
+    private class TransientFailure(message: String) : Exception(message)
 
     /** 스크립트형 뷰어의 이미지 서버 주소를 /js/config.js에서 읽는다. 실패하면 기본값. */
     private fun resolveViewerDns(pageUrl: String): Pair<String, String> {
