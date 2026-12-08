@@ -46,6 +46,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.kkabi.comicviewer.core.ComicExtractor
 import com.kkabi.comicviewer.ui.ReaderViewModel
+import com.kkabi.comicviewer.ui.displayText
+import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val Background = Color(0xFF101014)
@@ -61,6 +63,7 @@ private val MutedText = Color(0xFF9A9AA8)
 @Composable
 fun BasicReaderScreen(vm: ReaderViewModel = viewModel()) {
     val state = vm.state
+    val strings = LocalStrings.current
     val listState = rememberLazyListState()
 
     // 화가 바뀌면 저장된 위치로 이동하고, 스크롤할 때마다 위치를 저장한다.
@@ -108,9 +111,9 @@ fun BasicReaderScreen(vm: ReaderViewModel = viewModel()) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        state.error?.let { message ->
+        state.error?.let { error ->
             Text(
-                text = message,
+                text = error.displayText(strings),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)

@@ -1,6 +1,7 @@
 package com.kkabi.comicviewer.ui
 
 import com.kkabi.comicviewer.core.ComicChapter
+import com.kkabi.comicviewer.ui.i18n.UiStrings
 
 /**
  * 만화 화면이 그리는 상태. ui 파트는 이 값만 보고 화면을 그리면 된다.
@@ -12,7 +13,28 @@ data class ReaderUiState(
     val urlInput: String = "",
     val loading: Boolean = false,
     val chapter: ComicChapter? = null,
-    val error: String? = null
+    val error: ReaderError? = null
 ) {
     val hasChapter: Boolean get() = chapter != null
+}
+
+/**
+ * 화를 열지 못한 이유.
+ *
+ * 원인 문구는 서버·파싱이 주는 값이라 그대로 보여 주고, 그런 문구가 없을 때만 화면이
+ * 지금 언어에 맞는 기본 문구([UiStrings.openFailed])를 고른다([displayText] 참고).
+ */
+sealed interface ReaderError {
+
+    /** 서버·파싱이 알려 준 원인 문구. */
+    data class Detail(val message: String) : ReaderError
+
+    /** 원인 문구가 없을 때. 화면이 "페이지를 열지 못했어요" 같은 기본 문구로 채운다. */
+    data object ChapterOpenFailed : ReaderError
+}
+
+/** 화면에 보여 줄 문장으로 바꾼다. */
+fun ReaderError.displayText(strings: UiStrings): String = when (this) {
+    is ReaderError.Detail -> message
+    ReaderError.ChapterOpenFailed -> strings.openFailed
 }
