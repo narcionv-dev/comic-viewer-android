@@ -93,6 +93,7 @@ import com.kkabi.comicviewer.core.HalfSplitHelper
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.RoundIconButton
+import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.home.modeShortLabel
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
@@ -133,7 +134,9 @@ fun ReaderScreen(
         return
     }
 
-    var modeName by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.defaultMode.name) }
+    var modeName by rememberSaveable(chapter.url) {
+        mutableStateOf((vm.sessionMode ?: vm.settings.defaultMode).name)
+    }
     val mode = ReaderMode.entries.firstOrNull { it.name == modeName } ?: ReaderMode.WEBTOON
     var orderName by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.splitOrder.name) }
     val order = HalfOrder.entries.firstOrNull { it.name == orderName } ?: HalfOrder.LR
@@ -148,6 +151,9 @@ fun ReaderScreen(
     var guideVisible by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.tapZoneGuide) }
     var readerError by remember { mutableStateOf<String?>(null) }
     var retryAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    // 화 전체 새로고침 값. 올리면 실패한 이미지까지 모든 이미지가 다시 요청된다.
+    var refreshNonce by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
 
     val scope = rememberCoroutineScope()
 
@@ -227,11 +233,10 @@ fun ReaderScreen(
             }
     }
 
-    // 이전화/다음화를 여는 데 실패하면 화면 위에 그대로 알리고, 같은 동작을 다시 시도할 수 있게 둔다.
+    // 이전화/다음화를 여는 데 실패하면 화면 위 배너 하나로 알린다(같은 문장을 스낵바로 또 띄우지 않는다).
     LaunchedEffect(vm.state.error, chapter.url) {
-        val message = vm.state.error ?: return@LaunchedEffect
-        readerError = message
-        notify(message)
+        val error = vm.state.error ?: return@LaunchedEffect
+        readerError = error.displayText(strings)
         vm.clearError()
     }
 
@@ -270,7 +275,8 @@ fun ReaderScreen(
         if (next == mode) return
         imageIndex = currentImageIndex
         modeName = next.name
-        vm.setDefaultMode(next)
+        // 홈 설정의 "기본 읽기 모드"는 건드리지 않고, 이번 실행에서만 이 모드로 이어 간다.
+        vm.chooseModeForSession(next)
     }
 
     fun changeOrder(next: HalfOrder) {
@@ -285,6 +291,14 @@ fun ReaderScreen(
         rotationDegrees = next.degrees
         vm.setRotation(next.degrees)
         notify(strings.rotated.format(next.degrees))
+    }
+
+    // 화 전체 새로고침. 실패한 이미지까지 모두 다시 받고, 회차(이미지 목록)도 다시 읽어 온다.
+    fun refreshChapter() {
+        refreshNonce++
+        retryAction = vm::reload
+        vm.reload()
+        notify(strings.refreshed)
     }
 
     Box(
@@ -310,6 +324,7 @@ fun ReaderScreen(
                         chapter = chapter,
                         listState = webtoonState,
                         hideSmallImages = vm.settings.hideSmallImages,
+                        refreshNonce = refreshNonce,
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize
                     )
@@ -321,6 +336,7 @@ fun ReaderScreen(
                         pagerState = paged,
                         hideSmallImages = vm.settings.hideSmallImages,
                         reversed = order == HalfOrder.RL,
+                        refreshNonce = refreshNonce,
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize
                     )
@@ -437,7 +453,9 @@ fun ReaderScreen(
                 pageText = pageCounter(currentPage + 1, pageCount),
                 isFavorite = isFavorite,
                 rotation = rotation,
+                refreshLabel = strings.refresh,
                 onBack = onBack,
+                onRefresh = ::refreshChapter,
                 onToggleFavorite = {
                     vm.toggleFavorite(chapter.url, chapter.title) { favorite ->
                         notify(if (favorite) strings.favoriteAdded else strings.favoriteRemoved)
@@ -568,7 +586,9 @@ private fun TopReaderBar(
     pageText: String,
     isFavorite: Boolean,
     rotation: Rotation,
+    refreshLabel: String,
     onBack: () -> Unit,
+    onRefresh: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRotate: () -> Unit,
     onOpenSettings: () -> Unit
@@ -599,22 +619,26 @@ private fun TopReaderBar(
                 background = Color.White.copy(alpha = 0.12f)
             )
             Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HudPill(text = modeBadge, emphasized = true)
-                    Spacer(Modifier.width(6.dp))
-                    HudPill(text = pageText)
-                }
-            }
+            Text(
+                text = title,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            // 화 전체 새로고침: 지금 화의 모든 이미지를 다시 받는다(실패한 이미지 포함).
+            RoundIconButton(
+                icon = Icons.Filled.Refresh,
+                contentDescription = refreshLabel,
+                onClick = onRefresh,
+                tint = Color.White,
+                background = Color.White.copy(alpha = 0.12f)
+            )
+            Spacer(Modifier.width(4.dp))
             RoundIconButton(
                 icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                 contentDescription = strings.favorite,
@@ -622,16 +646,14 @@ private fun TopReaderBar(
                 tint = if (isFavorite) Coral400 else Color.White,
                 background = Color.White.copy(alpha = 0.12f)
             )
-            Spacer(Modifier.width(6.dp))
-            RoundIconButton(
-                icon = Icons.Filled.Refresh,
+            Spacer(Modifier.width(4.dp))
+            // 회전은 지금 각도를 글자로 보여 준다(새로고침 아이콘과 헷갈리지 않도록).
+            RotateDegreeButton(
+                rotation = rotation,
                 contentDescription = strings.rotation,
-                onClick = onRotate,
-                tint = Color.White,
-                background = Color.White.copy(alpha = 0.12f),
-                iconRotation = rotation.degrees.toFloat()
+                onClick = onRotate
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             RoundIconButton(
                 icon = Icons.Filled.Settings,
                 contentDescription = strings.viewSettings,
@@ -640,6 +662,42 @@ private fun TopReaderBar(
                 background = Color.White.copy(alpha = 0.12f)
             )
         }
+        // 모드·페이지는 둘째 줄에 두어, 버튼이 많아도 제목과 서로 밀리지 않게 한다.
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HudPill(text = modeBadge, emphasized = true)
+            Spacer(Modifier.width(6.dp))
+            HudPill(text = pageText)
+        }
+    }
+}
+
+/**
+ * 회전 버튼. 아이콘 대신 지금 각도(0° · 90° · 180° · 270°)를 보여 주어
+ * 바로 옆 새로고침(↻) 버튼과 구분되고, 지금 상태도 한눈에 보인다.
+ */
+@Composable
+private fun RotateDegreeButton(
+    rotation: Rotation,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "${rotation.degrees}°",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1
+        )
     }
 }
 
@@ -702,6 +760,18 @@ private fun BottomReaderBar(
             ) {
                 PageScrubber(page = page, pageCount = pageCount, onSeek = onSeek)
                 Spacer(Modifier.height(4.dp))
+                // 힌트는 이전화·다음화 사이에 끼우지 않고 자기 줄에 둔다 — 좁은 화면에서 잘리지 않도록.
+                Text(
+                    text = strings.readerHint,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.42f),
+                    maxLines = 2,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -712,17 +782,6 @@ private fun BottomReaderBar(
                         enabled = chapter.hasPrev,
                         forward = false,
                         onClick = onPrevChapter
-                    )
-                    Text(
-                        text = strings.readerHint,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.42f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
                     )
                     ChapterStep(
                         label = strings.nextChapter,

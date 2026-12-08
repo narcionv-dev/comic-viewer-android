@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -27,6 +28,7 @@ import com.kkabi.comicviewer.ui.home.HomeScreen
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.stringsFor
 import com.kkabi.comicviewer.ui.theme.ComicViewerTheme
+import com.kkabi.comicviewer.ui.viewer.ComicImages
 import com.kkabi.comicviewer.ui.viewer.ReaderScreen
 import kotlinx.coroutines.launch
 
@@ -40,6 +42,10 @@ private enum class Screen { HOME, READER }
 @Composable
 fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
     val settings = vm.settings
+    val context = LocalContext.current
+
+    // 만화 이미지 로더(넉넉한 타임아웃·자동 재시도)를 앱 전체 이미지 로더로 한 번만 꽂는다.
+    remember(context) { ComicImages.install(context) }
 
     ComicViewerTheme(themeMode = settings.themeMode) {
         val strings = stringsFor(settings.language)

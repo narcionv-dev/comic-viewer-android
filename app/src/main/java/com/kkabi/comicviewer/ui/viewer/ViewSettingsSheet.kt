@@ -54,6 +54,7 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
  * - 반반모드 방향(좌→우 / 우→좌), 화면 회전(0·90·180·270), 완독 표시를 같은 자리에서 바꾼다.
  * - 화면 꺼짐 방지·탭 존 안내·작은 이미지 숨김은 읽는 동안의 불편을 줄이는 스위치다.
  * - 모드·방향·회전은 저장돼 다음 화를 열거나 앱을 다시 켜도 같은 값으로 시작한다.
+ *   (읽기 모드는 홈 설정의 "기본 읽기 모드"를 덮어쓰지 않고 이번 실행 동안만 이어진다.)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,6 +122,12 @@ fun ViewSettingsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+            )
+            Text(
+                text = strings.modeStaysForSession,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp)
             )
 
             if (mode == ReaderMode.SPLIT) {

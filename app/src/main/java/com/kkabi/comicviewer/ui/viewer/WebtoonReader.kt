@@ -43,7 +43,8 @@ fun WebtoonReader(
     listState: LazyListState,
     hideSmallImages: Boolean,
     onToggleBars: () -> Unit,
-    onReportSize: (Int, ImageSize) -> Unit
+    onReportSize: (Int, ImageSize) -> Unit,
+    refreshNonce: Int = 0
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
@@ -124,6 +125,7 @@ fun WebtoonReader(
                     modifier = Modifier.fillMaxWidth(),
                     lockAspect = true,
                     hideWhenTiny = hideSmallImages,
+                    refreshNonce = refreshNonce,
                     onSize = { size -> onReportSize(index, size) }
                 )
             }

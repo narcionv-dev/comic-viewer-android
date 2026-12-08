@@ -75,6 +75,7 @@ import com.kkabi.comicviewer.ui.components.InfoPill
 import com.kkabi.comicviewer.ui.components.PillTabRow
 import com.kkabi.comicviewer.ui.components.QuickChip
 import com.kkabi.comicviewer.ui.components.rememberPressScale
+import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.pageCounter
@@ -176,9 +177,9 @@ fun HomeScreen(
                 strings = strings
             )
 
-            state.error?.let { message ->
+            state.error?.let { error ->
                 Spacer(Modifier.height(10.dp))
-                ErrorLine(message = message, onRetry = { vm.load() }, retryLabel = strings.retry)
+                ErrorLine(message = error.displayText(strings), onRetry = { vm.load() }, retryLabel = strings.retry)
             }
 
             Spacer(Modifier.height(16.dp))

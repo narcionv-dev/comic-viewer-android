@@ -55,6 +55,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** 지금 화에서 크기를 확인한 이미지들(번호 → 픽셀 크기). 반반 모드 분할과 소형 이미지 판정에 쓴다. */
     val imageSizes = mutableStateMapOf<Int, ImageSize>()
 
+    /**
+     * 이번 실행에서 마지막으로 고른 읽기 모드. 뷰어에서 모드를 바꾸면 다음 화도 이 모드로 연다.
+     * 저장하지는 않는다 — 앱을 다시 켜면 저장된 [AppSettings.defaultMode]로 시작하고,
+     * 홈 설정의 "기본 읽기 모드"를 뷰어 조작이 조용히 덮어쓰지 않게 하기 위해서다.
+     */
+    var sessionMode by mutableStateOf<ReaderMode?>(null)
+        private set
+
     init {
         viewModelScope.launch {
             settingsStore.settingsFlow.collect { settings = it }
@@ -94,9 +102,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .onFailure { e ->
                     // 읽던 화면이 있으면 그대로 두고 오류만 알린다.
+                    // 원인 문구가 없으면 화면이 언어에 맞는 기본 문구를 고른다(UiStrings.openFailed).
+                    val detail = e.message?.trim()?.takeIf { it.isNotEmpty() }
                     state = state.copy(
                         loading = false,
-                        error = e.message ?: "페이지를 열지 못했어요."
+                        error = if (detail != null) {
+                            ReaderError.Detail(detail)
+                        } else {
+                            ReaderError.ChapterOpenFailed
+                        }
                     )
                 }
         }
@@ -206,9 +220,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsStore.setLanguage(language) }
     }
 
-    /** 기본 읽기 모드로 저장한다. 뷰어에서 모드를 바꾸면 이 값도 함께 바뀐다. */
+    /**
+     * 다음에 열 화의 기본 읽기 모드로 저장한다(홈 설정에서만 바꾼다).
+     * 뷰어 안에서 고른 모드는 [sessionMode]에만 남아 이번 실행 동안 이어진다.
+     */
     fun setDefaultMode(mode: ReaderMode) {
         viewModelScope.launch { settingsStore.setDefaultMode(mode) }
+    }
+
+    /** 뷰어에서 고른 읽기 모드. 새 화를 열 때 이 모드로 시작한다(저장은 하지 않는다). */
+    fun chooseModeForSession(mode: ReaderMode) {
+        sessionMode = mode
     }
 
     fun setSplitOrder(order: HalfOrder) {

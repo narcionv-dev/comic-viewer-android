@@ -112,7 +112,15 @@ data class UiStrings(
     val tapZoneGuideHint: String,
     val hideSmallImages: String,
     val hideSmallImagesHint: String,
-    val settingsHint: String
+    val settingsHint: String,
+
+    // 이미지·새로고침 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val imageLoadFailed: String = "이미지를 불러오지 못했어요",
+    val imageRetry: String = "다시 불러오기",
+    val openFailed: String = "페이지를 열지 못했어요.",
+    val refresh: String = "새로고침",
+    val refreshed: String = "이미지를 다시 불러오는 중이에요",
+    val modeStaysForSession: String = "고른 모드는 다음 화에도 이어져요"
 )
 
 val KoreanStrings = UiStrings(
@@ -212,7 +220,14 @@ val KoreanStrings = UiStrings(
     tapZoneGuideHint = "뷰어를 열 때 좌·중앙·우 터치 안내를 잠깐 보여 줘요",
     hideSmallImages = "작은 아이콘·배너 숨기기",
     hideSmallImagesHint = "110px 미만 이미지는 빼고 그려요",
-    settingsHint = "설정은 이 기기에 저장돼요"
+    settingsHint = "설정은 이 기기에 저장돼요",
+
+    imageLoadFailed = "이미지를 불러오지 못했어요",
+    imageRetry = "다시 불러오기",
+    openFailed = "페이지를 열지 못했어요.",
+    refresh = "새로고침",
+    refreshed = "이미지를 다시 불러오는 중이에요",
+    modeStaysForSession = "고른 모드는 다음 화에도 이어져요"
 )
 
 val EnglishStrings = UiStrings(

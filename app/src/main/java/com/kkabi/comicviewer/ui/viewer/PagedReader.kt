@@ -38,7 +38,8 @@ fun PagedReader(
     hideSmallImages: Boolean,
     reversed: Boolean,
     onToggleBars: () -> Unit,
-    onReportSize: (Int, ImageSize) -> Unit
+    onReportSize: (Int, ImageSize) -> Unit,
+    refreshNonce: Int = 0
 ) {
     val scope = rememberCoroutineScope()
 
@@ -71,6 +72,7 @@ fun PagedReader(
                         page = page,
                         reversed = reversed,
                         hideSmallImages = hideSmallImages,
+                        refreshNonce = refreshNonce,
                         onReportSize = onReportSize
                     )
 
@@ -79,6 +81,7 @@ fun PagedReader(
                         halfPages = halfPages,
                         page = page,
                         hideSmallImages = hideSmallImages,
+                        refreshNonce = refreshNonce,
                         onReportSize = onReportSize
                     )
 
@@ -86,6 +89,7 @@ fun PagedReader(
                         chapter = chapter,
                         page = page,
                         hideSmallImages = hideSmallImages,
+                        refreshNonce = refreshNonce,
                         onReportSize = onReportSize
                     )
                 }
@@ -109,6 +113,7 @@ private fun SingleViewPage(
     chapter: ComicChapter,
     page: Int,
     hideSmallImages: Boolean,
+    refreshNonce: Int,
     onReportSize: (Int, ImageSize) -> Unit
 ) {
     val image = chapter.images.getOrNull(page) ?: return
@@ -118,6 +123,7 @@ private fun SingleViewPage(
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
             hideWhenTiny = hideSmallImages,
+            refreshNonce = refreshNonce,
             onSize = { size -> onReportSize(page, size) }
         )
     }
@@ -129,6 +135,7 @@ private fun SpreadPage(
     page: Int,
     reversed: Boolean,
     hideSmallImages: Boolean,
+    refreshNonce: Int,
     onReportSize: (Int, ImageSize) -> Unit
 ) {
     val firstIndex = page * 2
@@ -147,6 +154,7 @@ private fun SpreadPage(
             image = left,
             index = leftIndex,
             hideSmallImages = hideSmallImages,
+            refreshNonce = refreshNonce,
             onReportSize = onReportSize,
             modifier = Modifier
                 .weight(1f)
@@ -156,6 +164,7 @@ private fun SpreadPage(
             image = right,
             index = rightIndex,
             hideSmallImages = hideSmallImages,
+            refreshNonce = refreshNonce,
             onReportSize = onReportSize,
             modifier = Modifier
                 .weight(1f)
@@ -169,6 +178,7 @@ private fun SpreadSlot(
     image: ComicImage?,
     index: Int,
     hideSmallImages: Boolean,
+    refreshNonce: Int,
     onReportSize: (Int, ImageSize) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -179,6 +189,7 @@ private fun SpreadSlot(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
                 hideWhenTiny = hideSmallImages,
+                refreshNonce = refreshNonce,
                 onSize = { size -> onReportSize(index, size) }
             )
         }
@@ -191,6 +202,7 @@ private fun SplitViewPage(
     halfPages: List<HalfPage>,
     page: Int,
     hideSmallImages: Boolean,
+    refreshNonce: Int,
     onReportSize: (Int, ImageSize) -> Unit
 ) {
     val halfPage = halfPages.getOrNull(page) ?: return
@@ -201,6 +213,7 @@ private fun SplitViewPage(
             side = if (halfPage.side == HalfSide.FULL) HalfSide.FULL else halfPage.side,
             modifier = Modifier.fillMaxWidth().fillMaxSize(),
             hideWhenTiny = hideSmallImages,
+            refreshNonce = refreshNonce,
             onSize = { size -> onReportSize(halfPage.imgIdx, size) }
         )
     }
