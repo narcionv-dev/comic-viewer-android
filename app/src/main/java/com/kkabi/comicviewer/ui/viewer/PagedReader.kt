@@ -42,6 +42,7 @@ private val PullThreshold = 48.dp
  * - 더블탭·핀치: 확대. 확대한 동안에는 한 손가락 끌기가 화면 이동을 맡는다.
  * - 마지막 페이지에서 다음 방향을 탭하거나 한 번 더 밀면 다음 화로 넘어간다.
  *   다음 화가 없으면 [onLastPage]로 "마지막 화" 안내만 한다.
+ * - 이어보기 위치로 복원하는 중([restored] = false)에는 밀어 넘기기가 발동하지 않는다.
  */
 @Composable
 fun PagedReader(
@@ -56,6 +57,7 @@ fun PagedReader(
     refreshNonce: Int = 0,
     hasNextChapter: Boolean = false,
     nextChapterLoading: Boolean = false,
+    restored: Boolean = true,
     onNextChapter: () -> Unit = {},
     onLastPage: () -> Unit = {}
 ) {
@@ -82,6 +84,8 @@ fun PagedReader(
                 source: NestedScrollSource
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
+                // 복원 중(이어보기 위치로 옮기는 중)에는 다음 화로 넘기지 않는다.
+                if (!restored) return Offset.Zero
                 if (available.x >= 0f) {
                     pullPx = 0f
                     return Offset.Zero
@@ -89,7 +93,8 @@ fun PagedReader(
                 pullPx = (pullPx - available.x).coerceAtLeast(0f)
                 if (AutoNextChapter.isForwardPull(pagerState.canScrollForward, pullPx, pullThresholdPx)) {
                     pullPx = 0f
-                    openNext()
+                    // 마지막 화면 "마지막 화" 안내만 해 웹툰 모드와 같게 한다.
+                    if (hasNextChapter) openNext() else onLastPage()
                 }
                 return Offset.Zero
             }

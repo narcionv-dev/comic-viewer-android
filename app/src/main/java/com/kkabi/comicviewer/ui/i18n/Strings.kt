@@ -144,7 +144,51 @@ data class UiStrings(
     val autoNextHint: String = "다음 화로 넘어갑니다…",
     val autoNextTap: String = "탭하면 바로 넘어가요",
     val autoNextLoading: String = "다음 화를 여는 중…",
-    val lastChapter: String = "마지막 화예요"
+    val lastChapter: String = "마지막 화예요",
+
+    // 회차 묶음 저장 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val batchSave5: String = "5화 저장",
+    val batchSave10: String = "10화 저장",
+    val batchPreparing: String = "준비 중",
+    /** "3/5화 · 원피스 12화" 처럼 진행률과 지금 받는 화를 함께 쓴다. */
+    val batchProgress: String = "%1\$d/%2\$d화 · %3\$s",
+    val batchProgressNoTitle: String = "%1\$d/%2\$d화",
+    val batchResult: String = "%1\$d화 중 %2\$d화 저장",
+    val batchResultFailed: String = "%1\$d화 중 %2\$d화 저장 · %3\$d화 실패",
+    val batchStopped: String = "일찍 멈췄어요: %s",
+    val batchFailedTitle: String = "저장하지 못한 화",
+    val batchRetryFailed: String = "실패한 화 다시 받기",
+    val batchNote: String = "앱을 다시 켜면 이어받지 않아요. 받은 화는 그대로 남아요.",
+    val batchDismiss: String = "닫기",
+
+    // 작품별 폴더 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val folderChapterCount: String = "%d화 저장",
+    val folderTotalSize: String = "총 %s",
+    val folderExpand: String = "펼치기",
+    val folderCollapse: String = "접기",
+    val folderDelete: String = "폴더 삭제",
+    val folderDeleteTitle: String = "이 작품의 저장본을 지울까요?",
+    val folderDeleteBody: String = "폴더 안의 저장된 화를 모두 지워요.\n나중에 사이트에서 다시 받을 수 있어요.",
+    val folderDeleted: String = "%d개 화 저장본을 지웠어요",
+
+    // 작은 브라우저 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val tabBrowser: String = "브라우저",
+    val browserUrlPlaceholder: String = "주소 입력 (예: example.com/episode/12)",
+    val browserOpenInReader: String = "뷰어로 열기",
+    val browserCannotOpen: String = "이 페이지는 열 수 없어요",
+    val browserBadScheme: String = "http·https 주소만 열 수 있어요",
+    val browserInvalidUrl: String = "주소를 확인해 주세요",
+    val browserBack: String = "뒤로",
+    val browserForward: String = "앞으로",
+    val browserReload: String = "새로고침",
+    val browserEmptyTitle: String = "여기서 만화를 찾아보세요",
+    val browserEmptyBody: String = "주소를 넣고 열기를 누르면 앱 안에서 열립니다.\n보던 페이지에서 \"뷰어로 열기\"를 누르면 바로 읽어요.",
+
+    // 다 본 저장 회차 자동 삭제 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val autoDelete: String = "자동 삭제",
+    val autoDeleteHint: String = "저장한 화를 끝까지 보면 기기에서 지워 공간을 비웁니다. 오프라인으로 다시 볼 화는 즐겨찾기에 넣어 두세요.",
+    val purgedOne: String = "저장본을 지웠어요",
+    val purgedMany: String = "%d개 화 저장본을 지웠어요"
 )
 
 val KoreanStrings = UiStrings(

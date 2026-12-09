@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kkabi.comicviewer.core.ChapterBatchDownloader
 import com.kkabi.comicviewer.core.ChapterDownloadStore
 import com.kkabi.comicviewer.core.ComicChapter
 import com.kkabi.comicviewer.core.ComicRepository
@@ -16,14 +17,17 @@ import com.kkabi.comicviewer.core.FavoritesStore
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.core.NextChapterPreloader
+import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.ReaderPositionStore
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
 import com.kkabi.comicviewer.ui.theme.ThemeMode
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 만화 화면의 상태와 동작을 담당한다. 홈(보관함)과 뷰어가 같은 인스턴스를 함께 쓴다.
@@ -44,6 +48,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val preloader = NextChapterPreloader(application, repository)
     private val favoritesStore = FavoritesStore(application)
     private val settingsStore = SettingsStore(application)
+
+    /** 회차 묶음 저장(지금 화부터 5·10화). 진행 상태는 메모리에만 있다. */
+    private val batchDownloader = ChapterBatchDownloader(repository, downloadStore)
+
+    /** 다 본 저장 회차를 자동으로 지우는 코어. 남길 화는 즐겨찾기로 알려 준다. */
+    private val purge = ReadPurgeController(
+        context = application,
+        store = downloadStore,
+        isProtected = { url -> favorites.any { it.url == url } }
+    )
 
     var state by mutableStateOf(ReaderUiState())
         private set
@@ -67,8 +81,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** 화 주소별 저장(다운로드) 진행 상태. 없으면 처음 받기 상태다. */
     val downloadStates: StateFlow<Map<String, DownloadState>> = downloadStore.states
 
-    /** 저장해 둔 화 목록(최근에 받은 것부터). 홈의 "저장됨" 탭이 그대로 그린다. */
+    /** 저장해 둔 화 목록(최근에 받은 것부터). 홈의 "저장됨" 탭이 작품별 폴더로 묶어 그린다. */
     val downloadedChapters: StateFlow<List<DownloadedChapterSummary>> = downloadStore.downloadedList
+
+    /** 지금 묶음(또는 마지막으로 끝난 묶음)의 진행 상황. 아직 시작하지 않았으면 null. */
+    val batchProgress: StateFlow<ChapterBatchDownloader.BatchProgress?> = batchDownloader.progress
+
+    /** 다 본 저장 회차 자동 삭제 스위치. 바꾸면 바로 저장된다(기본값은 켜짐). */
+    var autoDeleteOn by mutableStateOf(purge.autoDeleteEnabled)
+        private set
 
     /**
      * 이번 실행에서 마지막으로 고른 읽기 모드. 뷰어에서 모드를 바꾸면 다음 화도 이 모드로 연다.
@@ -108,8 +129,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val target = url.trim()
         if (target.isEmpty() || state.loading) return
         preloader.cancel()
+        // 다른 화로 넘어가면 이전 화를 벗어난 것으로 본다(다 본 저장 회차는 여기서 정리된다).
+        val leavingUrl = state.chapter?.url?.takeIf { it.trim() != target }
         viewModelScope.launch {
             state = state.copy(urlInput = target, loading = true, error = null)
+            if (leavingUrl != null) {
+                withContext(Dispatchers.IO) { runCatching { purge.onLeaveChapter(leavingUrl) } }
+            }
             repository.loadChapter(target, forceNetwork = forceNetwork)
                 .onSuccess { chapter ->
                     imageSizes.clear()
@@ -316,9 +342,61 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         downloadStore.deleteChapter(url)
     }
 
+    /** 작품 폴더의 저장본을 한 번에 지운다. */
+    fun deleteDownloadFolder(urls: List<String>) {
+        downloadStore.deleteChapters(urls)
+    }
+
     /** [url]의 화를 다 받아 두었는지. */
     fun isDownloaded(url: String?): Boolean =
         !url.isNullOrBlank() && downloadStore.isDownloaded(url)
+
+    // ------------------------------------------------------------ 회차 묶음 저장(5·10화)
+
+    /**
+     * 지금 화부터 [count]화를 한 번에 저장한다.
+     * 이미 같은 화·같은 화 수로 받고 있으면 코어가 무시하고, 다른 화 수면 앞 묶음을 멈추고 새로 시작한다.
+     */
+    fun startBatchDownload(chapter: ComicChapter, count: Int) {
+        batchDownloader.start(chapter, count)
+    }
+
+    /** 받던 묶음을 멈춘다(이미 받은 화는 남는다). */
+    fun cancelBatchDownload() {
+        batchDownloader.cancel()
+    }
+
+    // ------------------------------------------------------------ 다 본 저장 회차 자동 삭제
+
+    /** 자동 삭제 스위치를 바꾼다(코어가 저장하고, 화면이 바로 따라간다). */
+    fun setAutoDeleteChapters(enabled: Boolean) {
+        purge.autoDeleteEnabled = enabled
+        autoDeleteOn = purge.autoDeleteEnabled
+    }
+
+    /** 뷰어가 마지막 페이지에 닿았을 때 부른다(다 본 저장 회차를 벗어날 때 지우기 위해 표시). */
+    fun noteChapterViewed(url: String?) {
+        val key = url?.trim()
+        if (key.isNullOrEmpty()) return
+        purge.noteViewed(key)
+    }
+
+    /**
+     * 뷰어를 닫는다. 지금 화를 벗어나고 미뤄 둔 화를 한 번 더 정리한 뒤,
+     * 이번에 지운 회차 제목들을 메인 스레드에서 [onDone]으로 돌려준다.
+     */
+    fun leaveReader(onDone: (List<String>) -> Unit = {}) {
+        val current = state.chapter?.url
+        viewModelScope.launch {
+            val purged = withContext(Dispatchers.IO) {
+                val titles = ArrayList<String>()
+                purge.onLeaveChapter(current)?.let { titles.add(it) }
+                titles.addAll(purge.purgePending())
+                titles
+            }
+            onDone(purged)
+        }
+    }
 
     // ------------------------------------------------------------ 이미지 크기
 

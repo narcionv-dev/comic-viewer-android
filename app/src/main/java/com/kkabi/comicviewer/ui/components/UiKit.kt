@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * 알약이 미끄러지는 탭. 선택이 바뀌면 스프링 애니메이션으로 알약이 따라간다.
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
  * 홈의 최근 기록·즐겨찾기·보관함 전환처럼 "같은 자리의 여러 목록"을 바꿀 때 쓴다.
  * [counts]를 주면 라벨 옆에 목록 개수를 작게 붙인다(0이면 흐리게).
  * 탭이 4개처럼 많을 때는 [compact]로 글자를 한 단계 줄여 좁은 화면(320dp)에서도 라벨이 잘리지 않게 한다.
+ * 탭이 5개 이상이면 글자를 한 단계 더 줄이고(labelSmall), 칸이 좁으면 개수 배지를 스스로 감춘다.
  */
 @Composable
 fun PillTabRow(
@@ -82,6 +84,18 @@ fun PillTabRow(
     ) {
         val count = labels.size.coerceAtLeast(1)
         val itemWidth = maxWidth / count
+        // 칸이 좁으면(5개 탭을 320dp에 넣으면) 라벨이 먼저 보이도록 개수 배지를 감춘다.
+        val showCounts = counts != null && itemWidth >= 70.dp
+        // 5개 이상이면 글자를 한 단계 줄이고, 칸이 60dp보다 좁으면 간격까지 줄여 라벨이 잘리지 않게 한다.
+        val labelStyle = when {
+            labels.size >= 5 -> MaterialTheme.typography.labelSmall.copy(
+                fontSize = if (itemWidth < 60.dp) 10.sp else 11.sp,
+                letterSpacing = 0.sp
+            )
+
+            compact -> MaterialTheme.typography.labelMedium
+            else -> MaterialTheme.typography.labelLarge
+        }
         val offset by animateDpAsState(
             targetValue = itemWidth * selectedIndex.coerceIn(0, count - 1),
             animationSpec = spring(
@@ -124,17 +138,13 @@ fun PillTabRow(
                         Text(
                             text = label,
                             color = textColor,
-                            style = if (compact) {
-                                MaterialTheme.typography.labelMedium
-                            } else {
-                                MaterialTheme.typography.labelLarge
-                            },
+                            style = labelStyle,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
-                        val badge = counts?.getOrNull(index)
+                        val badge = if (showCounts) counts?.getOrNull(index) else null
                         if (badge != null && badge > 0) {
                             Spacer(Modifier.width(4.dp))
                             Text(

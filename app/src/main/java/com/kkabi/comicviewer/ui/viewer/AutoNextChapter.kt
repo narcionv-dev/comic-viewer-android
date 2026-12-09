@@ -16,12 +16,17 @@ object AutoNextChapter {
      *
      * 이어보기 위치 복원이 끝나기 전([restored] = false)에는 판단하지 않는다.
      * 복원 중에는 목록이 아직 맨 아래가 아닌데도 스크롤할 수 없는 순간이 있어 잘못 넘어갈 수 있다.
+     *
+     * [userInteracted]는 이 화에 들어온 뒤 사용자가 실제로 스크롤·탭·드래그를 했는지다. false면
+     * 복원 직후(이미 본 화를 다시 열었거나 한 화면에 다 들어오는 짧은 화) 맨 아래에 머무는 것처럼
+     * 보여도 900ms 자동 넘김을 발동하지 않는다. 손을 대기 전에 화가 저절로 넘어가지 않게 하기 위해서다.
      */
     fun isHoldingAtEnd(
         restored: Boolean,
         canScrollForward: Boolean,
-        lastItemVisible: Boolean
-    ): Boolean = restored && !canScrollForward && lastItemVisible
+        lastItemVisible: Boolean,
+        userInteracted: Boolean = true
+    ): Boolean = restored && userInteracted && !canScrollForward && lastItemVisible
 
     /**
      * 지금 다음 화를 열어도 되는지.

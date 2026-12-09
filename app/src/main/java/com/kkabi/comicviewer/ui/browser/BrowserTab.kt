@@ -1,0 +1,509 @@
+package com.kkabi.comicviewer.ui.browser
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kkabi.comicviewer.ui.i18n.UiStrings
+
+/**
+ * 브라우저 탭 하나의 상태. [webView]는 홈 화면보다 오래 살아 있어(앱 루트가 들고 있다)
+ * 다른 탭에 갔다 돌아오거나 뷰어를 읽다 돌아와도 보던 페이지가 그대로 있다.
+ */
+class BrowserState(internal val webView: WebView) {
+
+    /** 주소 입력창의 글자. 탭을 오가도 남는다. */
+    var address by mutableStateOf("")
+
+    /** 지금 열려 있는 페이지 주소(아직 아무 것도 열지 않았으면 null). */
+    var currentUrl by mutableStateOf<String?>(null)
+
+    /** 페이지 제목(툴바에 사이트 이름과 함께 보여 준다). */
+    var pageTitle by mutableStateOf("")
+
+    var canGoBack by mutableStateOf(false)
+        private set
+
+    var canGoForward by mutableStateOf(false)
+        private set
+
+    var loading by mutableStateOf(false)
+        private set
+
+    var progress by mutableIntStateOf(0)
+        private set
+
+    /** 마지막 실패·입력 오류 안내(화면이 그대로 보여 준다). */
+    var notice by mutableStateOf<String?>(null)
+
+    /** 주소창에 넣은 값으로 페이지를 연다. 열지 못했으면 안내 문구를 돌려준다. */
+    fun open(raw: String, strings: UiStrings): BrowserUrlResult {
+        val result = BrowserUrl.normalize(raw)
+        when (result) {
+            is BrowserUrlResult.Ok -> {
+                notice = null
+                address = result.url
+                webView.loadUrl(result.url)
+            }
+
+            BrowserUrlResult.Empty -> notice = strings.openEmpty
+            BrowserUrlResult.BlockedScheme -> notice = strings.browserBadScheme
+            BrowserUrlResult.Invalid -> notice = strings.browserInvalidUrl
+        }
+        return result
+    }
+
+    fun reload() {
+        notice = null
+        webView.reload()
+    }
+
+    fun goBack() {
+        if (webView.canGoBack()) webView.goBack()
+    }
+
+    fun goForward() {
+        if (webView.canGoForward()) webView.goForward()
+    }
+
+    /** 지금 페이지를 뷰어로 넘긴다. 열 페이지가 없으면 false. */
+    fun currentPageUrl(): String? = webView.url?.takeIf { BrowserUrl.isAllowed(it) }
+
+    internal fun update(url: String?) {
+        val next = url?.takeIf { it.isNotBlank() && !it.startsWith("about:", true) }
+        if (next != null) {
+            currentUrl = next
+            address = next
+        }
+        pageTitle = webView.title.orEmpty()
+        canGoBack = webView.canGoBack()
+        canGoForward = webView.canGoForward()
+    }
+
+    internal fun setLoading(value: Boolean) {
+        loading = value
+        if (value) progress = 0
+    }
+
+    internal fun setProgress(value: Int) {
+        progress = value.coerceIn(0, 100)
+    }
+
+    internal fun destroy() {
+        runCatching {
+            webView.stopLoading()
+            webView.loadUrl("about:blank")
+            webView.destroy()
+        }
+    }
+}
+
+/**
+ * 브라우저 탭의 WebView를 만든다. 설정은 한 번만 적용하면 [BrowserState]가 계속 들고 있는다.
+ *
+ * - 자바스크립트·DOM 저장소·쿠키(서드파티 포함)는 켠다 — 만화 사이트 대부분이 필요로 한다.
+ * - 파일·콘텐츠 접근과 혼합 콘텐츠는 막는다(로컬 파일을 읽거나 http 페이지에 https 자원을 섞지 않는다).
+ * - 새 창 열기(`target=_blank`)는 끄고, `intent:`·`market:`·`tel:` 같은 스킴은 WebView 안에서 열지 않는다
+ *   (외부 앱이 저절로 실행되지 않게). 내려받기도 무시한다.
+ */
+fun createBrowserState(context: Context): BrowserState {
+    val webView = WebView(context)
+    val state = BrowserState(webView)
+
+    webView.settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        allowFileAccess = false
+        allowContentAccess = false
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        setSupportMultipleWindows(false)
+        javaScriptCanOpenWindowsAutomatically = false
+        setGeolocationEnabled(false)
+        useWideViewPort = true
+        loadWithOverviewMode = true
+    }
+
+    CookieManager.getInstance().apply {
+        setAcceptCookie(true)
+        setAcceptThirdPartyCookies(webView, true)
+    }
+
+    webView.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            // true를 돌려주면 WebView가 열지 않는다 — http/https만 안에서 연다.
+            return !BrowserUrl.isAllowed(request.url?.toString())
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            state.update(url)
+            state.setLoading(true)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            state.update(url)
+            state.setLoading(false)
+            state.setProgress(100)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            state.update(url)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError
+        ) {
+            if (!request.isForMainFrame) return
+            val description = error.description?.toString().orEmpty()
+            state.notice = description.ifBlank { null }
+            state.setLoading(false)
+        }
+    }
+
+    webView.webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            state.setProgress(newProgress)
+        }
+    }
+
+    // 내려받기는 막는다(외부 앱 자동 실행·저장하지 않음).
+    webView.setDownloadListener(DownloadListener { _, _, _, _, _ -> })
+
+    return state
+}
+
+/**
+ * 홈의 다섯 번째 탭 — 작은 브라우저.
+ *
+ * 주소를 넣어 만화 사이트를 앱 안에서 둘러보고, 보던 페이지에서 "뷰어로 열기"를 누르면
+ * 기존 추출 경로([com.kkabi.comicviewer.core.ComicRepository])로 넘겨 뷰어로 이동한다.
+ * 페이지를 열지 못하면 [notice]로 "이 페이지는 열 수 없어요"를 보여 준다.
+ */
+@Composable
+fun BrowserTab(
+    state: BrowserState,
+    strings: UiStrings,
+    notice: String?,
+    onOpenInReader: (String) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    var readerNotice by remember { mutableStateOf<String?>(null) }
+
+    // 브라우저 탭이 보이는 동안만: WebView가 뒤로 갈 수 있으면 기기 뒤로 가기를 WebView가 맡는다.
+    BackHandler(enabled = state.canGoBack) { state.goBack() }
+
+    fun openInReader() {
+        val url = state.currentPageUrl()
+        if (url == null) {
+            readerNotice = strings.browserCannotOpen
+            return
+        }
+        readerNotice = null
+        onOpenInReader(url)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // 주소 줄: 뒤로 · 앞으로 · 새로고침 · 주소 · 열기
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BrowserIconButton(
+                enabled = state.canGoBack,
+                label = strings.browserBack,
+                onClick = { state.goBack() }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            BrowserIconButton(
+                enabled = state.canGoForward,
+                label = strings.browserForward,
+                onClick = { state.goForward() }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            BrowserIconButton(
+                enabled = state.currentUrl != null,
+                label = strings.browserReload,
+                onClick = { state.reload() }
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            OutlinedTextField(
+                value = state.address,
+                onValueChange = { state.address = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                placeholder = {
+                    Text(
+                        text = strings.browserUrlPlaceholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { state.open(state.address, strings) }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.outlineVariant,
+                    focusedContainerColor = colors.surface.copy(alpha = 0.75f),
+                    unfocusedContainerColor = colors.surface.copy(alpha = 0.45f),
+                    cursorColor = colors.primary
+                )
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary)
+                    .clickable { state.open(state.address, strings) }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = strings.open,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onPrimary,
+                    maxLines = 1
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // 사이트 이름 + 뷰어로 열기(상단)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = state.pageTitle.ifBlank { BrowserUrl.hostOf(state.currentUrl) },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(6.dp))
+            OpenInReaderPill(
+                label = strings.browserOpenInReader,
+                enabled = state.currentUrl != null,
+                onClick = { openInReader() }
+            )
+        }
+
+        (notice ?: state.notice ?: readerNotice)?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.errorContainer.copy(alpha = 0.35f)
+            ) {
+                Text(
+                    text = message,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surface)
+        ) {
+            AndroidView(
+                factory = { state.webView },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (state.currentUrl == null) {
+                // 아직 아무 페이지도 열지 않았을 때의 안내(WebView 위에 겹쳐 그린다).
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = strings.browserEmptyTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onSurface
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = strings.browserEmptyBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (state.loading) {
+                LinearProgressIndicator(
+                    progress = { state.progress.coerceIn(0, 100) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .align(Alignment.TopCenter),
+                    color = colors.primary,
+                    trackColor = colors.surfaceVariant
+                )
+            }
+
+            // 떠 있는 뷰어로 열기 버튼
+            OpenInReaderPill(
+                label = strings.browserOpenInReader,
+                enabled = state.currentUrl != null,
+                onClick = { openInReader() },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
+            )
+        }
+    }
+
+    // 상태가 바뀌면 WebView 쪽 알림을 새로 읽는다(뒤로/앞으로 가능 여부는 WebView가 알려 준다).
+}
+
+/** 브라우저 툴바의 원형 아이콘 버튼. */
+@Composable
+private fun BrowserIconButton(
+    enabled: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceVariant.copy(alpha = if (enabled) 0.55f else 0.25f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides
+                if (enabled) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.35f)
+        ) {
+            content()
+        }
+    }
+}
+
+/** "뷰어로 열기" 알약 버튼. */
+@Composable
+private fun OpenInReaderPill(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = CircleShape,
+        color = if (enabled) colors.primary else colors.surfaceVariant.copy(alpha = 0.5f),
+        contentColor = if (enabled) colors.onPrimary else colors.onSurfaceVariant.copy(alpha = 0.6f),
+        border = if (enabled) null else BorderStroke(1.dp, colors.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
