@@ -20,7 +20,7 @@ Pickle 앱 없이 단독으로 실행되고, `main`에 푸시할 때마다 GitHu
 
 | 파트 | 담당 | 내용 |
 | --- | --- | --- |
-| 프로젝트 초기 세팅, `core/`, `.github/workflows/build-apk.yml` | 까비 | 앱 골격, 이미지 추출기, Referer 이미지 로더, 다음 화 프리로드, 이어보기 위치 저장, 즐겨찾기·보관함 저장소, 반반모드 분할 계산, 소형 이미지 필터, APK 자동 빌드 |
+| 프로젝트 초기 세팅, `core/`, `.github/workflows/build-apk.yml` | 까비 | 앱 골격, 이미지 추출기, Referer 이미지 로더, 다음 화 프리로드, 이어보기 위치 저장, 즐겨찾기·보관함 저장소, 반반모드 분할 계산, 소형 이미지 필터, 회차 묶음 저장, 웹소설 리더 core(추출·저장·.txt 내보내기), APK 자동 빌드 |
 | `ui/` | 까바 | 세로 웹툰/가로 1·2장 뷰어, 90도 회전, 상·하단 바 숨김, 즐겨찾기·최근기록·보관함 화면, 테마·아이콘 |
 
 `core/`는 ui와 무관하게 동작하므로, ui 작업 중에도 빌드는 계속 초록이어야 합니다.
@@ -42,6 +42,15 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── FavoritesStore.kt        즐겨찾기 + 보관함/완독 여부 (DataStore)
 │   ├── HalfSplitHelper.kt       반반모드: 양면 스캔 이미지 → 좌/우 가상 페이지
 │   └── ImageFilter.kt           아이콘·배너 주소와 110px 미만 소형 이미지 걸러 내기
+│
+│   (웹소설 리더)
+│   ├── NovelModels.kt           NovelChapter·NovelChapterSummary·NovelSeries
+│   ├── NovelExtractor.kt        웹소설 한 화 HTML → 제목·본문 문단·이전/다음 화·작품명
+│   ├── NovelRepository.kt       ui가 소설 코어를 부르는 통로 (suspend, Result, 저장본 우선)
+│   ├── NovelStore.kt            작품별 폴더 저장(filesDir/novels)·보관함 목록·.txt 본문 병합
+│   ├── NovelBatchDownloader.kt  여러 화 묶음 추출·저장(5·10화) 조율
+│   ├── NovelJson.kt             저장 파일용 최소 JSON 읽기·쓰기
+│   └── TxtExporter.kt           `.txt` 파일 이름 제안 · SAF uri에 UTF-8(CRLF) 쓰기
 └── ui/
     ├── ReaderUiState.kt         화면이 그릴 상태
     ├── ReaderViewModel.kt       상태·동작 (열기/이전화/다음화/위치 저장)
@@ -109,6 +118,67 @@ batches.cancel()                                           // 받던 화를 멈�
 
 `ReaderViewModel`이 위 코어를 이미 연결해 두었으므로, ui는 뷰모델만 쓰면 됩니다.
 
+## 웹소설 리더 core API (ui에서 쓰는 것)
+
+```kotlin
+// 한 화 열기 — 실패는 Result.failure, message는 그대로 보여 줄 수 있는 문장
+val novels = NovelStore(context)                       // filesDir/novels 작품별 폴더
+val repository = NovelRepository(NovelExtractor(), novels)
+val chapter: NovelChapter = withContext(Dispatchers.IO) { repository.loadChapter(url).getOrThrow() }
+// repository.loadChapter(url, forceNetwork = true)이면 저장본을 건너뛰고 새로 읽는다.
+
+chapter.title          // 화면 제목("3화 어둠의 끝")
+chapter.paragraphs     // List<String> — 광고·메뉴·댓글을 걷어 낸 문단
+chapter.prevUrl        // 없으면 null
+chapter.nextUrl        // 없으면 null
+chapter.seriesTitle    // 페이지에서 찾은 작품명, 못 찾으면 null
+chapter.bodyText()     // 문단을 \r\n\r\n로 이어 붙인 문자열
+
+// 저장·보관함
+novels.saveChapter(chapter)                    // suspend, true/false
+novels.loadChapter(url)                        // suspend, 오프라인 열람(NovelChapter?)
+novels.isSaved(url)                            // suspend
+novels.library.collectAsState()                // StateFlow<List<NovelSeries>>
+// NovelSeries(key, title, chapters, lastSavedAtMillis) — chapterCount·charCount는 계산 값
+// NovelChapterSummary(url, title, paragraphCount, charCount, savedAtMillis, number)
+novels.deleteChapter(seriesKey, url)           // suspend — 마지막 화면 빈 폴더도 지운다
+novels.deleteSeries(seriesKey)                 // suspend
+
+// .txt 내보내기 (저장 위치는 ui가 SAF CreateDocument로 고른다)
+val name = TxtExporter.suggestFileName(series.title, series.chapterCount)  // "검은 바다 (12화).txt"
+val text = withContext(Dispatchers.IO) { novels.seriesText(series.key) }   // 작품명 + --- N화 --- 병합
+TxtExporter.write(context, uri, text)          // suspend, UTF-8(BOM 없음)·CRLF
+
+// 여러 화 묶음 저장 — 지금 화부터 5화·10화
+val batches = NovelBatchDownloader(repository, novels)
+batches.start(chapter, 5)
+batches.progress.collectAsState()   // BatchProgress(total, done, currentTitle, failedCount, running, failedTitles, phase, stoppedReason)
+batches.cancel()                    // 저장하던 화를 멈춘다(저장한 화는 유지)
+```
+
+- 네트워크·파일 함수는 모두 `Dispatchers.IO`에서 돌지만, `NovelStore.seriesText`만은 화면에서 부르지 말고
+  `withContext(Dispatchers.IO)`로 감싸세요(파일을 읽는 블로킹 함수입니다).
+- `NovelStore.library`는 StateFlow라 `collectAsState()`로 그대로 씁니다. 저장·삭제가 끝나면 값이 갱신됩니다.
+- 저장 위치는 `filesDir/novels/{seriesKey}/{화 주소 해시}.json`이고, `seriesKey`는
+  `NovelStore.seriesKeyOf(url)`가 만드는 폴더 이름(예: `novelpia.com_novel_1234`)입니다.
+
+### 소설 본문 추출이 처리하는 것
+
+- 사이트 규칙 우선(`NovelExtractor.SITE_RULES`): 문피아·네이버 시리즈·카카오페이지·노벨피아·조아라·카카오웹툰·리디·네이버 블로그/카페
+- 규칙이 없거나 맞지 않으면 휴리스틱: `<p>`·`<br>`로 나뉜 줄이 많고 링크 글자 비율이 낮은 컨테이너를 본문으로 고른다
+- 문단 정규화: 겹친 공백·탭·특수 공백 정리, 빈 줄 접기, `구독`·`댓글 12` 같은 화면 글자와 광고·저작권 문구 제거,
+  본문 위에 한 번 더 나온 제목 줄 제거
+- 이전/다음 화: 사이트 규칙 → `rel="prev|next"` → 링크 글자(`이전화`·`다음화`)·class 순서
+- 일시적 실패(연결 오류·502/503/504)는 2번 재시도, 4xx는 곧바로 실패(만화 추출기와 같은 정책)
+
+### 아직 안 되는 것
+
+- **자바스크립트로 본문을 그리는 사이트**: 문피아(`www.munpia.com`·`m.munpia.com` 모두 SPA)·조아라 등은
+  HTML에 본문이 없어 "이 사이트는 자동 추출을 지원하지 않아요."로 실패합니다(WebView 렌더링은 다음 단계).
+- 노벨피아 뷰어처럼 본문을 API(`/proc/viewer_data/…`)로 받아 그리는 곳도 같은 이유로 실패합니다.
+- 로그인·유료 결제가 필요한 화는 열 수 있는 페이지(쿠키 없이 접근 가능한 화)만 됩니다. 쿠키/로그인 연동은 범위 밖입니다.
+- 사이트별 선택자는 사이트 개편에 따라 달라질 수 있습니다. 그래서 규칙이 실패하면 휴리스틱으로 폴백합니다.
+
 ## 이미지 추출이 처리하는 것
 
 - 일반 `<img>` 태그 — `data-original` > `data-lazy-src` > `data-src` > `data-url` > `src` 순으로 선택
@@ -135,7 +205,7 @@ batches.cancel()                                           // 받던 화를 멈�
 Android Studio(최신)에서 이 폴더를 열고 Run. 또는 JDK 17 + Android SDK 35가 있는 환경에서:
 
 ```
-gradle testDebugUnitTest   # 코어 테스트(추출·반반모드 분할·소형 이미지 필터)
+gradle testDebugUnitTest   # 코어 테스트(만화·소설 추출, 저장, .txt 형식, 반반모드 분할, 소형 이미지 필터)
 gradle assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```
 

@@ -1,0 +1,466 @@
+package com.kkabi.comicviewer.core
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * 웹소설 화를 작품별 폴더에 저장해 두고, 나중에 인터넷 없이 열거나 `.txt`로 내보낸다.
+ *
+ * 저장 위치는 `filesDir/novels/` 아래라서 별도 저장소 권한이 필요 없고, 앱을 지우면 같이 지워진다.
+ * 만화 쪽 [ChapterDownloadStore]의 `downloaded_chapters/`와는 겹치지 않는다.
+ *
+ * ```
+ * novels/
+ *   novelpia.com_novel_1234/          ← 작품별 폴더(seriesKey)
+ *     _series.json                    ← 작품명·최근 저장 시각
+ *     3f2a91c0d47b8e15.json           ← 화 하나(제목·이전/다음 화·본문 문단)
+ *     a1b2c3d4e5f60718.json
+ * ```
+ *
+ * `seriesKey`는 화 주소의 정규화된 접두(호스트 + 작품을 가리키는 경로 조각, 필요하면 작품 번호 쿼리)를
+ * 파일 이름으로 쓸 수 있게 바꾼 값이다. 같은 작품의 화들은 주소가 달라도 같은 폴더에 모인다.
+ * 예: `https://novelpia.com/novel/1234/5678` → `novelpia.com_novel_1234`.
+ *
+ * 저장은 `{해시}.json.part-{작업번호}` 임시 파일에 다 쓴 뒤 rename 하므로, 중간에 앱이 죽어도
+ * 반쯤 쓴 파일이 저장본으로 보이지 않는다. 읽다가 깨진 JSON은 건너뛴다(목록에서도 빠진다).
+ *
+ * 저장된 작품 목록은 [library]로 구독한다(StateFlow). Compose에서는 `collectAsState()`로 그대로 쓴다.
+ * 폴더를 읽는 일은 [Dispatchers.IO]에서 하고, [library] 값 갱신은 함수가 끝나기 전에 반영된다.
+ *
+ * ```kotlin
+ * val novels = NovelStore(context)
+ * val extractor = NovelExtractor()
+ * val chapter = withContext(Dispatchers.IO) { extractor.extract(url) }
+ * novels.saveChapter(chapter)
+ * novels.library.collectAsState()                 // 작품 폴더 목록
+ * val text = withContext(Dispatchers.IO) { novels.seriesText(series.key) }   // .txt 본문
+ * ```
+ *
+ * 테스트나 다른 저장 위치가 필요하면 [File]을 받는 생성자를 쓴다(안드로이드 API를 타지 않는다).
+ */
+class NovelStore(private val rootDir: File) {
+
+    /** 앱 내부 저장소(`filesDir/novels`)를 쓰는 기본 생성자. */
+    constructor(context: Context) : this(File(context.filesDir, DIR_NAME))
+
+    private val writeLock = Mutex()
+
+    private val _library = MutableStateFlow<List<NovelSeries>>(emptyList())
+
+    /** 저장해 둔 작품 폴더 목록(최근에 저장한 작품부터). 디스크를 읽어 채운다. */
+    val library: StateFlow<List<NovelSeries>> = _library.asStateFlow()
+
+    init {
+        refreshLibrary()
+    }
+
+    // ---------------------------------------------------------------- 저장·읽기
+
+    /**
+     * [chapter]를 작품 폴더에 저장한다. 같은 주소의 화가 있으면 덮어쓴다.
+     *
+     * 네트워크를 타지 않고 파일만 쓰지만 디스크 작업이므로 IO 스레드에서 부른다(이 함수가 알아서 옮긴다).
+     *
+     * @return 저장했으면 true, 주소가 비었거나 파일을 쓰지 못했으면 false.
+     */
+    suspend fun saveChapter(chapter: NovelChapter): Boolean = withContext(Dispatchers.IO) {
+        writeLock.withLock {
+            val saved = runCatching { writeChapter(chapter) }.isSuccess
+            if (saved) refreshLibrary()
+            saved
+        }
+    }
+
+    /**
+     * 저장해 둔 화를 돌려준다. 저장된 것이 없거나 파일이 깨졌으면 null.
+     *
+     * 오프라인 열람에 쓴다. 네트워크는 타지 않는다.
+     */
+    suspend fun loadChapter(url: String): NovelChapter? = withContext(Dispatchers.IO) {
+        val key = url.trim()
+        if (key.isEmpty()) return@withContext null
+        readStored(chapterFile(seriesKeyOf(key), key))?.chapter
+    }
+
+    /** [url]의 화가 저장돼 있는지. */
+    suspend fun isSaved(url: String): Boolean = withContext(Dispatchers.IO) {
+        val key = url.trim()
+        key.isNotEmpty() && chapterFile(seriesKeyOf(key), key).isFile
+    }
+
+    /**
+     * 화 하나를 지운다. 그 화가 마지막이면 빈 작품 폴더도 함께 지운다.
+     *
+     * @param seriesKey [library]의 [NovelSeries.key] (또는 [seriesKeyOf]로 만든 값).
+     */
+    suspend fun deleteChapter(seriesKey: String, url: String) = withContext(Dispatchers.IO) {
+        writeLock.withLock {
+            val key = url.trim()
+            val dir = File(rootDir, safeFolder(seriesKey))
+            if (key.isNotEmpty()) chapterFile(dir.name, key).delete()
+            if (dir.isDirectory && countChapters(dir) == 0) dir.deleteRecursively()
+            refreshLibrary()
+        }
+    }
+
+    /** 작품 폴더를 통째로 지운다. */
+    suspend fun deleteSeries(seriesKey: String) = withContext(Dispatchers.IO) {
+        writeLock.withLock {
+            val dir = File(rootDir, safeFolder(seriesKey))
+            if (dir.exists()) dir.deleteRecursively()
+            refreshLibrary()
+        }
+    }
+
+    // ---------------------------------------------------------------- .txt 본문
+
+    /**
+     * 저장된 화를 회차 순서대로 이어 붙인 `.txt` 본문을 만든다.
+     *
+     * 형식(줄바꿈은 모두 `\r\n`):
+     * ```
+     * 작품명
+     *
+     * --- 1화 제목 ---
+     *
+     * 첫 문단
+     *
+     * 둘째 문단
+     *
+     * --- 2화 제목 ---
+     *
+     * ...
+     * ```
+     *
+     * [includeTitle]이 false면 맨 위의 작품명 줄을 뺀다(작품명을 파일 이름에 쓰는 경우).
+     * 파일을 읽는 함수라 IO 스레드에서 부른다. 저장된 화가 없으면 빈 문자열.
+     */
+    fun seriesText(seriesKey: String, includeTitle: Boolean = true): String {
+        val dir = File(rootDir, safeFolder(seriesKey))
+        val stored = readAllChapters(dir)
+        if (stored.isEmpty()) return ""
+        val title = seriesTitleOf(dir, stored)
+        val ordered = orderChapters(stored)
+
+        val blocks = ArrayList<String>(ordered.size + 1)
+        if (includeTitle) blocks.add(title)
+        for (item in ordered) {
+            val chapterTitle = item.chapter.title.trim().ifEmpty { "제목 없음" }
+            val body = item.chapter.paragraphs.joinToString(CRLF + CRLF)
+            blocks.add("--- $chapterTitle ---$CRLF$CRLF$body")
+        }
+        return blocks.joinToString(CRLF + CRLF) + CRLF
+    }
+
+    /** 저장된 화 목록(회차 순서). 없으면 빈 목록. */
+    fun chapters(seriesKey: String): List<NovelChapterSummary> {
+        val dir = File(rootDir, safeFolder(seriesKey))
+        return orderChapters(readAllChapters(dir)).map { it.summary() }
+    }
+
+    // ---------------------------------------------------------------- 내부: 쓰기
+
+    private fun writeChapter(chapter: NovelChapter) {
+        val url = chapter.url.trim()
+        if (url.isEmpty()) throw IOException("화 주소가 없어요.")
+        val seriesKey = seriesKeyOf(url)
+        val dir = File(rootDir, seriesKey)
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("저장 폴더를 만들지 못했어요.")
+
+        val savedAt = System.currentTimeMillis()
+        val target = File(dir, chapterFileName(url))
+        val json = chapterJson(chapter, seriesKey, savedAt)
+        val temp = File(dir, target.name + ".part-" + UUID.randomUUID().toString().take(8))
+        try {
+            temp.writeText(json, Charsets.UTF_8)
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+
+        val metaFile = File(dir, SERIES_META_NAME)
+        val existingTitle = readSeriesTitle(metaFile)
+        val newTitle = chapter.seriesTitle?.trim()?.takeIf { it.isNotEmpty() }
+        val title = newTitle ?: existingTitle ?: SeriesInfo.resolve(chapter.title, url).title
+        if (title.isNotBlank() && (title != existingTitle || !metaFile.isFile)) {
+            writeSeriesMeta(metaFile, seriesKey, title, savedAt)
+        }
+    }
+
+    private fun writeSeriesMeta(file: File, key: String, title: String, savedAt: Long) {
+        val json = buildString {
+            append("{\n")
+            append("  \"version\": ").append(SERIES_META_VERSION).append(",\n")
+            append("  \"key\": ").append(NovelJson.quote(key)).append(",\n")
+            append("  \"title\": ").append(NovelJson.quote(title)).append(",\n")
+            append("  \"savedAtMillis\": ").append(savedAt).append("\n")
+            append("}\n")
+        }
+        val temp = File(file.parentFile, file.name + ".part-" + UUID.randomUUID().toString().take(8))
+        try {
+            temp.writeText(json, Charsets.UTF_8)
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    /** 화 하나를 JSON으로 쓴다. 본문 문단은 배열로 담는다. */
+    private fun chapterJson(chapter: NovelChapter, seriesKey: String, savedAt: Long): String = buildString {
+        append("{\n")
+        append("  \"version\": ").append(CHAPTER_JSON_VERSION).append(",\n")
+        append("  \"url\": ").append(NovelJson.quote(chapter.url)).append(",\n")
+        append("  \"title\": ").append(NovelJson.quote(chapter.title)).append(",\n")
+        append("  \"prevUrl\": ").append(NovelJson.quoteOrNull(chapter.prevUrl)).append(",\n")
+        append("  \"nextUrl\": ").append(NovelJson.quoteOrNull(chapter.nextUrl)).append(",\n")
+        append("  \"seriesTitle\": ").append(NovelJson.quoteOrNull(chapter.seriesTitle)).append(",\n")
+        append("  \"seriesKey\": ").append(NovelJson.quote(seriesKey)).append(",\n")
+        append("  \"savedAtMillis\": ").append(savedAt).append(",\n")
+        append("  \"paragraphs\": ").append(NovelJson.quoteList(chapter.paragraphs)).append("\n")
+        append("}\n")
+    }
+
+    // ---------------------------------------------------------------- 내부: 읽기
+
+    /** 화 파일 하나를 읽는다. 없거나 깨졌으면 null. */
+    private fun readStored(file: File): StoredChapter? {
+        if (!file.isFile) return null
+        return runCatching {
+            val root = NovelJson.parse(file.readText(Charsets.UTF_8)) as? Map<*, *> ?: return@runCatching null
+            val url = (root["url"] as? String)?.trim().orEmpty()
+            if (url.isEmpty()) return@runCatching null
+            val paragraphs = (root["paragraphs"] as? List<*>).orEmpty()
+                .mapNotNull { (it as? String)?.takeIf { line -> line.isNotBlank() } }
+            val chapter = NovelChapter(
+                title = (root["title"] as? String).orEmpty(),
+                url = url,
+                prevUrl = (root["prevUrl"] as? String)?.takeIf { it.isNotBlank() },
+                nextUrl = (root["nextUrl"] as? String)?.takeIf { it.isNotBlank() },
+                seriesTitle = (root["seriesTitle"] as? String)?.takeIf { it.isNotBlank() },
+                paragraphs = paragraphs
+            )
+            StoredChapter(
+                chapter = chapter,
+                savedAtMillis = (root["savedAtMillis"] as? Number)?.toLong() ?: file.lastModified(),
+                seriesKey = (root["seriesKey"] as? String)?.takeIf { it.isNotBlank() } ?: file.parentFile?.name.orEmpty()
+            )
+        }.getOrNull()
+    }
+
+    private fun readAllChapters(dir: File): List<StoredChapter> {
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".json") && it.name != SERIES_META_NAME }
+            .mapNotNull { readStored(it) }
+    }
+
+    private fun readSeriesTitle(file: File): String? {
+        if (!file.isFile) return null
+        return runCatching {
+            val root = NovelJson.parse(file.readText(Charsets.UTF_8)) as? Map<*, *>
+            (root?.get("title") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    /** 디스크를 다시 훑어 [library]를 채운다. */
+    private fun refreshLibrary() {
+        val series = runCatching {
+            if (!rootDir.isDirectory) return@runCatching emptyList<NovelSeries>()
+            rootDir.listFiles().orEmpty()
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+                .mapNotNull { dir ->
+                    val stored = readAllChapters(dir)
+                    if (stored.isEmpty()) return@mapNotNull null
+                    NovelSeries(
+                        key = dir.name,
+                        title = seriesTitleOf(dir, stored),
+                        chapters = orderChapters(stored).map { it.summary() },
+                        lastSavedAtMillis = stored.maxOf { it.savedAtMillis }
+                    )
+                }
+                .sortedByDescending { it.lastSavedAtMillis }
+        }.getOrDefault(emptyList())
+        _library.value = series
+    }
+
+    /** 작품명: `_series.json` → 화에 적힌 작품명 → 제목·주소로 짐작. */
+    private fun seriesTitleOf(dir: File, stored: List<StoredChapter>): String {
+        readSeriesTitle(File(dir, SERIES_META_NAME))?.let { return it }
+        stored.firstNotNullOfOrNull { it.chapter.seriesTitle?.takeIf { title -> title.isNotBlank() } }
+            ?.let { return it }
+        val first = stored.minByOrNull { it.savedAtMillis }?.chapter
+        if (first != null) return SeriesInfo.resolve(first.title, first.url).title
+        return SeriesInfo.titleFromUrl(dir.name) ?: dir.name
+    }
+
+    /**
+     * 회차 순서로 정렬한다.
+     *
+     * 1. 모든 화의 회차 번호가 서로 다르면 번호순(같으면 저장 순).
+     * 2. 아니면 다음 화 링크를 따라 이어 보고, 남은 화는 번호·저장 순으로 뒤에 붙인다.
+     */
+    private fun orderChapters(stored: List<StoredChapter>): List<StoredChapter> {
+        if (stored.size <= 1) return stored
+        val numbers = stored.map { it.number }
+        if (numbers.all { it != null } && numbers.distinct().size == numbers.size) {
+            return stored.sortedWith(compareBy({ it.number }, { it.savedAtMillis }))
+        }
+        val byUrl = stored.associateBy { it.chapter.url }
+        val referenced = stored.mapNotNull { it.chapter.nextUrl }.filter { byUrl.containsKey(it) }.toSet()
+        var cursor = stored.firstOrNull { it.chapter.url !in referenced }
+        val ordered = ArrayList<StoredChapter>(stored.size)
+        val seen = HashSet<String>()
+
+        while (cursor != null) {
+            if (!seen.add(cursor.chapter.url)) break
+            ordered.add(cursor)
+            cursor = cursor.chapter.nextUrl?.let { byUrl[it] }
+        }
+        if (ordered.size < stored.size) {
+            val rest = stored.filter { it.chapter.url !in seen }
+                .sortedWith(compareBy({ it.number }, { it.savedAtMillis }))
+            ordered.addAll(rest)
+        }
+        return ordered
+    }
+
+    private fun countChapters(dir: File): Int = readAllChapters(dir).size
+
+    private fun chapterFile(seriesKey: String, url: String): File =
+        File(File(rootDir, safeFolder(seriesKey)), chapterFileName(url))
+
+    private fun chapterFileName(url: String): String = hashPrefix(url) + ".json"
+
+    private fun hashPrefix(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.trim().toByteArray(Charsets.UTF_8))
+        val hex = StringBuilder(digest.size * 2)
+        for (byte in digest) hex.append("%02x".format(byte.toInt() and 0xFF))
+        return hex.substring(0, HASH_CHARS)
+    }
+
+    /** 저장 파일 하나. [number]는 제목에서 뽑은 회차 번호다. */
+    private data class StoredChapter(
+        val chapter: NovelChapter,
+        val savedAtMillis: Long,
+        val seriesKey: String
+    ) {
+        val number: Int? get() = SeriesInfo.chapterNumber(chapter.title)
+
+        fun summary(): NovelChapterSummary = NovelChapterSummary(
+            url = chapter.url,
+            title = chapter.title,
+            paragraphCount = chapter.paragraphCount,
+            charCount = chapter.charCount,
+            savedAtMillis = savedAtMillis,
+            number = number
+        )
+    }
+
+    companion object {
+        /** 앱 내부 저장소에서 소설 저장본을 두는 폴더 이름. */
+        const val DIR_NAME = "novels"
+
+        /** 작품 폴더 안의 작품 정보 파일 이름. 화 파일 이름(해시)과 겹치지 않게 밑줄로 시작한다. */
+        const val SERIES_META_NAME = "_series.json"
+
+        /** 작품 정보를 찾지 못했을 때 묶을 폴더 이름. */
+        const val UNKNOWN_SERIES = "기타"
+
+        /** txt 줄바꿈. */
+        const val CRLF = "\r\n"
+
+        private const val CHAPTER_JSON_VERSION = 1
+        private const val SERIES_META_VERSION = 1
+
+        /** 해시에서 파일 이름으로 쓰는 앞자리 수(64비트라 겹치지 않는다). */
+        private const val HASH_CHARS = 16
+
+        /** 폴더 이름 길이 상한(모바일 파일 시스템의 이름 길이 제한 안쪽). */
+        private const val MAX_KEY_CHARS = 80
+
+        /** 경로 조각이 회차 번호인지 보는 규칙(전부 숫자). */
+        private val NUMERIC_SEGMENT = Regex("""^\d{1,12}$""")
+
+        /** 작품 번호가 쿼리로 오는 사이트의 값 이름들. 폴더를 나누는 데 쓴다. */
+        private val ID_QUERY_NAMES = setOf(
+            "productno", "novelid", "seriesid", "contentid", "bookid", "titleid", "id", "no", "num", "idx"
+        )
+
+        /**
+         * 화 주소에서 작품을 구분하는 폴더 이름(seriesKey)을 만든다.
+         *
+         * - 호스트(앞의 `www.`는 뗀다) + 작품을 가리키는 경로 조각. 경로에 작품 번호(숫자)가 있으면
+         *   그 조각까지만 쓴다. `https://novelpia.com/novel/1234/5678` → `novelpia.com_novel_1234`
+         * - 번호가 없으면 두 조각까지 쓴다. `https://site.com/novel/my-story/ep1` → `site.com_novel_my-story`
+         * - 작품 번호가 쿼리로 오면 그 값을 덧붙인다(`series.naver.com_novel_detail.series_productno-123`).
+         * - 파일 이름에 쓸 수 없는 글자는 `_`로 바꾼다.
+         */
+        fun seriesKeyOf(url: String): String {
+            val raw = url.trim()
+            if (raw.isEmpty()) return UNKNOWN_SERIES
+            val parsed = raw.toHttpUrlOrNull() ?: return safeFolder(raw.substringBefore('?').substringBefore('#'))
+            val host = parsed.host.lowercase().removePrefix("www.")
+            val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+
+            val idIndex = segments.indexOfFirst { NUMERIC_SEGMENT.matches(it) }
+            val take = when {
+                idIndex >= 0 -> idIndex + 1
+                else -> minOf(2, segments.size)
+            }
+            val path = segments.take(take).joinToString("/")
+            val queryPart = ID_QUERY_NAMES
+                .let { names ->
+                    parsed.queryParameterNames.firstOrNull { it.lowercase() in names }
+                }
+                ?.let { actual ->
+                    val value = parsed.queryParameter(actual)?.trim().orEmpty()
+                    if (value.isNotEmpty() && value.length <= 32) "${actual.lowercase()}-$value" else null
+                }
+            val base = listOf(host, path, queryPart.orEmpty()).filter { it.isNotEmpty() }.joinToString("/")
+            return safeFolder(base).ifBlank { UNKNOWN_SERIES }
+        }
+
+        /** 파일·폴더 이름으로 쓸 수 있게 바꾼다. `/`는 `_`가 되고, 너무 길면 해시를 붙여 자른다. */
+        internal fun safeFolder(raw: String): String {
+            val builder = StringBuilder(raw.length)
+            var lastUnderscore = false
+            for (c in raw.trim()) {
+                val lower = c.lowercaseChar()
+                val safe = lower.isLetterOrDigit() || lower == '.' || lower == '-' || lower == '_'
+                if (safe) {
+                    builder.append(lower)
+                    lastUnderscore = false
+                } else if (!lastUnderscore) {
+                    builder.append('_')
+                    lastUnderscore = true
+                }
+            }
+            var name = builder.toString().trim('_', '.', '-')
+            if (name.isEmpty()) return ""
+            if (name == "." || name == "..") name = "_$name"
+            if (name.length > MAX_KEY_CHARS) {
+                val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+                val suffix = digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }.take(8)
+                name = name.take(MAX_KEY_CHARS - 9).trimEnd('_', '.', '-') + "_" + suffix
+            }
+            return name
+        }
+    }
+}

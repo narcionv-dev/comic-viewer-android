@@ -46,6 +46,10 @@ internal class LocalHttpServer {
     @Volatile
     var imageDelayMs = 0L
 
+    /** 페이지 응답을 이만큼 늦춘다(소설 묶음 취소 테스트용). */
+    @Volatile
+    var pageDelayMs = 0L
+
     /** 페이지 요청에 돌려줄 HTML. */
     @Volatile
     var pageHtml: String = DEFAULT_PAGE
@@ -111,7 +115,10 @@ internal class LocalHttpServer {
                     }
                     path == "/missing" -> respond(output, 404, "not found", "text/plain")
                     consume(pageFailures) -> respond(output, 503, "busy", "text/plain")
-                    else -> respond(output, 200, pageHtmlByPath[path] ?: pageHtml, "text/html; charset=utf-8")
+                    else -> {
+                        if (pageDelayMs > 0L) Thread.sleep(pageDelayMs)
+                        respond(output, 200, pageHtmlByPath[path] ?: pageHtml, "text/html; charset=utf-8")
+                    }
                 }
             } catch (ignored: IOException) {
                 // 클라이언트가 먼저 끊은 경우(취소 테스트)는 그냥 둔다.
