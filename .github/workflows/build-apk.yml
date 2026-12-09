@@ -117,26 +117,33 @@ jobs:
           test -f app/build/outputs/apk/debug/app-debug.apk
 
       # 서명 인증서 지문을 로그·요약에 남기고, 고정 키로 빌드했을 때는 지문이 맞는지 확인한다.
+      # (apksigner 버전에 따라 'Signer #1 ...' / 'V2 Signer ...' 로 출력이 달라서 지문 문자열만 뽑아 비교한다.)
       - name: Verify APK signing certificate
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           echo "apksigner: $APKSIGNER"
           "$APKSIGNER" verify --print-certs --verbose "$APK" | tee signing-report.txt
+
+          ACTUAL_SHA256="$(grep -iE 'certificate SHA-256 digest' signing-report.txt | head -n 1 | sed -E 's/.*digest: *//' | tr -d ' \r' | tr 'A-Z' 'a-z')"
+          SIGNER_DN="$(grep -iE 'certificate DN' signing-report.txt | head -n 1 | sed -E 's/.*DN: *//' | tr -d '\r')"
+          echo "서명자: ${SIGNER_DN:-?} / SHA-256: ${ACTUAL_SHA256:-?}"
           {
             echo "### APK 서명 정보"
             echo '```'
-            grep -E 'Signer #1 certificate (DN|SHA-256 digest)|Verifies' signing-report.txt || true
+            grep -E 'Verifies|certificate DN|certificate SHA-256 digest' signing-report.txt || true
             echo '```'
             echo "- APK: $(basename "$APK") ($(stat -c %s "$APK") bytes)"
             echo "- 빌드: run #${{ github.run_number }} (attempt ${{ github.run_attempt }})"
           } >> "$GITHUB_STEP_SUMMARY"
+
           if [ -n "${{ steps.signing.outputs.keystore }}" ]; then
-            if grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_SIGNING_SHA256" signing-report.txt; then
-              echo "✅ 고정 키 지문 일치: $EXPECTED_SIGNING_SHA256"
+            if [ "$ACTUAL_SHA256" = "$EXPECTED_SIGNING_SHA256" ]; then
+              echo "✅ 고정 키 지문 일치: $ACTUAL_SHA256"
             else
-              echo "::error title=서명 지문 불일치::APK가 기대하는 고정 키($EXPECTED_SIGNING_SHA256)로 서명되지 않았습니다."
+              echo "::error title=서명 지문 불일치::APK 지문($ACTUAL_SHA256)이 기대값($EXPECTED_SIGNING_SHA256)과 다릅니다."
               exit 1
             fi
           fi
