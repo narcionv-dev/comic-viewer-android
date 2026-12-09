@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
  * | 여기 | core |
  * | --- | --- |
  * | [extract] | `NovelRepository.loadChapter(url)` (앱에선 `NovelExtractor().extract(url)`) |
+ * | [openFromRenderedHtml] | `NovelExtractor.parseHtml(html, url)` → 없으면 `NovelRepository.loadChapter(url)` |
  * | [library] | `NovelStore.library` |
  * | [loadSaved] | `NovelStore.loadChapter(url)` |
  * | [save] | `NovelStore.saveChapter(chapter)` |
@@ -51,6 +52,16 @@ interface NovelService {
 
     /** 회차 주소에서 본문을 뽑는다. 실패하면 core가 준 한국어 `message`를 가진 예외를 던진다. */
     suspend fun extract(url: String): NovelChapterView
+
+    /**
+     * 브라우저(WebView)가 그려 둔 [renderedHtml]에서 화를 연다.
+     *
+     * 1. [renderedHtml]에 본문다운 글자가 충분(60자 이상)하면 core `NovelExtractor.parseHtml`로
+     *    바로 [NovelChapterView]를 만들어 돌려준다(SPA 사이트도 이 길로 열린다).
+     * 2. 비었거나 본문이 부족하면 [extract]와 같은 경로(저장본 → 사이트 원본 HTML)로 넘어간다.
+     *    그마저 실패하면 core가 준 한국어 `message`를 가진 예외를 던진다.
+     */
+    suspend fun openFromRenderedHtml(url: String, renderedHtml: String?): NovelChapterView
 
     /** 저장해 둔 회차를 읽는다. 없으면 null(이때는 [extract]로 넘어간다). */
     suspend fun loadSaved(url: String): NovelChapterView?
@@ -99,7 +110,8 @@ class CoreNovelService(context: Context) : NovelService {
     private val appContext: Context = context.applicationContext
 
     private val store = NovelStore(appContext)
-    private val repository = NovelRepository(extractor = NovelExtractor(), store = store)
+    private val extractor = NovelExtractor()
+    private val repository = NovelRepository(extractor = extractor, store = store)
     private val batches = NovelBatchDownloader(repository, store)
 
     /** core 흐름을 ui 값으로 매핑해 두는 스코프(앱 프로세스 범위). */
@@ -122,6 +134,23 @@ class CoreNovelService(context: Context) : NovelService {
         val chapter = repository.loadChapter(url).getOrElse { error -> throw error }
         return chapterView(chapter)
     }
+
+    /**
+     * 브라우저가 그린 DOM을 먼저 본다. 본문이 충분하면 그것으로 열고, 아니면 [extract]로 넘긴다.
+     *
+     * 렌더링 DOM 파싱은 큰 HTML에서 무거울 수 있어 IO에서 돈다. core의 [NovelExtractor.parseHtml]이
+     * 주소 정리·최소 본문 길이·예외 처리를 맡고, 여기서는 그 실패를 "DOM에서 못 뽑았다"로 받아
+     * 저장본 → 사이트 원본 순서의 [extract]로 넘긴다(막다른 길이 되지 않게).
+     */
+    override suspend fun openFromRenderedHtml(url: String, renderedHtml: String?): NovelChapterView =
+        withContext(Dispatchers.IO) {
+            val target = url.trim()
+            val fromDom = renderedHtml
+                ?.takeIf { it.isNotBlank() }
+                ?.let { html -> runCatching { extractor.parseHtml(html, target) }.getOrNull() }
+            val chapter = fromDom ?: repository.loadChapter(target).getOrElse { error -> throw error }
+            chapterView(chapter)
+        }
 
     override suspend fun loadSaved(url: String): NovelChapterView? =
         withContext(Dispatchers.IO) { store.loadChapter(url) }?.let(::chapterView)

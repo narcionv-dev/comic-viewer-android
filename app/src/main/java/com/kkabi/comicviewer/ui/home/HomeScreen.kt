@@ -133,6 +133,12 @@ fun HomeScreen(
     // 오프라인으로 저장한 화 목록(코어 저장소의 StateFlow).
     val downloads by vm.downloadedChapters.collectAsState()
 
+    // 소설 리더에서 "브라우저에서 열기"를 눌렀다면 소설 구역으로 돌려놓는다. 실제로 그 주소를 여는 것은
+    // 소설 구역([NovelHome])의 브라우저 탭이다(리더에서 돌아오면 구역 선택이 처음으로 돌아갈 수 있다).
+    LaunchedEffect(novel.browserRequest) {
+        if (novel.browserRequest != null) sectionName = HomeSection.NOVEL.name
+    }
+
     // 주소를 열어 화가 도착하면 그때 뷰어로 넘어간다(로딩·오류는 홈에서 보여 준다).
     LaunchedEffect(pendingOpen, state.loading, state.error, state.chapter?.url) {
         if (!pendingOpen || state.loading) return@LaunchedEffect
@@ -168,13 +174,18 @@ fun HomeScreen(
     }
 
     // 소설 열기. 브라우저에서 눌러도 소설 구역으로 옮겨 가며 연다(오류 문구도 그 구역에 보인다).
-    val openNovel: (String) -> Unit = { url ->
+    // [renderedHtml]은 브라우저가 그린 DOM — 있으면 SPA 사이트도 그 자리에서 본문을 뽑는다.
+    val openNovel: (String, String?) -> Unit = { url, renderedHtml ->
         if (url.isBlank()) {
             notify(strings.openEmpty)
         } else {
             sectionName = HomeSection.NOVEL.name
             novel.onUrlChange(url)
-            novel.open(url) { onOpenNovelReader() }
+            if (renderedHtml.isNullOrBlank()) {
+                novel.open(url) { onOpenNovelReader() }
+            } else {
+                novel.openFromBrowser(url, renderedHtml) { onOpenNovelReader() }
+            }
         }
     }
 

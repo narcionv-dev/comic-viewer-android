@@ -117,6 +117,11 @@ fun ComicViewerApp(
                     Screen.NOVEL_READER -> NovelReaderScreen(
                         vm = novelVm,
                         onBack = { screen = Screen.HOME },
+                        // 다음 화가 막히면 브라우저 탭으로 넘긴다. 홈(소설 구역)이 이 요청을 받아 연다.
+                        onOpenInBrowser = { url ->
+                            novelVm.requestBrowserOpen(url)
+                            screen = Screen.HOME
+                        },
                         notify = notify
                     )
                 }

@@ -90,6 +90,7 @@ import kotlinx.coroutines.delay
 fun NovelReaderScreen(
     vm: NovelViewModel,
     onBack: () -> Unit,
+    onOpenInBrowser: (String) -> Unit,
     notify: (String) -> Unit
 ) {
     val strings = LocalStrings.current
@@ -155,12 +156,13 @@ fun NovelReaderScreen(
         vm.openNext()
     }
 
-    // 다음 화를 열지 못하면 한 번만 알리고 오류 표시를 비운다.
+    // 다음 화·이전 화를 열지 못하면 안내 카드를 보여 준다([NovelFailureCard]).
+    // 브라우저로 열어 「소설로 열기」를 누르면 이어서 읽을 수 있으므로 막다른 길이 되지 않는다.
     LaunchedEffect(vm.state.error, chapter.url) {
-        val error = vm.state.error ?: return@LaunchedEffect
-        nextRequested = false
-        notify(error.displayText(strings))
-        vm.clearError()
+        if (vm.state.error != null) {
+            nextRequested = false
+            barsVisible = true
+        }
     }
 
     // 저장(오프라인) 상태: 저장된 작품 폴더에 이 화가 있는지로 보여 준다.
@@ -339,6 +341,21 @@ fun NovelReaderScreen(
             )
         }
 
+        // 화를 열지 못했을 때: 막다른 길이 되지 않게 브라우저로 넘어가는 길을 보여 준다.
+        val failedUrl = vm.state.failedUrl
+        val failure = vm.state.error
+        if (failedUrl != null && failure != null) {
+            NovelFailureCard(
+                message = failure.displayText(strings),
+                hint = if (vm.state.failedNeedsBrowser) strings.novelBrowserNeeded else null,
+                detail = if (vm.state.failedNeedsBrowser) strings.novelBrowserNeededHint else null,
+                openLabel = strings.novelOpenInBrowser,
+                closeLabel = strings.close,
+                onOpen = { onOpenInBrowser(failedUrl) },
+                onClose = { vm.dismissFailure() }
+            )
+        }
+
         // 아래 HUD
         AnimatedVisibility(
             visible = barsVisible,
@@ -473,6 +490,86 @@ private fun NovelParagraph(
         lineHeight = (settings.fontSizeSp * settings.lineHeight).sp,
         color = palette.content
     )
+}
+
+/** 화를 열지 못했을 때 본문 위에 띄우는 안내 카드. "브라우저에서 열기"로 빠져나갈 수 있다. */
+@Composable
+private fun NovelFailureCard(
+    message: String,
+    hint: String?,
+    detail: String?,
+    openLabel: String,
+    closeLabel: String,
+    onOpen: () -> Unit,
+    onClose: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = HudScrim,
+            border = BorderStroke(1.dp, HudOutline)
+        ) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                if (hint != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                }
+                if (detail != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = closeLabel,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpen),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Coral400,
+                        contentColor = Color(0xFF1A0B08)
+                    ) {
+                        Text(
+                            text = openLabel,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** 목록 맨 아래의 다음 화 안내. 탭하면 기다리지 않고 바로 넘어간다. */

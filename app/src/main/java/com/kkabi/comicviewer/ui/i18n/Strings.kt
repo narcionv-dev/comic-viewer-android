@@ -201,7 +201,7 @@ data class UiStrings(
     val novelOpen: String = "소설로 열기",
     val novelOpening: String = "여는 중",
     val novelOpenHint: String = "회차 주소를 넣으면 본문만 뽑아 이어 읽어요",
-    val novelLimitNotice: String = "문피아·조아라·노벨피아 등 일부 동적 뷰어와 로그인·유료 화는 자동 추출을 지원하지 않아요.",
+    val novelLimitNotice: String = "동적 뷰어·로그인 화면은 브라우저 탭에서 연 뒤 「소설로 열기」를 누르면 본문을 가져와요.",
     val novelOpenInBrowser: String = "브라우저로 열기",
     val novelRecentLinks: String = "최근에 연 소설",
     val novelTabRecent: String = "최근 소설",
@@ -236,7 +236,12 @@ data class UiStrings(
     val novelLineHeightValue: String = "%.1f",
     val novelMarginValue: String = "%ddp",
     val novelReaderHint: String = "탭: 메뉴 · 맨 아래: 다음 화",
-    val novelEmptyBody: String = "이 화에는 본문이 없어요"
+    val novelEmptyBody: String = "이 화에는 본문이 없어요",
+
+    // 브라우저 렌더링 본문 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val browserCaptureBody: String = "본문 가져오는 중",
+    val novelBrowserNeeded: String = "이 사이트는 브라우저에서 그린 화면만 읽을 수 있어요.",
+    val novelBrowserNeededHint: String = "브라우저로 열어 「소설로 열기」를 누르면 이어서 읽을 수 있어요."
 )
 
 val KoreanStrings = UiStrings(

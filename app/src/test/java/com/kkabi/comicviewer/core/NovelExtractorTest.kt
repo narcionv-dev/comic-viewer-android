@@ -308,4 +308,152 @@ class NovelExtractorTest {
             chapter.bodyText()
         )
     }
+
+    // ---------------------------------------------------------------- 브라우저 렌더링 DOM (parseHtml)
+
+    @Test
+    fun `브라우저가 그린 SPA DOM에서도 본문과 이전 다음 화를 읽는다`() {
+        // 서버 원본에는 <div id="root">만 있지만, 브라우저가 그린 뒤에는 아래처럼 DOM이 채워져 있다.
+        val html = """
+            <html><head>
+              <title>검은 바다 12화 - 어떤 사이트</title>
+              <meta property="og:novel:chapter_name" content="12화 귀환">
+              <meta property="og:novel:book_name" content="검은 바다">
+              <style>.viewer { color: #111 }</style>
+              <script>window.__DATA__ = { body: "스크립트 안의 글자는 본문이 아니에요" };</script>
+            </head><body>
+              <div id="root">
+                <header class="site-header"><nav>
+                  <a href="/">홈</a><a href="/novel">소설 목록</a>
+                </nav></header>
+                <main>
+                  <div class="viewer">
+                    <h1>12화 귀환</h1>
+                    <div class="chapter-body">
+                      <p>바람이 거세게 불었다. 그는 코트 깃을 세우고 골목을 걸었다.</p>
+                      <p>“여기서 멈출 수는 없어.” 그는 이를 악물고 다시 발을 내디뎠다.</p>
+                      <p>눈앞이 하얗게 변했다. 정신을 차렸을 때 낯선 바닷가에 서 있었다.</p>
+                    </div>
+                    <div class="comments">
+                      <p>구독</p><p>댓글 3</p><p>재밌어요 다음 화도 기대할게요</p>
+                    </div>
+                  </div>
+                  <div class="nav-links">
+                    <a href="/novel/48744/2381802" rel="prev">◀ 이전화</a>
+                    <a href="/novel/48744" class="series-link">검은 바다</a>
+                    <a href="/novel/48744/2381804" rel="next">다음화 ▶</a>
+                  </div>
+                </main>
+                <footer class="site-footer">© 어떤 사이트</footer>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val chapter = NovelExtractor().parseHtml(html, "https://marumaru114.com/novel/48744/2381803")
+
+        assertEquals("12화 귀환", chapter.title)
+        assertEquals("검은 바다", chapter.seriesTitle)
+        assertEquals("https://marumaru114.com/novel/48744/2381803", chapter.url)
+        assertEquals(
+            listOf(
+                "바람이 거세게 불었다. 그는 코트 깃을 세우고 골목을 걸었다.",
+                "“여기서 멈출 수는 없어.” 그는 이를 악물고 다시 발을 내디뎠다.",
+                "눈앞이 하얗게 변했다. 정신을 차렸을 때 낯선 바닷가에 서 있었다."
+            ),
+            chapter.paragraphs
+        )
+        // 스크립트·스타일·댓글·머리말·꼬리말은 본문이 아니다.
+        assertTrue(
+            "스크립트·댓글이 섞이면 안 돼요: ${chapter.paragraphs}",
+            chapter.paragraphs.none { it.contains("스크립트 안의 글자") || it.contains("재밌어요") }
+        )
+        assertEquals("https://marumaru114.com/novel/48744/2381802", chapter.prevUrl)
+        assertEquals("https://marumaru114.com/novel/48744/2381804", chapter.nextUrl)
+    }
+
+    @Test
+    fun `parseHtml은 스킴 없는 주소를 정리해 상대 링크를 절대 주소로 푼다`() {
+        val html = """
+            <html><head><meta property="og:title" content="3화 어둠"></head>
+            <body><div id="root"><main><div class="viewer">
+              <div class="chapter-body">
+                <p>첫 문단입니다. 그는 천천히 문을 열고 방 안을 살폈다.</p>
+                <p>둘째 문단입니다. 창문이 바람에 흔들리고 커튼이 날렸다.</p>
+                <p>셋째 문단입니다. 그는 깊게 숨을 들이마시고 밖으로 나갔다.</p>
+              </div>
+              <a href="2" rel="prev">이전화</a>
+              <a href="4" rel="next">다음화</a>
+            </div></main></div></body></html>
+        """.trimIndent()
+
+        val chapter = NovelExtractor().parseHtml(html, "example.com/novel/1234/3")
+
+        assertEquals("https://example.com/novel/1234/3", chapter.url)
+        assertEquals("https://example.com/novel/1234/2", chapter.prevUrl)
+        assertEquals("https://example.com/novel/1234/4", chapter.nextUrl)
+        assertEquals("3화 어둠", chapter.title)
+    }
+
+    @Test
+    fun `parseHtml은 본문이 너무 짧으면 렌더링 부족 문구로 실패한다`() {
+        // 사이트 규칙(munpia)은 40자만 넘으면 본문으로 보므로, 40~59자짜리 화면이 이 경로로 온다.
+        val html = """
+            <html><head><title>1화</title></head><body>
+              <div id="novel_content">
+                <p>바람이 몹시 불었다. 그는 길을 걸었다.</p>
+                <p>골목 끝에는 아무도 없었다. 쓸쓸했다.</p>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val error = assertThrows(NovelExtractException::class.java) {
+            NovelExtractor().parseHtml(html, "https://www.munpia.com/novel/1234/1")
+        }
+        assertEquals(NovelExtractor.RENDERED_TOO_SHORT_MESSAGE, error.message)
+    }
+
+    @Test
+    fun `parseHtml은 빈 HTML을 거부한다`() {
+        val error = assertThrows(NovelExtractException::class.java) {
+            NovelExtractor().parseHtml("   \n  ", "https://example.com/novel/1/2")
+        }
+        assertTrue("빈 화면 안내가 있어야 해요: ${error.message}", error.message!!.isNotBlank())
+    }
+
+    @Test
+    fun `parseHtml은 아직 그려지지 않은 빈 root를 자동 추출 불가로 알린다`() {
+        // 브라우저가 그리기 전(원본) HTML — ui는 이 실패를 받고 core 네트워크 추출로 넘어간다.
+        val html = """
+            <html><head><title>로딩 중</title></head>
+            <body><div id="root"></div>
+              <script src="/assets/index-8f2a.js"></script>
+            </body></html>
+        """.trimIndent()
+
+        val error = assertThrows(NovelExtractException::class.java) {
+            NovelExtractor().parseHtml(html, "https://marumaru114.com/novel/48744/2381803")
+        }
+        assertEquals(NovelExtractor.SCRIPT_ONLY_MESSAGE, error.message)
+    }
+
+    @Test
+    fun `parseHtml은 같은 주소를 가리키는 이전 다음 링크를 쓰지 않는다`() {
+        val html = """
+            <html><head><meta property="og:novel:chapter_name" content="1화 시작"></head>
+            <body><div id="root"><main><div class="viewer">
+              <div class="chapter-body">
+                <p>첫 문단입니다. 그는 눈을 떠 천장을 바라보았다.</p>
+                <p>둘째 문단입니다. 낯선 방이었고 기억은 흐릿했다.</p>
+                <p>셋째 문단입니다. 문 밖에서 누군가 그의 이름을 불렀다.</p>
+              </div>
+              <a href="/novel/9/1" rel="prev">이전화</a>
+              <a href="/novel/9/1" rel="next">다음화</a>
+            </div></main></div></body></html>
+        """.trimIndent()
+
+        val chapter = NovelExtractor().parseHtml(html, "https://example.com/novel/9/1")
+
+        assertNull(chapter.prevUrl)
+        assertNull(chapter.nextUrl)
+    }
 }
