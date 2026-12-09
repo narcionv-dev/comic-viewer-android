@@ -70,7 +70,7 @@ data class NovelRecent(
 }
 
 /**
- * 소설 묶음 저장(5·10화) 진행 상황(core의 `NovelBatchDownloader.BatchProgress`에 대응).
+ * 소설 묶음 저장(5·10·20·50·100화) 진행 상황(core의 `NovelBatchDownloader.BatchProgress`에 대응).
  *
  * [preparing]은 다음 화 목록을 만드는 단계다(진행률을 확정하지 않는다). 묶음이 끝난 뒤에도
  * 마지막 결과가 남아 "5화 중 3화 저장"을 그대로 보여 줄 수 있다.

@@ -36,7 +36,7 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── ComicExtractor.kt        페이지 HTML → 제목·이미지 목록·이전/다음 화 추출
 │   ├── ComicRepository.kt       ui가 코어를 부르는 통로 (suspend, Result)
 │   ├── ChapterDownloadStore.kt  회차 하나를 앱 내부에 저장(오프라인 열기)
-│   ├── ChapterBatchDownloader.kt 회차 묶음 저장(현재 화부터 5·10화) 조율
+│   ├── ChapterBatchDownloader.kt 회차 묶음 저장(현재 화부터 5·10·20·50·100화) 조율
 │   ├── NextChapterPreloader.kt  다음 화 이미지를 Coil 캐시에 미리 받아 둠
 │   ├── ReaderPositionStore.kt   화별 이어보기 위치 + 최근 기록 (DataStore)
 │   ├── FavoritesStore.kt        즐겨찾기 + 보관함/완독 여부 (DataStore)
@@ -48,7 +48,7 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── NovelExtractor.kt        웹소설 한 화 HTML → 제목·본문 문단·이전/다음 화·작품명
 │   ├── NovelRepository.kt       ui가 소설 코어를 부르는 통로 (suspend, Result, 저장본 우선)
 │   ├── NovelStore.kt            작품별 폴더 저장(filesDir/novels)·보관함 목록·.txt 본문 병합
-│   ├── NovelBatchDownloader.kt  여러 화 묶음 추출·저장(5·10화) 조율
+│   ├── NovelBatchDownloader.kt  여러 화 묶음 추출·저장(5·10·20·50·100화) 조율
 │   ├── NovelJson.kt             저장 파일용 최소 JSON 읽기·쓰기
 │   └── TxtExporter.kt           `.txt` 파일 이름 제안 · SAF uri에 UTF-8(CRLF) 쓰기
 └── ui/
@@ -106,14 +106,14 @@ ImageFilter.isSkippedFileName(url)  // 파일 이름만 보기(쿼리의 logo �
 ImageFilter.isTooSmall(600, 80)     // 한 변이라도 110px 미만인지 (기준은 minSize로 변경)
 ImageFilter.filterImages(chapter.images, sizes)  // 목록에서 한 번에 걸러 내기
 
-// 회차 묶음 저장 — 지금 화부터 5화·10화를 한 번에
+// 회차 묶음 저장 — 지금 화부터 5·10·20·50·100화를 한 번에(최대 100화)
 val downloads = ChapterDownloadStore(context)              // 오프라인 저장소
 val batches = ChapterBatchDownloader(repository, downloads)
-batches.start(chapter, 5)                                  // 지금 화 포함 5화(10화도 같은 방식)
+batches.start(chapter, 5)                                  // 지금 화 포함 5화(10·20·50·100화도 같은 방식)
 batches.progress.collectAsState()                          // 진행률·취소 버튼에 쓴다
 // BatchProgress(total, done, currentTitle, failedCount, running, failedTitles, phase, stoppedReason)
 batches.cancel()                                           // 받던 화를 멈춘다(받은 화는 유지)
-// 끝난 뒤에도 progress에 마지막 결과가 남는다 — "5화 중 3화 저장, 2화 실패(failedTitles)"
+// 끝난 뒤에도 progress에 마지막 결과가 남는다 — "10화 중 8화 저장, 2화 실패(failedTitles)"
 ```
 
 `ReaderViewModel`이 위 코어를 이미 연결해 두었으므로, ui는 뷰모델만 쓰면 됩니다.
@@ -149,7 +149,7 @@ val name = TxtExporter.suggestFileName(series.title, series.chapterCount)  // "�
 val text = withContext(Dispatchers.IO) { novels.seriesText(series.key) }   // 작품명 + --- N화 --- 병합
 TxtExporter.write(context, uri, text)          // suspend, UTF-8(BOM 없음)·CRLF
 
-// 여러 화 묶음 저장 — 지금 화부터 5화·10화
+// 여러 화 묶음 저장 — 지금 화부터 5·10·20·50·100화(최대 100화)
 val batches = NovelBatchDownloader(repository, novels)
 batches.start(chapter, 5)
 batches.progress.collectAsState()   // BatchProgress(total, done, currentTitle, failedCount, running, failedTitles, phase, stoppedReason)

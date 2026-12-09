@@ -69,7 +69,7 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
     /** 저장된 작품 폴더 목록(core 저장소의 흐름을 그대로 구독한다). */
     val library: StateFlow<List<NovelSeriesView>> = service.library
 
-    /** 묶음 저장(5·10화) 진행 상황. */
+    /** 묶음 저장(5·10·20·50·100화) 진행 상황. */
     val batchProgress: StateFlow<NovelBatchProgress?> = service.progress
 
     fun onUrlChange(value: String) {
@@ -199,7 +199,7 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 지금 화부터 5·10화 묶음 저장. 진행 상황은 [batchProgress]로 흐른다. */
+    /** 지금 화부터 5·10·20·50·100화 묶음 저장. 진행 상황은 [batchProgress]로 흐른다. */
     fun saveBatch(chapter: NovelChapterView, count: Int) {
         service.startBatch(chapter, count.coerceIn(1, NovelService.MAX_BATCH))
     }

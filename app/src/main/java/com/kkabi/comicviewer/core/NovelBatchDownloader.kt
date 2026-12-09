@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 /**
- * 여러 화(보통 5·10화)를 한 번에 추출·저장한다.
+ * 여러 화(5·10·20·50·100화)를 한 번에 추출·저장한다.
  *
  * 만화 쪽 [ChapterBatchDownloader]와 같은 구조·진행률 모델을 쓴다.
  *
@@ -308,7 +308,10 @@ class NovelBatchDownloader(
     private data class Opened(val chapter: NovelChapter?, val message: String?)
 
     companion object {
-        /** 한 번에 저장할 수 있는 최대 화 수. 5·10화가 보통이고, 실수로 큰 수가 와도 여기서 막는다. */
-        const val MAX_COUNT = 20
+        /**
+         * 한 번에 저장할 수 있는 최대 화 수. 화면에서는 5·10·20·50·100화를 고를 수 있고,
+         * 실수로 더 큰 수가 와도 여기서 막는다(ui의 `NovelService.MAX_BATCH`와 같은 상한).
+         */
+        const val MAX_COUNT = 100
     }
 }

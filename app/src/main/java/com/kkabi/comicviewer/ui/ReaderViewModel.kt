@@ -49,7 +49,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val favoritesStore = FavoritesStore(application)
     private val settingsStore = SettingsStore(application)
 
-    /** 회차 묶음 저장(지금 화부터 5·10화). 진행 상태는 메모리에만 있다. */
+    /** 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 진행 상태는 메모리에만 있다. */
     private val batchDownloader = ChapterBatchDownloader(repository, downloadStore)
 
     /** 다 본 저장 회차를 자동으로 지우는 코어. 남길 화는 즐겨찾기로 알려 준다. */
@@ -351,7 +351,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun isDownloaded(url: String?): Boolean =
         !url.isNullOrBlank() && downloadStore.isDownloaded(url)
 
-    // ------------------------------------------------------------ 회차 묶음 저장(5·10화)
+    // ------------------------------------------------------------ 회차 묶음 저장(5·10·20·50·100화)
 
     /**
      * 지금 화부터 [count]화를 한 번에 저장한다.

@@ -4,7 +4,7 @@ import com.kkabi.comicviewer.core.ChapterBatchDownloader
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 
 /**
- * 회차 묶음 저장(5·10화) 바에 보여 줄 내용.
+ * 회차 묶음 저장(5·10·20·50·100화) 바에 보여 줄 내용.
  *
  * 뷰어 하단 저장 줄이 이 값만 보고 그린다. 상태 해석을 안드로이드 없이 여기 모아 두어
  * "준비 중 → 진행률 → 결과(실패 목록)"가 단위 테스트로 고정된다([BatchSaveModelTest]).
@@ -34,11 +34,28 @@ data class BatchSaveView(
     val note: String
 )
 
-/** 화 수 버튼 두 개(5화·10화)의 라벨. 요구한 화 수를 그대로 쓴다. */
-data class BatchSaveCounts(val five: String, val ten: String)
+/** 묶음 저장 화 수 버튼 하나 — 누르면 [count]화를 한 번에 저장한다. */
+data class BatchSaveCount(val count: Int, val label: String)
 
-fun batchSaveCounts(strings: UiStrings): BatchSaveCounts =
-    BatchSaveCounts(five = strings.batchSave5, ten = strings.batchSave10)
+/**
+ * 화 수 버튼(5·10·20·50·100화)의 목록. 코어 상한(`ChapterBatchDownloader.MAX_COUNT` = 100)과 맞춘다.
+ *
+ * 좁은 화면(320dp)에서도 다섯 버튼이 넘치지 않도록 [rows]처럼 세 개씩 끊어 두 줄로 그린다.
+ */
+data class BatchSaveCounts(val options: List<BatchSaveCount>) {
+    /** 버튼을 세 개씩 끊은 줄 목록(5·10·20화 / 50·100화). */
+    val rows: List<List<BatchSaveCount>> get() = options.chunked(3)
+}
+
+fun batchSaveCounts(strings: UiStrings): BatchSaveCounts = BatchSaveCounts(
+    options = listOf(
+        BatchSaveCount(count = 5, label = strings.batchSave5),
+        BatchSaveCount(count = 10, label = strings.batchSave10),
+        BatchSaveCount(count = 20, label = strings.batchSave20),
+        BatchSaveCount(count = 50, label = strings.batchSave50),
+        BatchSaveCount(count = 100, label = strings.batchSave100)
+    )
+)
 
 /**
  * 코어의 [ChapterBatchDownloader.BatchProgress]를 화면 내용으로 바꾼다.

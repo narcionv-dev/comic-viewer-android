@@ -4,7 +4,7 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.viewer.BatchSaveView
 
 /**
- * 작품 폴더에서 묶음 저장(5·10화)을 시작할 화.
+ * 작품 폴더에서 묶음 저장(5·10·20·50·100화)을 시작할 화.
  *
  * 폴더의 회차 목록([NovelSeriesView.chapters])은 회차 순서(앞 화부터)라서 **마지막 화**가 가장 나중에
  * 저장한 화다. 첫 화부터 시작하면 이미 저장된 화만 훑고 끝나므로, 마지막 화에서 이어받아 새 화를 받는다.

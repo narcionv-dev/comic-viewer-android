@@ -35,9 +35,9 @@ import com.kkabi.comicviewer.ui.viewer.BatchSaveCounts
 import com.kkabi.comicviewer.ui.viewer.BatchSaveView
 
 /**
- * 회차 묶음 저장(5·10화) 카드.
+ * 회차 묶음 저장(5·10·20·50·100화) 카드.
  *
- * - 아무 것도 받지 않을 때: "5화 저장"·"10화 저장" 버튼 두 개
+ * - 아무 것도 받지 않을 때: "5화"·"10화"·"20화"·"50화"·"100화" 버튼(세 개씩 두 줄)
  * - 받는 중: "준비 중" 또는 "3/5화 · 원피스 12화" + 진행률 + 취소
  * - 끝났을 때: "5화 중 3화 저장 · 2화 실패" + 실패 목록 + 다시 받기·닫기
  *
@@ -164,16 +164,29 @@ fun BatchSaveCard(
                 }
 
                 else -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BatchCountChip(label = counts.five, onClick = { onStart(5) })
-                        Spacer(Modifier.width(6.dp))
-                        BatchCountChip(label = counts.ten, onClick = { onStart(10) })
-                        Spacer(Modifier.weight(1f))
+                    Text(
+                        text = strings.batchSaveTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.65f),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    // 320dp 좁은 화면에서도 넘치지 않게 세 개씩 끊어 두 줄로 그린다(5·10·20화 / 50·100화).
+                    counts.rows.forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            row.forEach { option ->
+                                BatchCountChip(
+                                    label = option.label,
+                                    onClick = { onStart(option.count) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                     }
-                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = view.note,
                         style = MaterialTheme.typography.labelSmall,
@@ -186,12 +199,12 @@ fun BatchSaveCard(
     }
 }
 
-/** 묶음 저장 바의 화 수 버튼(5화 저장·10화 저장). */
+/** 묶음 저장 바의 화 수 버튼(5화·10화·20화·50화·100화). 터치 영역은 44dp 이상으로 둔다. */
 @Composable
 private fun BatchCountChip(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 44.dp)
             .clip(CircleShape)
             .background(Coral400.copy(alpha = 0.92f))
             .clickable(onClick = onClick)

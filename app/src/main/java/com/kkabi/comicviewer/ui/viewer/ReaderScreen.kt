@@ -305,7 +305,7 @@ fun ReaderScreen(
     val downloadState = downloadStates[chapter.url]
     var deleteDownloadOpen by remember(chapter.url) { mutableStateOf(false) }
 
-    // 회차 묶음 저장(5·10화) 진행 상황. 코어가 마지막 결과를 들고 있어 끝난 뒤에도 보여 줄 수 있다.
+    // 회차 묶음 저장(5·10·20·50·100화) 진행 상황. 코어가 마지막 결과를 들고 있어 끝난 뒤에도 보여 줄 수 있다.
     val batchProgress by vm.batchProgress.collectAsState()
     val batchView = batchSaveView(batchProgress, strings)
     val batchCounts = batchSaveCounts(strings)

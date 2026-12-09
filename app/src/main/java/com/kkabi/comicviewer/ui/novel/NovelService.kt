@@ -47,7 +47,7 @@ interface NovelService {
     /** 저장된 작품 폴더 목록(최근에 저장한 것부터). */
     val library: StateFlow<List<NovelSeriesView>>
 
-    /** 묶음 저장(5·10화) 진행 상황. 아직 시작하지 않았으면 null. */
+    /** 묶음 저장(5·10·20·50·100화) 진행 상황. 아직 시작하지 않았으면 null. */
     val progress: StateFlow<NovelBatchProgress?>
 
     /** 회차 주소에서 본문을 뽑는다. 실패하면 core가 준 한국어 `message`를 가진 예외를 던진다. */
@@ -88,7 +88,7 @@ interface NovelService {
 
     companion object {
         /** 한 번에 저장할 수 있는 최대 화 수(core의 `NovelBatchDownloader.MAX_COUNT`와 같다). */
-        const val MAX_BATCH = 20
+        const val MAX_BATCH = 100
     }
 }
 

@@ -217,13 +217,22 @@ class NovelBatchDownloaderTest {
     }
 
     @Test
-    fun `요청 화 수는 최대 20화로 막는다`() {
+    fun `요청 화 수는 최대 100화로 막는다`() {
+        assertEquals(100, NovelBatchDownloader.MAX_COUNT)
+        // 화면에서 고를 수 있는 가장 큰 화 수(100화)는 그대로 받고, 그보다 큰 수는 100화로 줄인다.
         server.pageDelayMs = 200L
         val chapters = publishChapters(2)
 
         batch.start(
             NovelChapter(title = "이야기 1화", url = "${server.baseUrl}/novel/1234/1"),
-            count = 30
+            count = 100
+        )
+        assertEquals(100, batch.progress.value?.total)
+        batch.cancel()
+
+        batch.start(
+            NovelChapter(title = "이야기 1화", url = "${server.baseUrl}/novel/1234/1"),
+            count = 150
         )
 
         assertEquals(NovelBatchDownloader.MAX_COUNT, batch.progress.value?.total)
