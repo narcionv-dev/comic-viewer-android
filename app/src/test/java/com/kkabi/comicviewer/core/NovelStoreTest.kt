@@ -295,6 +295,31 @@ class NovelStoreTest {
     }
 
     @Test
+    fun `화의 작품 정보는 저장 폴더 키와 같다`() {
+        val chapter = chapter(3)
+        val series = chapter.series()
+
+        assertEquals(NovelStore.seriesKeyOf(chapter.url), series.key)
+        assertEquals("검은 바다", series.title)
+    }
+
+    @Test
+    fun `작품명을 모르면 주소 조각이 아니라 호스트를 쓴다`() = runBlocking {
+        val store = store()
+        store.saveChapter(
+            NovelChapter(
+                title = "12화",
+                url = "https://novelpia.com/novel/1234/12",
+                seriesTitle = null,
+                paragraphs = listOf("작품명을 알 수 없는 화의 문단입니다. 그래도 저장은 됩니다.")
+            )
+        )
+
+        assertEquals("novelpia.com", store.library.value.single().title)
+        assertEquals("novelpia.com_novel_1234", store.library.value.single().key)
+    }
+
+    @Test
     fun `화 요약은 글자 수와 문단 수를 담는다`() = runBlocking {
         val store = store()
         store.saveChapter(chapter(1))

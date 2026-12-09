@@ -1,5 +1,7 @@
 package com.kkabi.comicviewer.core
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * 웹소설 한 화(회차)의 정보와 본문.
  *
@@ -31,8 +33,32 @@ data class NovelChapter(
     fun bodyText(): String = paragraphs.joinToString("\r\n\r\n")
 
     /** 이 화가 속한 작품(페이지에서 찾은 작품명이 없으면 제목·주소로 짐작한 값). */
-    fun series(): SeriesRef = SeriesInfo.resolve(title, url, seriesTitle)
+    fun series(): SeriesRef = SeriesRef(
+        key = NovelStore.seriesKeyOf(url),
+        title = novelSeriesTitle(title, url, seriesTitle)
+    )
 }
+
+/**
+ * 소설 화 하나의 작품명을 정한다.
+ *
+ * 페이지에서 찾은 작품명([seriesTitle]) → 화 제목에서 뗀 작품명 → 주소의 마지막 글자 조각 → 호스트 순서다.
+ * 주소 조각이 `novel`·`viewer`처럼 작품을 가리키지 않는 말이면 호스트를 쓴다(작품명 대신 "novel"이 보이지 않게).
+ */
+internal fun novelSeriesTitle(title: String, url: String, seriesTitle: String? = null): String {
+    seriesTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(80) }
+    SeriesInfo.titleFromChapterTitle(title)?.let { return it.take(80) }
+    val fromUrl = SeriesInfo.titleFromUrl(url)?.trim()?.takeIf { it.isNotEmpty() }
+    if (fromUrl != null && fromUrl.lowercase() !in GENERIC_URL_SEGMENTS) return fromUrl.take(80)
+    val host = url.trim().toHttpUrlOrNull()?.host?.lowercase()?.removePrefix("www.")
+    return (host ?: fromUrl ?: NovelStore.seriesKeyOf(url)).take(80)
+}
+
+/** 작품명으로 쓰면 안 되는 주소 조각(사이트의 화면 이름). */
+private val GENERIC_URL_SEGMENTS = setOf(
+    "novel", "novels", "viewer", "read", "reader", "list", "series", "book", "books",
+    "content", "contents", "detail", "episode", "view", "chapter", "story", "main", "home"
+)
 
 /**
  * 저장해 둔 화 하나의 요약. 보관함에서 작품 폴더를 펼쳤을 때 회차 목록으로 보여 준다.

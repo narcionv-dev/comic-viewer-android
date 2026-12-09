@@ -195,7 +195,7 @@ class NovelStore(private val rootDir: File) {
         val metaFile = File(dir, SERIES_META_NAME)
         val existingTitle = readSeriesTitle(metaFile)
         val newTitle = chapter.seriesTitle?.trim()?.takeIf { it.isNotEmpty() }
-        val title = newTitle ?: existingTitle ?: SeriesInfo.resolve(chapter.title, url).title
+        val title = newTitle ?: existingTitle ?: novelSeriesTitle(chapter.title, url, chapter.seriesTitle)
         if (title.isNotBlank() && (title != existingTitle || !metaFile.isFile)) {
             writeSeriesMeta(metaFile, seriesKey, title, savedAt)
         }
@@ -306,8 +306,8 @@ class NovelStore(private val rootDir: File) {
         stored.firstNotNullOfOrNull { it.chapter.seriesTitle?.takeIf { title -> title.isNotBlank() } }
             ?.let { return it }
         val first = stored.minByOrNull { it.savedAtMillis }?.chapter
-        if (first != null) return SeriesInfo.resolve(first.title, first.url).title
-        return SeriesInfo.titleFromUrl(dir.name) ?: dir.name
+        if (first != null) return novelSeriesTitle(first.title, first.url, first.seriesTitle)
+        return dir.name
     }
 
     /**

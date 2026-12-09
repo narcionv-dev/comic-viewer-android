@@ -158,6 +158,8 @@ batches.cancel()                    // 저장하던 화를 멈춘다(저장한 �
 
 - 네트워크·파일 함수는 모두 `Dispatchers.IO`에서 돌지만, `NovelStore.seriesText`만은 화면에서 부르지 말고
   `withContext(Dispatchers.IO)`로 감싸세요(파일을 읽는 블로킹 함수입니다).
+- `NovelChapter.series()`의 `key`는 저장 폴더 키(`NovelStore.seriesKeyOf(url)`)와 같습니다. 그래서
+  `chapter.series().key`를 그대로 `seriesText`·`deleteSeries`에 쓸 수 있습니다.
 - `NovelStore.library`는 StateFlow라 `collectAsState()`로 그대로 씁니다. 저장·삭제가 끝나면 값이 갱신됩니다.
 - 저장 위치는 `filesDir/novels/{seriesKey}/{화 주소 해시}.json`이고, `seriesKey`는
   `NovelStore.seriesKeyOf(url)`가 만드는 폴더 이름(예: `novelpia.com_novel_1234`)입니다.
