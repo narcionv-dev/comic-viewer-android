@@ -109,7 +109,7 @@ fun NovelReaderScreen(
     val palette = settings.theme.palette()
     val pageMode = settings.readMode == NovelReadMode.PAGE
 
-    var barsVisible by remember { mutableStateOf(true) }
+    var barsVisible by remember { mutableStateOf(settings.readMode.barsVisibleOnEnter) }
     var settingsOpen by remember { mutableStateOf(false) }
     var restored by remember(chapter.url) { mutableStateOf(false) }
     var userInteracted by remember(chapter.url) { mutableStateOf(false) }
@@ -137,6 +137,29 @@ fun NovelReaderScreen(
     var pageIndex by remember(chapter.url) { mutableIntStateOf(0) }
     var pageTotal by remember(chapter.url) { mutableIntStateOf(1) }
 
+    // 읽기 방식을 바꿀 때: 스크롤 → 페이지는 지금 보던 목록의 첫 문단을 읽던 자리로 삼고,
+    // 페이지 → 스크롤은 읽던 자리의 문단으로 목록을 맞춘다. 페이지 리더는 처음 그려질 때
+    // 넘겨받은 자리로 pager를 열므로, 1페이지(제목)로 튀지 않는다.
+    fun changeReadMode(mode: NovelReadMode) {
+        if (mode == NovelReadMode.PAGE && settings.readMode == NovelReadMode.SCROLL) {
+            anchor = content.anchorOfScrollItem(listState.firstVisibleItemIndex)
+        }
+        vm.setReadMode(mode)
+    }
+
+    // 읽기 방식이 바뀌면: 페이지 모드는 본문 첫 줄을 가리지 않도록 위아래 메뉴를 닫고 시작한다.
+    LaunchedEffect(settings.readMode) {
+        barsVisible = settings.readMode.barsVisibleOnEnter
+    }
+
+    // 페이지 → 스크롤로 돌아올 때: 읽던 문단이 목록 맨 위에 오게 맞춘다.
+    LaunchedEffect(settings.readMode) {
+        if (settings.readMode == NovelReadMode.SCROLL) {
+            val item = content.scrollItemOf(anchor)
+            if (item != listState.firstVisibleItemIndex) listState.scrollToItem(item)
+        }
+    }
+
     // 맨 끝(마지막 페이지 또는 목록의 마지막 항목)에 닿았는지. 손을 대기 전에도 참일 수 있다.
     val atContentEnd by remember(pageMode, pageIndex, pageTotal, itemCount, listState) {
         derivedStateOf {
@@ -152,16 +175,6 @@ fun NovelReaderScreen(
     // 스크롤 모드에서 맨 아래(다음 화 안내 줄까지)에 머무는 상태. 손을 대기 전에는 발동하지 않는다.
     // 페이지 모드에서는 좌우로 한 장씩 넘기므로 시간이 지나도 저절로 넘어가지 않는다.
     val holdingAtEnd = !pageMode && restored && userInteracted && atContentEnd
-
-    // 읽기 방식을 바꿀 때: 스크롤 → 페이지는 보던 문단을 기억하고, 페이지 → 스크롤은 그 문단으로 이동한다.
-    LaunchedEffect(settings.readMode, content) {
-        if (settings.readMode == NovelReadMode.PAGE) {
-            anchor = content.anchorOfScrollItem(listState.firstVisibleItemIndex)
-        } else {
-            val item = content.scrollItemOf(anchor)
-            if (item != listState.firstVisibleItemIndex) listState.scrollToItem(item)
-        }
-    }
 
     // 끝까지 보고 사용자가 실제로 움직인 화만 "다 봤다"로 표시한다(저장본 자동 삭제의 가드).
     LaunchedEffect(chapter.url, atContentEnd, userInteracted, restored) {
@@ -512,7 +525,7 @@ fun NovelReaderScreen(
     if (settingsOpen) {
         NovelSettingsSheet(
             settings = settings,
-            onReadMode = vm::setReadMode,
+            onReadMode = ::changeReadMode,
             onFontSize = vm::setFontSize,
             onLineHeight = vm::setLineHeight,
             onMargin = vm::setMargin,

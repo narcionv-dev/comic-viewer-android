@@ -1,6 +1,7 @@
 package com.kkabi.comicviewer.ui.novel
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -223,6 +224,72 @@ class NovelPaginatorTest {
         assertEquals(1, pages.count)
         assertEquals(0, pages.pageOf(NovelAnchor(0, 0)))
         assertEquals(NovelAnchor(0, 0), pages.anchorOf(0))
+    }
+
+    @Test
+    fun `본문 문단이 없는 화는 마지막 페이지에 안내를 그린다`() {
+        val content = NovelContent(series = "어떤 작품", title = "3화", paragraphs = emptyList())
+        val pages = NovelPaginator.paginate(
+            blocks = content.blocks(NovelBlockSpacing(ruleHeightPx = 1f)),
+            widthPx = 300f,
+            heightPx = 200f,
+            metrics = fakeMetrics()
+        )
+        assertEquals(1, pages.count)
+        // 제목·구분선 블록은 올라가므로 블록이 비어 있지는 않다 — 그래도 본문은 없는 화다.
+        assertTrue(pages.pages[0].blocks.isNotEmpty())
+        assertFalse(pages.hasParagraphs)
+        assertTrue(pages.showsEmptyBodyNotice(0))
+    }
+
+    @Test
+    fun `문단이 있는 화에는 본문 없음 안내를 그리지 않는다`() {
+        val content = NovelContent(series = null, title = "3화", paragraphs = listOf("본문입니다"))
+        // 제목이 첫 페이지를 다 채우고 구분선이 다음 페이지에 홀로 올라가도, 문단이 있는 화다.
+        val pages = NovelPaginator.paginate(
+            blocks = content.blocks(NovelBlockSpacing(ruleHeightPx = 1f)),
+            widthPx = 300f,
+            heightPx = 20f,
+            metrics = fakeMetrics()
+        )
+        assertTrue(pages.count >= 2)
+        assertTrue(pages.pages[0].blocks.none { it.kind == NovelBlockKind.PARAGRAPH })
+        assertTrue(pages.hasParagraphs)
+        for (index in 0 until pages.count) {
+            assertFalse(pages.showsEmptyBodyNotice(index))
+        }
+    }
+
+    @Test
+    fun `본문 머리가 여러 페이지에 걸쳐도 안내는 마지막 페이지에만 그린다`() {
+        // 제목이 길어 두 페이지에 나뉘는 빈 화.
+        val content = NovelContent(series = "어떤 작품", title = "가".repeat(30), paragraphs = emptyList())
+        val pages = NovelPaginator.paginate(
+            blocks = content.blocks(NovelBlockSpacing(ruleHeightPx = 1f)),
+            widthPx = 300f,
+            heightPx = 40f,
+            metrics = fakeMetrics()
+        )
+        assertTrue(pages.count >= 2)
+        assertFalse(pages.hasParagraphs)
+        assertFalse(pages.showsEmptyBodyNotice(0))
+        assertTrue(pages.showsEmptyBodyNotice(pages.count - 1))
+    }
+
+    @Test
+    fun `구분선만 올라간 페이지도 그 자리로 다시 찾을 수 있다`() {
+        val blocks = listOf(
+            NovelBlock(kind = NovelBlockKind.TITLE, text = "제목"),
+            NovelBlock(kind = NovelBlockKind.RULE, heightPx = 1f),
+            NovelBlock(kind = NovelBlockKind.PARAGRAPH, text = "가".repeat(10), paragraphIndex = 0)
+        )
+        // 높이 20px: 제목만 첫 페이지, 구분선은 다음 페이지에 홀로, 문단은 그다음 페이지.
+        val pages = NovelPaginator.paginate(blocks, widthPx = 300f, heightPx = 20f, metrics = fakeMetrics())
+        assertEquals(3, pages.count)
+        assertEquals(NovelBlockKind.RULE, pages.pages[1].blocks.single().kind)
+        // 글자 없는 블록만 있는 페이지도 자기 자리(다음 페이지가 아닌)를 돌려줘야 한다.
+        assertEquals(1, pages.pageOf(NovelAnchor(1, 0)))
+        assertEquals(2, pages.pageOf(NovelAnchor(2, 0)))
     }
 
     @Test

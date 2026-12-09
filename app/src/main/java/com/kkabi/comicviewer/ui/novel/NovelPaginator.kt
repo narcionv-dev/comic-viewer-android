@@ -95,9 +95,14 @@ data class NovelPage(val blocks: List<NovelPageBlock>) {
         val last = blocks.last()
         val startsAfter = first.blockIndex > anchor.blockIndex ||
             (first.blockIndex == anchor.blockIndex && first.startOffset > anchor.offset)
-        val endsBefore = last.blockIndex < anchor.blockIndex ||
-            (last.blockIndex == anchor.blockIndex && last.endOffset <= anchor.offset)
-        return !startsAfter && !endsBefore
+        if (startsAfter || last.blockIndex < anchor.blockIndex) return false
+        if (last.blockIndex == anchor.blockIndex) {
+            // 글자가 있는 블록은 글자 범위 끝에서 자른다. 글자가 없는 블록(구분선)만 올라간 페이지는
+            // 그 블록 자체([anchor.offset] 0)를 담는다 — 그래야 그 페이지로 다시 찾아갈 수 있다.
+            val hasText = last.endOffset > last.startOffset
+            if (hasText && last.endOffset <= anchor.offset) return false
+        }
+        return true
     }
 }
 
@@ -105,6 +110,24 @@ data class NovelPage(val blocks: List<NovelPageBlock>) {
 data class NovelPages(val pages: List<NovelPage>) {
 
     val count: Int get() = pages.size
+
+    /**
+     * 본문 문단 블록이 하나라도 있는지. 제목·구분선만 있는 화는 false다.
+     *
+     * 페이지에는 제목·구분선 블록이 늘 들어가므로 [NovelPage.blocks]가 비었는지로는 본문 유무를 알 수 없다.
+     */
+    val hasParagraphs: Boolean by lazy {
+        pages.any { page -> page.blocks.any { it.kind == NovelBlockKind.PARAGRAPH } }
+    }
+
+    /**
+     * [page]에 "본문이 없어요" 안내를 그릴지.
+     *
+     * 문단이 하나도 없는 화에서만, 본문 머리(작품명·제목·구분선)가 끝나는 마지막 페이지에 붙인다.
+     * 문단이 있는 화라면 머리만 올라간 페이지에도 안내를 그리지 않는다.
+     */
+    fun showsEmptyBodyNotice(page: Int): Boolean =
+        !hasParagraphs && pages.isNotEmpty() && page == pages.lastIndex
 
     /** [page]의 첫 글자 자리. 페이지를 넘길 때 화면이 기억해 둔다. */
     fun anchorOf(page: Int): NovelAnchor {

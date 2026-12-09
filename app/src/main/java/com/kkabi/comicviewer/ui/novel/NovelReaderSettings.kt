@@ -99,3 +99,12 @@ enum class NovelTheme { LIGHT, SEPIA, DARK }
  * - [PAGE] 본문을 화면에 맞춰 페이지로 나눠 한 장씩 넘긴다.
  */
 enum class NovelReadMode { SCROLL, PAGE }
+
+/**
+ * 리더를 열 때 위아래 HUD를 보여 줄지.
+ *
+ * 페이지 모드는 본문이 화면 맨 위(상태 바 바로 아래)에서 시작해 위 HUD에 첫 줄이 가린다.
+ * 그래서 페이지 모드에서는 메뉴를 닫고 시작하고, 가운데 탭으로 연다. 스크롤 모드는 지금까지처럼 연다.
+ */
+val NovelReadMode.barsVisibleOnEnter: Boolean
+    get() = this != NovelReadMode.PAGE

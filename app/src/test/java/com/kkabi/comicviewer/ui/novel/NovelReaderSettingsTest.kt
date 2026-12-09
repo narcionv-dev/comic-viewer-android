@@ -66,6 +66,14 @@ class NovelReaderSettingsTest {
     }
 
     @Test
+    fun `페이지 모드는 위아래 메뉴를 닫고 시작한다`() {
+        // 페이지 모드는 본문이 화면 맨 위에서 시작해 위 HUD가 첫 줄을 가린다 — 메뉴는 닫고 연다.
+        assertEquals(false, NovelReadMode.PAGE.barsVisibleOnEnter)
+        // 스크롤 모드는 지금까지처럼 메뉴를 보여 주고 시작한다.
+        assertEquals(true, NovelReadMode.SCROLL.barsVisibleOnEnter)
+    }
+
+    @Test
     fun `글자 크기는 14sp에서 26sp 사이로 자른다`() {
         assertEquals(14f, NovelReaderSettings(fontSizeSp = 8f).clamped().fontSizeSp)
         assertEquals(26f, NovelReaderSettings(fontSizeSp = 40f).clamped().fontSizeSp)
