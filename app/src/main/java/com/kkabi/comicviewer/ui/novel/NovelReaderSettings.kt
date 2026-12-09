@@ -11,12 +11,14 @@ package com.kkabi.comicviewer.ui.novel
  * @param lineHeight 줄 간격(글자 크기 배수). [MIN_LINE_HEIGHT]~[MAX_LINE_HEIGHT]
  * @param marginDp 본문 좌우 여백(dp). [MIN_MARGIN]~[MAX_MARGIN]
  * @param theme 배경 테마(밝게·세피아·어둡게)
+ * @param readMode 읽기 방식(스크롤·페이지). 기본값은 지금까지처럼 스크롤이다.
  */
 data class NovelReaderSettings(
     val fontSizeSp: Float = DEFAULT_FONT_SIZE,
     val lineHeight: Float = DEFAULT_LINE_HEIGHT,
     val marginDp: Int = DEFAULT_MARGIN,
-    val theme: NovelTheme = NovelTheme.LIGHT
+    val theme: NovelTheme = NovelTheme.LIGHT,
+    val readMode: NovelReadMode = DEFAULT_READ_MODE
 ) {
 
     /** 범위를 벗어난 값(저장값 손상·NaN 포함)을 쓸 수 있는 값으로 되돌린다. */
@@ -24,7 +26,8 @@ data class NovelReaderSettings(
         fontSizeSp = clamp(fontSizeSp, MIN_FONT_SIZE, MAX_FONT_SIZE, DEFAULT_FONT_SIZE),
         lineHeight = clamp(lineHeight, MIN_LINE_HEIGHT, MAX_LINE_HEIGHT, DEFAULT_LINE_HEIGHT),
         marginDp = if (marginDp == Int.MIN_VALUE) DEFAULT_MARGIN else marginDp.coerceIn(MIN_MARGIN, MAX_MARGIN),
-        theme = theme
+        theme = theme,
+        readMode = readMode
     )
 
     fun withFontSize(value: Float): NovelReaderSettings = copy(fontSizeSp = value).clamped()
@@ -34,6 +37,8 @@ data class NovelReaderSettings(
     fun withMargin(value: Int): NovelReaderSettings = copy(marginDp = value).clamped()
 
     fun withTheme(value: NovelTheme): NovelReaderSettings = copy(theme = value)
+
+    fun withReadMode(value: NovelReadMode): NovelReaderSettings = copy(readMode = value)
 
     /** 제목 아래에 얹는 한 줄 요약(설정 시트의 미리보기 캡션). */
     fun caption(): String = "${fontSizeSp.toInt()}sp · ${lineHeight}배 · ${marginDp}dp"
@@ -51,6 +56,9 @@ data class NovelReaderSettings(
         const val MAX_MARGIN = 40
         const val DEFAULT_MARGIN = 20
 
+        /** 처음 열 때의 읽기 방식. 지금까지처럼 이어서 스크롤한다. */
+        val DEFAULT_READ_MODE = NovelReadMode.SCROLL
+
         /** 슬라이더 단계(1sp·0.1배·4dp 간격). Slider의 steps 값으로 쓴다. */
         const val FONT_STEPS = 11
         const val LINE_STEPS = 7
@@ -64,12 +72,14 @@ data class NovelReaderSettings(
             fontSizeSp: Float?,
             lineHeight: Float?,
             marginDp: Int?,
-            themeName: String?
+            themeName: String?,
+            readModeName: String? = null
         ): NovelReaderSettings = NovelReaderSettings(
             fontSizeSp = fontSizeSp ?: DEFAULT_FONT_SIZE,
             lineHeight = lineHeight ?: DEFAULT_LINE_HEIGHT,
             marginDp = marginDp ?: DEFAULT_MARGIN,
-            theme = NovelTheme.entries.firstOrNull { it.name == themeName } ?: NovelTheme.LIGHT
+            theme = NovelTheme.entries.firstOrNull { it.name == themeName } ?: NovelTheme.LIGHT,
+            readMode = NovelReadMode.entries.firstOrNull { it.name == readModeName } ?: DEFAULT_READ_MODE
         ).clamped()
 
         internal fun clamp(value: Float, min: Float, max: Float, fallback: Float): Float {
@@ -81,3 +91,11 @@ data class NovelReaderSettings(
 
 /** 소설 읽기 배경 테마. */
 enum class NovelTheme { LIGHT, SEPIA, DARK }
+
+/**
+ * 소설을 읽는 방식.
+ *
+ * - [SCROLL] 지금까지의 세로 스크롤(기본값).
+ * - [PAGE] 본문을 화면에 맞춰 페이지로 나눠 한 장씩 넘긴다.
+ */
+enum class NovelReadMode { SCROLL, PAGE }

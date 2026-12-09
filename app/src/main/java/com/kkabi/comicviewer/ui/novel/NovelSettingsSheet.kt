@@ -36,13 +36,14 @@ import kotlin.math.roundToInt
 /**
  * 소설 리더의 읽기 설정 시트.
  *
- * 배경(밝게·세피아·어둡게), 글자 크기(14~26sp), 줄 간격(1.4~2.2배), 여백(12~40dp)을 바꾸면
- * 바로 아래 미리보기와 본문에 함께 반영되고, 값은 [NovelSettingsStore]에 저장된다.
+ * 읽기 방식(스크롤·페이지), 배경(밝게·세피아·어둡게), 글자 크기(14~26sp), 줄 간격(1.4~2.2배),
+ * 여백(12~40dp)을 바꾸면 바로 아래 미리보기와 본문에 함께 반영되고, 값은 [NovelSettingsStore]에 저장된다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NovelSettingsSheet(
     settings: NovelReaderSettings,
+    onReadMode: (NovelReadMode) -> Unit,
     onFontSize: (Float) -> Unit,
     onLineHeight: (Float) -> Unit,
     onMargin: (Int) -> Unit,
@@ -70,6 +71,15 @@ fun NovelSettingsSheet(
                 title = strings.novelDisplay,
                 onClose = onDismiss,
                 closeDescription = strings.close
+            )
+
+            SectionLabel(strings.novelReadMode)
+            PillChoiceGrid(
+                options = NovelReadMode.entries,
+                selected = settings.readMode,
+                onSelect = onReadMode,
+                columns = 2,
+                label = { modeLabel(it, strings) }
             )
 
             SectionLabel(strings.novelBackground)
@@ -205,4 +215,10 @@ fun themeLabel(theme: NovelTheme, strings: UiStrings): String = when (theme) {
     NovelTheme.LIGHT -> strings.novelThemeLight
     NovelTheme.SEPIA -> strings.novelThemeSepia
     NovelTheme.DARK -> strings.novelThemeDark
+}
+
+/** 읽기 방식의 이름. */
+fun modeLabel(mode: NovelReadMode, strings: UiStrings): String = when (mode) {
+    NovelReadMode.SCROLL -> strings.novelReadModeScroll
+    NovelReadMode.PAGE -> strings.novelReadModePage
 }
