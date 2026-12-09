@@ -395,8 +395,11 @@ class NovelStore(private val rootDir: File) {
         /** 폴더 이름 길이 상한(모바일 파일 시스템의 이름 길이 제한 안쪽). */
         private const val MAX_KEY_CHARS = 80
 
-        /** 경로 조각이 회차 번호인지 보는 규칙(전부 숫자). */
-        private val NUMERIC_SEGMENT = Regex("""^\d{1,12}$""")
+        /** 경로 조각이 회차 번호인지 보는 규칙(`5678`, `ep12`, `ch-3`, `12화`). */
+        private val EPISODE_SEGMENT = Regex(
+            """(?:(?:ep|episode|chapter|ch|no|part|vol)\.?[-_]?)?\d{1,12}\s*(?:화|회|話)?$""",
+            RegexOption.IGNORE_CASE
+        )
 
         /** 작품 번호가 쿼리로 오는 사이트의 값 이름들. 폴더를 나누는 데 쓴다. */
         private val ID_QUERY_NAMES = setOf(
@@ -406,35 +409,60 @@ class NovelStore(private val rootDir: File) {
         /**
          * 화 주소에서 작품을 구분하는 폴더 이름(seriesKey)을 만든다.
          *
-         * - 호스트(앞의 `www.`는 뗀다) + 작품을 가리키는 경로 조각. 경로에 작품 번호(숫자)가 있으면
-         *   그 조각까지만 쓴다. `https://novelpia.com/novel/1234/5678` → `novelpia.com_novel_1234`
-         * - 번호가 없으면 두 조각까지 쓴다. `https://site.com/novel/my-story/ep1` → `site.com_novel_my-story`
+         * - 호스트(앞의 `www.`는 뗀다) + 작품을 가리키는 경로 조각.
+         * - 끝에 붙은 회차 번호 조각은 뗀다. 앞에 다른 번호(작품 번호)가 있거나, 바로 앞이 글자 제목이면
+         *   회차 번호로 본다.
+         *   `https://novelpia.com/novel/1234/5678` → `novelpia.com_novel_1234`
+         *   `https://site.com/novel/my-story/ep1` → `site.com_novel_my-story`
+         *   `https://site.com/viewer/5678` → `site.com_viewer_5678`(작품 번호를 알 수 없어 화마다 나뉜다)
          * - 작품 번호가 쿼리로 오면 그 값을 덧붙인다(`series.naver.com_novel_detail.series_productno-123`).
-         * - 파일 이름에 쓸 수 없는 글자는 `_`로 바꾼다.
+         * - 파일 이름에 쓸 수 없는 글자는 `_`로 바꾸고, 한글처럼 파일 이름으로 남길 수 없는 글자가 있으면
+         *   주소 해시를 덧붙여 서로 다른 작품이 한 폴더에 섞이지 않게 한다.
          */
         fun seriesKeyOf(url: String): String {
             val raw = url.trim()
             if (raw.isEmpty()) return UNKNOWN_SERIES
             val parsed = raw.toHttpUrlOrNull() ?: return safeFolder(raw.substringBefore('?').substringBefore('#'))
             val host = parsed.host.lowercase().removePrefix("www.")
-            val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+            val segments = parsed.pathSegments.filter { it.isNotEmpty() }.toMutableList()
 
-            val idIndex = segments.indexOfFirst { NUMERIC_SEGMENT.matches(it) }
-            val take = when {
-                idIndex >= 0 -> idIndex + 1
-                else -> minOf(2, segments.size)
-            }
-            val path = segments.take(take).joinToString("/")
-            val queryPart = ID_QUERY_NAMES
-                .let { names ->
-                    parsed.queryParameterNames.firstOrNull { it.lowercase() in names }
+            // 끝의 회차 표시를 떼어 낸다. 회차 하나만 있는 주소(`/viewer/5678`)는 그대로 둔다.
+            while (segments.size >= 3) {
+                val last = segments.last()
+                val earlierEpisode = segments.dropLast(1).any { EPISODE_SEGMENT.matches(it) }
+                if (EPISODE_SEGMENT.matches(last)) {
+                    val precededByTitle = !EPISODE_SEGMENT.matches(segments[segments.size - 2])
+                    if (!earlierEpisode && !precededByTitle) break
+                    segments.removeAt(segments.size - 1)
+                    continue
                 }
+                // `/novel/1234/prologue`처럼 작품 번호 뒤에 글자 회차 이름이 붙은 경우.
+                if (!earlierEpisode) break
+                segments.removeAt(segments.size - 1)
+            }
+
+            val path = segments.joinToString("/")
+            val queryPart = ID_QUERY_NAMES
+                .let { names -> parsed.queryParameterNames.firstOrNull { it.lowercase() in names } }
                 ?.let { actual ->
                     val value = parsed.queryParameter(actual)?.trim().orEmpty()
                     if (value.isNotEmpty() && value.length <= 32) "${actual.lowercase()}-$value" else null
                 }
             val base = listOf(host, path, queryPart.orEmpty()).filter { it.isNotEmpty() }.joinToString("/")
-            return safeFolder(base).ifBlank { UNKNOWN_SERIES }
+            val safe = safeFolder(base)
+            if (safe.isBlank()) return UNKNOWN_SERIES
+            // 한글·기호가 섞인 주소는 `_`로 뭉개져 서로 같은 이름이 될 수 있다. 그때는 해시를 덧붙인다.
+            val asciiOnly = base.all { it.code < 128 }
+            if (asciiOnly) return safe
+            return safe.take(MAX_KEY_CHARS - 9).trimEnd('_', '.', '-') + "_" + shortHash(base)
+        }
+
+        /** 짧은 해시(8자). 폴더 이름이 겹치지 않게 덧붙이는 데 쓴다. */
+        private fun shortHash(value: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+            val hex = StringBuilder(digest.size * 2)
+            for (byte in digest) hex.append("%02x".format(byte.toInt() and 0xFF))
+            return hex.substring(0, 8)
         }
 
         /** 파일·폴더 이름으로 쓸 수 있게 바꾼다. `/`는 `_`가 되고, 너무 길면 해시를 붙여 자른다. */

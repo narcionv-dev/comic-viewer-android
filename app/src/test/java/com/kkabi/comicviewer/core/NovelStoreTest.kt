@@ -188,6 +188,13 @@ class NovelStoreTest {
         )
         assertEquals("example.com_a", NovelStore.seriesKeyOf("https://example.com/a"))
         assertEquals("example.com", NovelStore.seriesKeyOf("https://example.com/"))
+        // 작품 번호를 알 수 없는 뷰어 주소는 주소 그대로 둔다(화마다 나뉜다).
+        assertEquals("site.com_viewer_5678", NovelStore.seriesKeyOf("https://site.com/viewer/5678"))
+        // 한글 제목 주소도 서로 다른 작품이 한 폴더에 섮이지 않는다.
+        assertTrue(
+            NovelStore.seriesKeyOf("https://site.com/novel/검은바다/1") !=
+                NovelStore.seriesKeyOf("https://site.com/novel/달빛아래/1")
+        )
         // 작품 번호가 쿼리로 오는 사이트도 작품별로 나뉜다.
         assertEquals(
             "series.naver.com_novel_detail.series_productno-1234567",
