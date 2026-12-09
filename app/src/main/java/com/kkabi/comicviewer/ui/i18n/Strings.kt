@@ -188,7 +188,54 @@ data class UiStrings(
     val autoDelete: String = "자동 삭제",
     val autoDeleteHint: String = "저장한 화를 끝까지 보면 기기에서 지워 공간을 비웁니다. 오프라인으로 다시 볼 화는 즐겨찾기에 넣어 두세요.",
     val purgedOne: String = "저장본을 지웠어요",
-    val purgedMany: String = "%d개 화 저장본을 지웠어요"
+    val purgedMany: String = "%d개 화 저장본을 지웠어요",
+
+    // 만화 / 소설 탭 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val tabComic: String = "만화",
+    val tabNovel: String = "소설",
+    val browserOpenInNovel: String = "소설로 열기",
+
+    // 소설 탭 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val novelUrlLabel: String = "소설 주소",
+    val novelUrlPlaceholder: String = "https://example.com/novel/12",
+    val novelOpen: String = "소설로 열기",
+    val novelOpening: String = "여는 중",
+    val novelOpenHint: String = "회차 주소를 넣으면 본문만 뽑아 이어 읽어요",
+    val novelLimitNotice: String = "문피아·조아라·노벨피아 등 일부 동적 뷰어와 로그인·유료 화는 자동 추출을 지원하지 않아요.",
+    val novelRecentLinks: String = "최근에 연 소설",
+    val novelTabRecent: String = "최근 소설",
+    val novelTabSaved: String = "저장된 소설",
+    val novelHomeHint: String = "저장한 소설은 작품별 폴더에 쌓여요",
+    val novelNeedCore: String = "소설 본문 추출은 아직 연결 전이에요. 화면·설정·저장 폴더는 먼저 준비해 뒀어요.",
+    val emptyNovelRecentTitle: String = "아직 연 소설이 없어요",
+    val emptyNovelRecentBody: String = "위에 회차 주소를 넣고 소설로 열기를 누르면\n읽던 자리와 함께 여기에 쌓입니다.",
+    val emptyNovelSavedTitle: String = "저장된 소설이 없어요",
+    val emptyNovelSavedBody: String = "리더 아래 5화·10화 저장을 누르면\n작품별 폴더에 본문이 쌓입니다.",
+    val novelSeriesChapters: String = "%d화 저장",
+    val novelChapterChars: String = "%s자",
+    val novelSavedBadge: String = "저장됨",
+    val novelSaveDone: String = "이 화를 저장했어요",
+    val novelSaveFailed: String = "저장하지 못했어요",
+    val novelExport: String = ".txt로 내보내기",
+    val novelExportEmpty: String = "저장된 본문이 없어 내보낼 수 없어요",
+    val novelExportDone: String = "\"%s\" 파일로 저장했어요",
+    val novelExportFailed: String = "파일을 저장하지 못했어요",
+
+    // 소설 리더 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val novelDisplay: String = "읽기 설정",
+    val novelFontSize: String = "글자 크기",
+    val novelLineHeight: String = "줄 간격",
+    val novelMargin: String = "여백",
+    val novelBackground: String = "배경",
+    val novelThemeLight: String = "밝게",
+    val novelThemeSepia: String = "세피아",
+    val novelThemeDark: String = "어둡게",
+    val novelSampleText: String = "이렇게 보여요. 글자 크기와 줄 간격을 맞춰 보세요.",
+    val novelFontSizeValue: String = "%dsp",
+    val novelLineHeightValue: String = "%.1f",
+    val novelMarginValue: String = "%ddp",
+    val novelReaderHint: String = "탭: 메뉴 · 맨 아래: 다음 화",
+    val novelEmptyBody: String = "이 화에는 본문이 없어요"
 )
 
 val KoreanStrings = UiStrings(

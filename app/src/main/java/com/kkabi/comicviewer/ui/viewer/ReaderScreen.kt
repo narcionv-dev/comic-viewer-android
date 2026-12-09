@@ -102,6 +102,7 @@ import com.kkabi.comicviewer.core.HalfSplitHelper
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.AppGlyphs
+import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.RoundIconButton
 import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.home.modeShortLabel
@@ -157,6 +158,11 @@ fun ReaderScreen(
     var barsVisible by remember { mutableStateOf(true) }
     var imageIndex by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
     var restored by remember(chapter.url) { mutableStateOf(false) }
+    // 복원이 끝난 직후의 페이지 번호. 이 번호에서 벗어나면 사용자가 직접 넘긴 것으로 본다.
+    var restoredIndex by remember(chapter.url) { mutableIntStateOf(-1) }
+    // 이 화에 들어온 뒤 사용자가 실제로 스크롤·탭·드래그했는지. 복원 직후 손대기 전에
+    // "다 봤다"로 표시돼 저장본이 곧바로 지워지는 일을 막는다([ChapterViewGuard]).
+    var userInteracted by remember(chapter.url) { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
     var guideVisible by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.tapZoneGuide) }
     var readerError by remember { mutableStateOf<String?>(null) }
@@ -170,12 +176,25 @@ fun ReaderScreen(
 
     val scope = rememberCoroutineScope()
 
+    /**
+     * 마지막 페이지까지 왔고 사용자가 실제로 손을 댔을 때만 "다 봤다"로 남긴다.
+     * 저장본을 다시 열어 복원 위치가 이미 마지막 페이지여도, 스크롤·탭·드래그 전에는 찍지 않는다.
+     */
+    val markViewedIfDue: (Int) -> Unit = { index ->
+        val atEnd = index >= chapter.pageCount - 1
+        if (ChapterViewGuard.shouldNoteViewed(restored, atEnd, userInteracted)) {
+            vm.noteChapterViewed(chapter.url)
+            if (!chapter.hasNext) vm.markFinishedIfNeeded(chapter.url, chapter.title)
+        }
+    }
+
     // 화를 열면 저장해 둔 자리로 돌아간다.
     LaunchedEffect(chapter.url) {
         val saved = vm.loadPosition(chapter.url)
         if (saved != null) {
             imageIndex = saved.index.coerceIn(0, (chapter.pageCount - 1).coerceAtLeast(0))
         }
+        restoredIndex = imageIndex
         restored = true
         readerError = null
     }
@@ -240,15 +259,17 @@ fun ReaderScreen(
             .collectLatest { index ->
                 delay(450)
                 vm.savePosition(chapter.url, chapter.title, index, chapter.pageCount)
+                // 복원 위치에서 벗어나 페이지가 바뀌었다면 사용자가 직접 넘긴 것이다.
+                if (restoredIndex >= 0 && index != restoredIndex) userInteracted = true
                 // 마지막 페이지까지 봤다 — 저장본이면 이 화를 벗어날 때 정리할 수 있게 표시한다.
-                // 다음 화 유무와 상관없이 표시해, 마지막 화를 다 보고 닫을 때도 지워지게 한다.
-                if (index >= chapter.pageCount - 1) {
-                    vm.noteChapterViewed(chapter.url)
-                    if (!chapter.hasNext) {
-                        vm.markFinishedIfNeeded(chapter.url, chapter.title)
-                    }
-                }
+                // 다만 사용자가 손대기 전(복원 직후)에는 표시하지 않는다.
+                markViewedIfDue(index)
             }
+    }
+
+    // 이미 마지막 페이지에 있는 상태에서 탭·스크롤하면(페이지 번호가 그대로여도) 한 번 표시한다.
+    LaunchedEffect(chapter.url, restored, userInteracted) {
+        if (restored && userInteracted) markViewedIfDue(currentImageIndex)
     }
 
     // 이전화/다음화를 여는 데 실패하면 화면 위 배너 하나로 알린다(같은 문장을 스낵바로 또 띄우지 않는다).
@@ -288,8 +309,10 @@ fun ReaderScreen(
     val batchProgress by vm.batchProgress.collectAsState()
     val batchView = batchSaveView(batchProgress, strings)
     val batchCounts = batchSaveCounts(strings)
-    var batchClosed by remember(chapter.url) { mutableStateOf(false) }
-    var lastBatchCount by remember(chapter.url) { mutableIntStateOf(5) }
+    // 결과 카드의 닫힘은 화가 아니라 "그 묶음"에 붙인다. chapter.url로 키를 잡으면 다음 화로 넘어갈 때
+    // 닫힘이 풀려 직전 묶음의 결과 카드가 다시 떠 버린다. 새 묶음이 시작될 때만 아래 효과가 다시 연다.
+    var batchClosed by remember { mutableStateOf(false) }
+    var lastBatchCount by remember { mutableIntStateOf(5) }
 
     // 묶음을 시작하면 결과 카드를 다시 열고, 결과가 보이도록 위아래 바를 켜 준다.
     LaunchedEffect(batchProgress?.running) {
@@ -474,7 +497,8 @@ fun ReaderScreen(
                         onNextChapter = ::requestNextChapter,
                         onLastChapter = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
-                        onReportSize = vm::onImageSize
+                        onReportSize = vm::onImageSize,
+                        onUserInteract = { userInteracted = true }
                     )
 
                     paged != null -> PagedReader(
@@ -491,7 +515,8 @@ fun ReaderScreen(
                         onNextChapter = ::requestNextChapter,
                         onLastPage = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
-                        onReportSize = vm::onImageSize
+                        onReportSize = vm::onImageSize,
+                        onUserInteract = { userInteracted = true }
                     )
                 }
             }
@@ -635,7 +660,7 @@ fun ReaderScreen(
                 pageCount = pageCount,
                 nextPrefetched = nextReady,
                 batch = {
-                    BatchSaveBar(
+                    BatchSaveCard(
                         view = batchForBar,
                         counts = batchCounts,
                         onStart = ::startBatch,
@@ -1426,202 +1451,6 @@ private fun ErrorBanner(
                 )
             }
         }
-    }
-}
-
-// ---------------------------------------------------------------- 회차 묶음 저장 바
-
-/**
- * 뷰어 하단의 회차 묶음 저장 줄.
- *
- * - 아무 것도 받지 않을 때: "5화 저장"·"10화 저장" 버튼 두 개
- * - 받는 중: "준비 중" 또는 "3/5화 · 원피스 12화" + 진행률 + 취소
- * - 끝났을 때: "5화 중 3화 저장 · 2화 실패" + 실패 목록 + 다시 받기·닫기
- *
- * 진행 상태는 메모리에만 있다는 짧은 안내를 함께 둔다.
- */
-@Composable
-private fun BatchSaveBar(
-    view: BatchSaveView,
-    counts: BatchSaveCounts,
-    onStart: (Int) -> Unit,
-    onCancel: () -> Unit,
-    onRetry: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val strings = LocalStrings.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = HudScrim,
-        border = BorderStroke(1.dp, HudOutline)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-            when {
-                view.running -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = view.progressText,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        BatchTextButton(label = strings.downloadCancel, onClick = onCancel)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    val percent = view.percent
-                    if (percent == null) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = Coral400,
-                            trackColor = Color.White.copy(alpha = 0.18f)
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            progress = { percent.coerceIn(0, 100) / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = Coral400,
-                            trackColor = Color.White.copy(alpha = 0.18f)
-                        )
-                    }
-                    view.stoppedReason?.let { reason ->
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = strings.batchStopped.format(reason),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFFB4AB),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = view.note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.42f),
-                        maxLines = 2
-                    )
-                }
-
-                view.resultText != null -> {
-                    Text(
-                        text = view.resultText,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
-                    view.stoppedReason?.let { reason ->
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = strings.batchStopped.format(reason),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFFB4AB),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (view.failedTitles.isNotEmpty()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "${strings.batchFailedTitle}: ${view.failedTitles.joinToString(", ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.65f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (view.showRetry) {
-                            BatchTextButton(label = strings.batchRetryFailed, onClick = onRetry)
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        if (view.showDismiss) {
-                            BatchTextButton(label = strings.batchDismiss, onClick = onDismiss)
-                        }
-                    }
-                }
-
-                else -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BatchCountChip(label = counts.five, onClick = { onStart(5) })
-                        Spacer(Modifier.width(6.dp))
-                        BatchCountChip(label = counts.ten, onClick = { onStart(10) })
-                        Spacer(Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = view.note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.42f),
-                        maxLines = 2
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** 묶음 저장 바의 화 수 버튼(5화 저장·10화 저장). */
-@Composable
-private fun BatchCountChip(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .heightIn(min = 34.dp)
-            .clip(CircleShape)
-            .background(Coral400.copy(alpha = 0.92f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A0B05),
-            maxLines = 1
-        )
-    }
-}
-
-/** 묶음 저장 바의 글자 버튼(취소·다시 받기·닫기). 터치 높이는 40dp 이상으로 둔다. */
-@Composable
-private fun BatchTextButton(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .heightIn(min = 40.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
     }
 }
 

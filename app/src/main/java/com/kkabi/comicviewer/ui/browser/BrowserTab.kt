@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -230,8 +231,9 @@ fun createBrowserState(context: Context): BrowserState {
 /**
  * 홈의 다섯 번째 탭 — 작은 브라우저.
  *
- * 주소를 넣어 만화 사이트를 앱 안에서 둘러보고, 보던 페이지에서 "뷰어로 열기"를 누르면
- * 기존 추출 경로([com.kkabi.comicviewer.core.ComicRepository])로 넘겨 뷰어로 이동한다.
+ * 주소를 넣어 만화·소설 사이트를 앱 안에서 둘러보고, 보던 페이지에서 "뷰어로 열기"(만화) 또는
+ * "소설로 열기"([onOpenInNovel])를 누르면 각자의 추출 경로로 넘겨 준다. 소설 버튼은 소설 화면에서만
+ * 보여 주도록 [onOpenInNovel]이 null이면 감춘다.
  * 페이지를 열지 못하면 [notice]로 "이 페이지는 열 수 없어요"를 보여 준다.
  */
 @Composable
@@ -239,7 +241,8 @@ fun BrowserTab(
     state: BrowserState,
     strings: UiStrings,
     notice: String?,
-    onOpenInReader: (String) -> Unit
+    onOpenInReader: (String) -> Unit,
+    onOpenInNovel: ((String) -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var readerNotice by remember { mutableStateOf<String?>(null) }
@@ -255,6 +258,16 @@ fun BrowserTab(
         }
         readerNotice = null
         onOpenInReader(url)
+    }
+
+    fun openInNovel() {
+        val url = state.currentPageUrl()
+        if (url == null) {
+            readerNotice = strings.browserCannotOpen
+            return
+        }
+        readerNotice = null
+        onOpenInNovel?.invoke(url)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -433,15 +446,28 @@ fun BrowserTab(
                 )
             }
 
-            // 떠 있는 뷰어로 열기 버튼
-            OpenInReaderPill(
-                label = strings.browserOpenInReader,
-                enabled = state.currentUrl != null,
-                onClick = { openInReader() },
+            // 떠 있는 열기 버튼: 소설로 열기(있을 때) + 뷰어로 열기.
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(12.dp)
-            )
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onOpenInNovel != null) {
+                    OpenInReaderPill(
+                        label = strings.browserOpenInNovel,
+                        enabled = state.currentUrl != null,
+                        onClick = { openInNovel() },
+                        subdued = true
+                    )
+                }
+                OpenInReaderPill(
+                    label = strings.browserOpenInReader,
+                    enabled = state.currentUrl != null,
+                    onClick = { openInReader() }
+                )
+            }
         }
     }
 
@@ -475,24 +501,35 @@ private fun BrowserIconButton(
     }
 }
 
-/** "뷰어로 열기" 알약 버튼. */
+/** "뷰어로 열기" 알약 버튼. [subdued]면 보조 동작(소설로 열기)으로 한 단계 흐리게 그린다. */
 @Composable
 private fun OpenInReaderPill(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subdued: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
+    val container = when {
+        !enabled -> colors.surfaceVariant.copy(alpha = 0.5f)
+        subdued -> colors.surface.copy(alpha = 0.92f)
+        else -> colors.primary
+    }
+    val content = when {
+        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.6f)
+        subdued -> colors.primary
+        else -> colors.onPrimary
+    }
     Surface(
         modifier = modifier
             .heightIn(min = 40.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         shape = CircleShape,
-        color = if (enabled) colors.primary else colors.surfaceVariant.copy(alpha = 0.5f),
-        contentColor = if (enabled) colors.onPrimary else colors.onSurfaceVariant.copy(alpha = 0.6f),
-        border = if (enabled) null else BorderStroke(1.dp, colors.outlineVariant)
+        color = container,
+        contentColor = content,
+        border = if (enabled && !subdued) null else BorderStroke(1.dp, colors.outlineVariant)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),

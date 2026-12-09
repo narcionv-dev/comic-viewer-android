@@ -1,0 +1,224 @@
+package com.kkabi.comicviewer.ui.novel
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 소설 화면이 그리는 상태. */
+data class NovelUiState(
+    val urlInput: String = "",
+    val loading: Boolean = false,
+    val chapter: NovelChapterView? = null,
+    val error: NovelError? = null
+) {
+    val hasChapter: Boolean get() = chapter != null
+}
+
+/**
+ * 소설 탭과 소설 리더의 상태·동작.
+ *
+ * 만화 쪽 [com.kkabi.comicviewer.ui.ReaderViewModel]과 나란히 두어, 한 화면이 만화와 소설을
+ * 섞지 않게 한다. core 연동은 [NovelService] 하나로만 하므로, core가 들어오면 이 클래스는 그대로다.
+ *
+ * - [open]은 **저장본을 먼저** 읽고, 없을 때만 사이트에서 뽑는다(오프라인으로도 저장한 화는 열린다).
+ * - 표시 설정은 [NovelSettingsStore]에 바로 저장한다(앱을 다시 켜도 유지).
+ * - 내보내기는 SAF 런처가 이름을 정하는 동안 [prepareExport]로 만든 [NovelExportPlan]을 들고 있다가
+ *   `uri`가 돌아오면 [writeExport]로 쓴다.
+ */
+class NovelViewModel(application: Application) : AndroidViewModel(application) {
+
+    /** 소설 기능의 core 연결 지점. core가 들어오면 [NovelServices] 한 줄만 바뀐다. */
+    private val service = NovelServices.current(application)
+    private val settingsStore = NovelSettingsStore(application)
+    private val recentStore = NovelRecentStore(application)
+
+    var state by mutableStateOf(NovelUiState())
+        private set
+
+    /** 소설 리더 표시 설정(글자 크기·줄 간격·여백·배경). 바꾸면 바로 저장된다. */
+    var settings by mutableStateOf(settingsStore.load())
+        private set
+
+    /** 최근에 연 소설 회차. */
+    var recent by mutableStateOf(recentStore.load())
+        private set
+
+    /** 저장된 작품 폴더 목록(core 저장소의 흐름을 그대로 구독한다). */
+    val library: StateFlow<List<NovelSeriesView>> = service.library
+
+    /** 묶음 저장(5·10화) 진행 상황. */
+    val batchProgress: StateFlow<NovelBatchProgress?> = service.progress
+
+    fun onUrlChange(value: String) {
+        state = state.copy(urlInput = value)
+    }
+
+    fun clearError() {
+        if (state.error != null) state = state.copy(error = null)
+    }
+
+    /**
+     * 회차를 연다. 저장해 둔 화가 있으면 그것을 쓰고(네트워크 없이), 없으면 [NovelService.extract]로 뽑는다.
+     * 성공하면 [onReady]에 화를 넘긴다(홈은 리더로 이동).
+     */
+    fun open(url: String = state.urlInput, onReady: (NovelChapterView) -> Unit = {}) {
+        val target = url.trim()
+        if (target.isEmpty()) {
+            state = state.copy(error = NovelError.EmptyInput)
+            return
+        }
+        if (state.loading) return
+        viewModelScope.launch {
+            state = state.copy(urlInput = target, loading = true, error = null)
+            val saved = runCatching {
+                withContext(Dispatchers.IO) { service.loadSaved(target) }
+            }.getOrNull()
+
+            val chapter = saved ?: runCatching {
+                withContext(Dispatchers.IO) { service.extract(target) }
+            }.getOrElse { error ->
+                state = state.copy(loading = false, error = toNovelError(error))
+                return@launch
+            }
+
+            state = state.copy(loading = false, chapter = chapter, error = null)
+            rememberRecent(chapter)
+            onReady(chapter)
+        }
+    }
+
+    /** 이전 화. */
+    fun openPrev(onReady: (NovelChapterView) -> Unit = {}) {
+        state.chapter?.prevUrl?.let { open(it, onReady) }
+    }
+
+    /** 다음 화. */
+    fun openNext(onReady: (NovelChapterView) -> Unit = {}) {
+        state.chapter?.nextUrl?.let { open(it, onReady) }
+    }
+
+    /** 화면 테스트·미리보기용으로 화를 직접 넣는다. */
+    fun showChapter(chapter: NovelChapterView) {
+        state = state.copy(loading = false, error = null, chapter = chapter)
+        rememberRecent(chapter)
+    }
+
+    // ------------------------------------------------------------ 저장(오프라인)
+
+    /** 지금 화를 저장한다. 성공 여부를 [onResult]로 돌려준다. */
+    fun saveChapter(chapter: NovelChapterView, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) { service.save(chapter) }
+            }.isSuccess
+            onResult(ok)
+        }
+    }
+
+    /** 지금 화부터 5·10화 묶음 저장. 진행 상황은 [batchProgress]로 흐른다. */
+    fun saveBatch(chapter: NovelChapterView, count: Int) {
+        service.startBatch(chapter, count.coerceIn(1, NovelService.MAX_BATCH))
+    }
+
+    fun cancelBatch() {
+        service.cancelBatch()
+    }
+
+    fun deleteSeries(series: NovelSeriesView, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { service.deleteSeries(series.key) } }
+            onDone()
+        }
+    }
+
+    fun deleteChapter(seriesKey: String, url: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { service.deleteChapter(seriesKey, url) } }
+            onDone()
+        }
+    }
+
+    // ------------------------------------------------------------ .txt 내보내기
+
+    /**
+     * 내보낼 본문과 파일 이름을 준비한다. SAF 런처는 이름을 먼저 알아야 하므로,
+     * 사용자가 저장 위치를 고르는 동안 [NovelExportPlan]을 화면이 들고 있게 한다.
+     */
+    fun prepareExport(series: NovelSeriesView, onReady: (NovelExportPlan) -> Unit) {
+        viewModelScope.launch {
+            val text = runCatching {
+                withContext(Dispatchers.IO) { service.seriesText(series.key) }
+            }.getOrDefault("")
+            val name = runCatching {
+                service.suggestFileName(series.title, series.chapterCount)
+            }.getOrElse {
+                NovelExport.fileName(series.title, series.chapterCount, series.key)
+            }
+            onReady(NovelExport.plan(name, text, series.chapterCount))
+        }
+    }
+
+    /** SAF로 고른 [uri]에 본문을 쓴다. */
+    fun writeExport(uri: Uri, plan: NovelExportPlan, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) { service.writeText(uri, plan.text) }
+            }.isSuccess
+            onDone(ok)
+        }
+    }
+
+    // ------------------------------------------------------------ 표시 설정
+
+    fun setFontSize(value: Float) = updateSettings(settings.withFontSize(value))
+
+    fun setLineHeight(value: Float) = updateSettings(settings.withLineHeight(value))
+
+    fun setMargin(value: Int) = updateSettings(settings.withMargin(value))
+
+    fun setTheme(theme: NovelTheme) = updateSettings(settings.withTheme(theme))
+
+    private fun updateSettings(next: NovelReaderSettings) {
+        val safe = next.clamped()
+        if (safe == settings) return
+        settings = safe
+        settingsStore.save(safe)
+    }
+
+    // ------------------------------------------------------------ 최근 소설
+
+    fun forgetRecent(url: String) {
+        recent = NovelRecents.forget(recent, url)
+        recentStore.save(recent)
+    }
+
+    private fun rememberRecent(chapter: NovelChapterView) {
+        recent = NovelRecents.remember(
+            recent,
+            NovelRecent(
+                title = chapter.displayTitle,
+                url = chapter.url,
+                seriesTitle = chapter.seriesTitle,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        recentStore.save(recent)
+    }
+
+    private fun toNovelError(error: Throwable): NovelError = when (error) {
+        is NovelNotReadyException -> NovelError.NotReady
+        else -> error.message
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { NovelError.Detail(it) }
+            ?: NovelError.OpenFailed
+    }
+}
