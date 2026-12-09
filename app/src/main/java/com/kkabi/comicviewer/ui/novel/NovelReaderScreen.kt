@@ -296,63 +296,63 @@ fun NovelReaderScreen(
                 onUserInteract = { userInteracted = true }
             )
         } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(chapter.url) {
-                    detectTapGestures {
-                        userInteracted = true
-                        barsVisible = !barsVisible
-                    }
-                }
-        ) {
-            LazyColumn(
-                state = listState,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(userScroll),
-                contentPadding = PaddingValues(
-                    start = settings.marginDp.dp,
-                    end = settings.marginDp.dp,
-                    top = 34.dp,
-                    bottom = 120.dp
-                )
+                    .pointerInput(chapter.url) {
+                        detectTapGestures {
+                            userInteracted = true
+                            barsVisible = !barsVisible
+                        }
+                    }
             ) {
-                item(key = "title") {
-                    NovelTitle(
-                        chapter = chapter,
-                        settings = settings,
-                        palette = palette
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(userScroll),
+                    contentPadding = PaddingValues(
+                        start = settings.marginDp.dp,
+                        end = settings.marginDp.dp,
+                        top = 34.dp,
+                        bottom = 120.dp
                     )
-                }
-                if (entries.isEmpty()) {
-                    item(key = "empty") {
-                        Text(
-                            text = strings.novelEmptyBody,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.secondary,
-                            modifier = Modifier.padding(top = 12.dp)
+                ) {
+                    item(key = "title") {
+                        NovelTitle(
+                            chapter = chapter,
+                            settings = settings,
+                            palette = palette
                         )
                     }
-                }
-                itemsIndexed(
-                    items = entries,
-                    key = { index, _ -> "p:$index" }
-                ) { _, paragraph ->
-                    NovelParagraph(paragraph = paragraph, settings = settings, palette = palette)
-                }
-                if (chapter.hasNext) {
-                    item(key = "next") {
-                        NovelNextFooter(
-                            label = strings.nextChapter,
-                            tapLabel = strings.autoNextTap,
-                            loading = vm.state.loading,
-                            onTap = ::goNext
-                        )
+                    if (entries.isEmpty()) {
+                        item(key = "empty") {
+                            Text(
+                                text = strings.novelEmptyBody,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.secondary,
+                                modifier = Modifier.padding(top = 12.dp)
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        items = entries,
+                        key = { index, _ -> "p:$index" }
+                    ) { _, paragraph ->
+                        NovelParagraph(paragraph = paragraph, settings = settings, palette = palette)
+                    }
+                    if (chapter.hasNext) {
+                        item(key = "next") {
+                            NovelNextFooter(
+                                label = strings.nextChapter,
+                                tapLabel = strings.autoNextTap,
+                                loading = vm.state.loading,
+                                onTap = ::goNext
+                            )
+                        }
                     }
                 }
             }
-        }
         }
 
         // 화를 여는 동안의 작은 진행 표시(다음 화로 넘어갈 때).
