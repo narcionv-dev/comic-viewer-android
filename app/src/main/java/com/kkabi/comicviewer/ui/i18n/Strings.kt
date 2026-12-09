@@ -244,6 +244,13 @@ data class UiStrings(
     val novelReaderHint: String = "탭: 메뉴 · 맨 아래: 다음 화",
     val novelEmptyBody: String = "이 화에는 본문이 없어요",
 
+    // 소설 페이지 넘김 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val novelReadMode: String = "읽기 방식",
+    val novelReadModeScroll: String = "스크롤",
+    val novelReadModePage: String = "페이지",
+    val novelPageHint: String = "탭: 메뉴 · 좌우: 페이지",
+    val novelPageIndicator: String = "%1\$d / %2\$d쪽",
+
     // 브라우저 렌더링 본문 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
     val browserCaptureBody: String = "본문 가져오는 중",
     val novelBrowserNeeded: String = "이 사이트는 브라우저에서 그린 화면만 읽을 수 있어요.",

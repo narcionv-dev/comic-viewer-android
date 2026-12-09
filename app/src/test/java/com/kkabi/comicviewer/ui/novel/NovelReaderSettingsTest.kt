@@ -19,7 +19,50 @@ class NovelReaderSettingsTest {
         assertEquals(1.7f, settings.lineHeight)
         assertEquals(20, settings.marginDp)
         assertEquals(NovelTheme.LIGHT, settings.theme)
+        assertEquals(NovelReadMode.SCROLL, settings.readMode)
         assertEquals(settings, settings.clamped())
+    }
+
+    @Test
+    fun `읽기 방식은 바꾸고 저장할 수 있고 기본은 스크롤이다`() {
+        val settings = NovelReaderSettings()
+        assertEquals(NovelReadMode.PAGE, settings.withReadMode(NovelReadMode.PAGE).readMode)
+        // 읽기 방식을 바꿔도 글자 설정은 그대로다.
+        assertEquals(settings.fontSizeSp, settings.withReadMode(NovelReadMode.PAGE).fontSizeSp)
+        assertEquals(settings, settings.withReadMode(NovelReadMode.SCROLL))
+    }
+
+    @Test
+    fun `저장된 읽기 방식을 그대로 읽고, 모르는 값이면 스크롤로 시작한다`() {
+        val page = NovelReaderSettings.fromStorage(
+            fontSizeSp = 18f,
+            lineHeight = 1.7f,
+            marginDp = 20,
+            themeName = NovelTheme.LIGHT.name,
+            readModeName = NovelReadMode.PAGE.name
+        )
+        assertEquals(NovelReadMode.PAGE, page.readMode)
+
+        val unknown = NovelReaderSettings.fromStorage(
+            fontSizeSp = null,
+            lineHeight = null,
+            marginDp = null,
+            themeName = null,
+            readModeName = "UNKNOWN"
+        )
+        assertEquals(NovelReadMode.SCROLL, unknown.readMode)
+    }
+
+    @Test
+    fun `읽기 방식이 없던 저장값도 스크롤로 연다`() {
+        val loaded = NovelReaderSettings.fromStorage(
+            fontSizeSp = 20f,
+            lineHeight = 1.6f,
+            marginDp = 24,
+            themeName = NovelTheme.SEPIA.name
+        )
+        assertEquals(NovelReadMode.SCROLL, loaded.readMode)
+        assertEquals(NovelTheme.SEPIA, loaded.theme)
     }
 
     @Test

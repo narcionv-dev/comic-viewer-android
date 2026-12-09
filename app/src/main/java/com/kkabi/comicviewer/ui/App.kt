@@ -90,8 +90,14 @@ fun ComicViewerApp(
                 }
             }
             BackHandler(enabled = screen == Screen.READER) { leaveReader() }
-            // 소설 리더는 저장본 정리 같은 뒷일이 없어 바로 홈으로 돌아간다.
-            BackHandler(enabled = screen == Screen.NOVEL_READER) { screen = Screen.HOME }
+            // 소설 리더를 닫는다. 페이지 모드로 끝까지 본 저장본은 이때 정리된다.
+            val leaveNovelReader: () -> Unit = {
+                novelVm.leaveChapter(novelVm.state.chapter?.url.orEmpty()) {
+                    notify(strings.purgedOne)
+                }
+                screen = Screen.HOME
+            }
+            BackHandler(enabled = screen == Screen.NOVEL_READER) { leaveNovelReader() }
 
             Box(
                 modifier = Modifier
@@ -116,7 +122,7 @@ fun ComicViewerApp(
 
                     Screen.NOVEL_READER -> NovelReaderScreen(
                         vm = novelVm,
-                        onBack = { screen = Screen.HOME },
+                        onBack = leaveNovelReader,
                         // 다음 화가 막히면 브라우저 탭으로 넘긴다. 홈(소설 구역)이 이 요청을 받아 연다.
                         onOpenInBrowser = { url ->
                             novelVm.requestBrowserOpen(url)

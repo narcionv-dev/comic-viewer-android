@@ -74,6 +74,7 @@ import com.kkabi.comicviewer.ui.theme.HudOutline
 import com.kkabi.comicviewer.ui.theme.HudScrim
 import com.kkabi.comicviewer.ui.viewer.AutoNextChapter
 import com.kkabi.comicviewer.ui.viewer.BatchSaveView
+import com.kkabi.comicviewer.ui.viewer.ChapterViewGuard
 import com.kkabi.comicviewer.ui.viewer.batchSaveCounts
 import kotlinx.coroutines.delay
 
@@ -81,9 +82,13 @@ import kotlinx.coroutines.delay
  * 소설 리더.
  *
  * - 본문은 [NovelReaderSettings]의 글자 크기·줄 간격·여백·배경으로 그리고, 값을 바꾸면 바로 저장된다.
- * - 본문을 탭하면 위아래 HUD가 나타나고 숨는다(만화 뷰어와 같은 방식).
+ * - 읽기 방식이 스크롤이면 세로 목록으로, 페이지면 화면에 맞춰 나눈 페이지를 한 장씩 넘긴다
+ *   ([NovelPageReader]). 방식을 바꾸거나 글자 설정을 바꿔도 읽던 문단·자리로 돌아온다.
+ * - 본문을 탭하면 위아래 HUD가 나타나고 숨는다(만화 뷰어와 같은 방식). 페이지 모드에서는
+ *   가운데 탭이 HUD, 좌·우 탭이 이전·다음 페이지다.
  * - 위아래 HUD에서 이전 화·다음 화로 넘기고, 지금 화를 저장하거나 5~100화를 묶어 저장한다.
- * - 맨 아래에 머물면 만화의 세로 웹툰과 같이 [AutoNextChapter.DWELL_MILLIS] 뒤 다음 화로 넘어간다.
+ * - 끝까지 보고 사용자가 실제로 움직인 화는 저장본이면 화를 벗어날 때 지운다([ChapterViewGuard]).
+ * - 스크롤 모드에서 맨 아래에 머물면 만화의 세로 웹툰과 같이 [AutoNextChapter.DWELL_MILLIS] 뒤 다음 화로 넘어간다.
  *   사용자가 실제로 스크롤·탭하기 전([userInteracted])에는, 짧은 화를 열자마자 저절로 넘어가지 않는다.
  */
 @Composable
@@ -102,6 +107,7 @@ fun NovelReaderScreen(
 
     val settings = vm.settings
     val palette = settings.theme.palette()
+    val pageMode = settings.readMode == NovelReadMode.PAGE
 
     var barsVisible by remember { mutableStateOf(true) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -121,15 +127,52 @@ fun NovelReaderScreen(
     // 제목 줄 하나 + 문단들 (+ 다음 화 안내 줄)
     val itemCount = 1 + entries.size + if (chapter.hasNext) 1 else 0
 
-    // 맨 아래(다음 화 안내 줄까지)에 머무는 상태. 손을 대기 전에는 발동하지 않는다.
-    val holdingAtEnd by remember(chapter.url, itemCount, restored, userInteracted) {
+    // 스크롤 목록의 항목 번호와 페이지의 블록 번호를 잇는 본문 순서(제목·구분선·문단).
+    val content = remember(chapter.url, chapter.seriesTitle, chapter.title, entries) {
+        NovelContent.of(chapter)
+    }
+
+    // 읽던 자리. 스크롤 ↔ 페이지를 오가거나 글자 설정이 바뀌어도 이 자리로 돌아온다.
+    var anchor by remember(chapter.url) { mutableStateOf(NovelAnchor.START) }
+    var pageIndex by remember(chapter.url) { mutableIntStateOf(0) }
+    var pageTotal by remember(chapter.url) { mutableIntStateOf(1) }
+
+    // 맨 끝(마지막 페이지 또는 목록의 마지막 항목)에 닿았는지. 손을 대기 전에도 참일 수 있다.
+    val atContentEnd by remember(pageMode, pageIndex, pageTotal, itemCount, listState) {
         derivedStateOf {
-            AutoNextChapter.isHoldingAtEnd(
-                restored = restored,
-                canScrollForward = listState.canScrollForward,
-                lastItemVisible = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= itemCount - 1,
-                userInteracted = userInteracted
-            )
+            if (pageMode) {
+                pageTotal <= 1 || pageIndex >= pageTotal - 1
+            } else {
+                !listState.canScrollForward &&
+                    (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= itemCount - 1
+            }
+        }
+    }
+
+    // 스크롤 모드에서 맨 아래(다음 화 안내 줄까지)에 머무는 상태. 손을 대기 전에는 발동하지 않는다.
+    // 페이지 모드에서는 좌우로 한 장씩 넘기므로 시간이 지나도 저절로 넘어가지 않는다.
+    val holdingAtEnd = !pageMode && restored && userInteracted && atContentEnd
+
+    // 읽기 방식을 바꿀 때: 스크롤 → 페이지는 보던 문단을 기억하고, 페이지 → 스크롤은 그 문단으로 이동한다.
+    LaunchedEffect(settings.readMode, content) {
+        if (settings.readMode == NovelReadMode.PAGE) {
+            anchor = content.anchorOfScrollItem(listState.firstVisibleItemIndex)
+        } else {
+            val item = content.scrollItemOf(anchor)
+            if (item != listState.firstVisibleItemIndex) listState.scrollToItem(item)
+        }
+    }
+
+    // 끝까지 보고 사용자가 실제로 움직인 화만 "다 봤다"로 표시한다(저장본 자동 삭제의 가드).
+    LaunchedEffect(chapter.url, atContentEnd, userInteracted, restored) {
+        if (ChapterViewGuard.shouldNoteViewed(restored, atContentEnd, userInteracted)) {
+            vm.noteChapterViewed(chapter.url)
+        }
+    }
+
+    fun noteAtEnd() {
+        if (ChapterViewGuard.shouldNoteViewed(restored, atContentEnd, userInteracted = true)) {
+            vm.noteChapterViewed(chapter.url)
         }
     }
 
@@ -139,12 +182,16 @@ fun NovelReaderScreen(
             return
         }
         if (vm.state.loading || nextRequested) return
+        noteAtEnd()
+        vm.leaveChapter(chapter.url) { notify(strings.purgedOne) }
         nextRequested = true
         vm.openNext()
     }
 
     fun goPrev() {
         if (nextRequested || vm.state.loading) return
+        noteAtEnd()
+        vm.leaveChapter(chapter.url) { notify(strings.purgedOne) }
         vm.openPrev()
     }
 
@@ -152,6 +199,8 @@ fun NovelReaderScreen(
         if (!holdingAtEnd) return@LaunchedEffect
         if (!AutoNextChapter.canOpenNext(chapter.hasNext, nextRequested, vm.state.loading)) return@LaunchedEffect
         delay(AutoNextChapter.DWELL_MILLIS)
+        noteAtEnd()
+        vm.leaveChapter(chapter.url) { notify(strings.purgedOne) }
         nextRequested = true
         vm.openNext()
     }
@@ -228,59 +277,79 @@ fun NovelReaderScreen(
             .fillMaxSize()
             .background(palette.background)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(chapter.url) {
-                    detectTapGestures {
-                        userInteracted = true
-                        barsVisible = !barsVisible
-                    }
-                }
-        ) {
-            LazyColumn(
-                state = listState,
+        if (pageMode) {
+            NovelPageReader(
+                chapter = chapter,
+                settings = settings,
+                palette = palette,
+                anchor = anchor,
+                restored = restored,
+                onAnchorChanged = { anchor = it },
+                onPageChanged = { index, total ->
+                    pageIndex = index
+                    pageTotal = total
+                },
+                onToggleBars = { barsVisible = !barsVisible },
+                onPrevChapter = ::goPrev,
+                onNextChapter = ::goNext,
+                onLastChapter = { notify(strings.lastChapter) },
+                onUserInteract = { userInteracted = true }
+            )
+        } else {
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(userScroll),
-                contentPadding = PaddingValues(
-                    start = settings.marginDp.dp,
-                    end = settings.marginDp.dp,
-                    top = 34.dp,
-                    bottom = 120.dp
-                )
+                    .pointerInput(chapter.url) {
+                        detectTapGestures {
+                            userInteracted = true
+                            barsVisible = !barsVisible
+                        }
+                    }
             ) {
-                item(key = "title") {
-                    NovelTitle(
-                        chapter = chapter,
-                        settings = settings,
-                        palette = palette
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(userScroll),
+                    contentPadding = PaddingValues(
+                        start = settings.marginDp.dp,
+                        end = settings.marginDp.dp,
+                        top = 34.dp,
+                        bottom = 120.dp
                     )
-                }
-                if (entries.isEmpty()) {
-                    item(key = "empty") {
-                        Text(
-                            text = strings.novelEmptyBody,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.secondary,
-                            modifier = Modifier.padding(top = 12.dp)
+                ) {
+                    item(key = "title") {
+                        NovelTitle(
+                            chapter = chapter,
+                            settings = settings,
+                            palette = palette
                         )
                     }
-                }
-                itemsIndexed(
-                    items = entries,
-                    key = { index, _ -> "p:$index" }
-                ) { _, paragraph ->
-                    NovelParagraph(paragraph = paragraph, settings = settings, palette = palette)
-                }
-                if (chapter.hasNext) {
-                    item(key = "next") {
-                        NovelNextFooter(
-                            label = strings.nextChapter,
-                            tapLabel = strings.autoNextTap,
-                            loading = vm.state.loading,
-                            onTap = ::goNext
-                        )
+                    if (entries.isEmpty()) {
+                        item(key = "empty") {
+                            Text(
+                                text = strings.novelEmptyBody,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.secondary,
+                                modifier = Modifier.padding(top = 12.dp)
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        items = entries,
+                        key = { index, _ -> "p:$index" }
+                    ) { _, paragraph ->
+                        NovelParagraph(paragraph = paragraph, settings = settings, palette = palette)
+                    }
+                    if (chapter.hasNext) {
+                        item(key = "next") {
+                            NovelNextFooter(
+                                label = strings.nextChapter,
+                                tapLabel = strings.autoNextTap,
+                                loading = vm.state.loading,
+                                onTap = ::goNext
+                            )
+                        }
                     }
                 }
             }
@@ -394,8 +463,20 @@ fun NovelReaderScreen(
                     border = BorderStroke(1.dp, HudOutline)
                 ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        if (pageMode) {
+                            Text(
+                                text = strings.novelPageIndicator.format(pageIndex + 1, pageTotal),
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Coral400,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(2.dp))
+                        }
                         Text(
-                            text = strings.novelReaderHint,
+                            text = if (pageMode) strings.novelPageHint else strings.novelReaderHint,
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.42f),
@@ -431,6 +512,7 @@ fun NovelReaderScreen(
     if (settingsOpen) {
         NovelSettingsSheet(
             settings = settings,
+            onReadMode = vm::setReadMode,
             onFontSize = vm::setFontSize,
             onLineHeight = vm::setLineHeight,
             onMargin = vm::setMargin,

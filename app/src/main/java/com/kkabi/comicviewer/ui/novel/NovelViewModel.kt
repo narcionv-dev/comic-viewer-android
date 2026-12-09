@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kkabi.comicviewer.core.NovelExtractor
+import com.kkabi.comicviewer.core.ReadPurgeController
+import com.kkabi.comicviewer.core.SharedBooleanPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -38,6 +40,7 @@ data class NovelUiState(
  *
  * - [open]은 **저장본을 먼저** 읽고, 없을 때만 사이트에서 뽑는다(오프라인으로도 저장한 화는 열린다).
  * - 표시 설정은 [NovelSettingsStore]에 바로 저장한다(앱을 다시 켜도 유지).
+ * - 끝까지 본 화의 저장본은 화를 벗어날 때 지운다([NovelReadTracker], 만화와 같은 자동 삭제 스위치).
  * - 내보내기는 SAF 런처가 이름을 정하는 동안 [prepareExport]로 만든 [NovelExportPlan]을 들고 있다가
  *   `uri`가 돌아오면 [writeExport]로 쓴다.
  */
@@ -47,6 +50,12 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
     private val service = NovelServices.current(application)
     private val settingsStore = NovelSettingsStore(application)
     private val recentStore = NovelRecentStore(application)
+
+    /** 끝까지 본 화 표시. 화면(페이지 모드의 마지막 페이지)이 알려 준다. */
+    private val readTracker = NovelReadTracker()
+
+    /** 만화와 같은 자동 삭제 스위치(`kkabi_reader`). 소설 저장본도 이 스위치를 따른다. */
+    private val autoDeletePrefs = SharedBooleanPrefs(application)
 
     var state by mutableStateOf(NovelUiState())
         private set
@@ -269,11 +278,46 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTheme(theme: NovelTheme) = updateSettings(settings.withTheme(theme))
 
+    /** 읽기 방식(스크롤·페이지). 바꾸면 바로 저장되고, [NovelReaderScreen]이 그 자리에서 모드를 바꿔 그린다. */
+    fun setReadMode(mode: NovelReadMode) = updateSettings(settings.withReadMode(mode))
+
     private fun updateSettings(next: NovelReaderSettings) {
         val safe = next.clamped()
         if (safe == settings) return
         settings = safe
         settingsStore.save(safe)
+    }
+
+    // ------------------------------------------------------------ 다 본 화 정리
+
+    /** 끝까지 봤다고 표시한다. 페이지 모드에서 마지막 페이지에 닿고 사용자가 실제로 움직였을 때 부른다. */
+    fun noteChapterViewed(url: String) {
+        readTracker.noteViewed(url)
+    }
+
+    fun isChapterViewed(url: String): Boolean = readTracker.isViewed(url)
+
+    /**
+     * 화를 벗어난다(다음 화·이전 화·뒤로).
+     *
+     * 끝까지 본 화이고, 그 화가 작품 폴더에 저장돼 있고, 저장본 자동 삭제가 켜져 있으면 저장본을 지운다.
+     * 지웠으면 [onPurged]로 알린다(스낵바 문구). 저장본이 아니거나 자동 삭제가 꺼져 있으면 아무 것도 하지 않는다.
+     */
+    fun leaveChapter(url: String, onPurged: () -> Unit = {}) {
+        val key = url.trim()
+        if (key.isEmpty()) return
+        val series = library.value.firstOrNull { view ->
+            view.chapters.any { it.url.trim() == key }
+        }
+        val autoDelete = autoDeletePrefs.autoDelete ?: ReadPurgeController.DEFAULT_AUTO_DELETE
+        if (!readTracker.onLeave(key, saved = series != null, autoDelete = autoDelete)) return
+        if (series == null) return
+        viewModelScope.launch {
+            val deleted = runCatching {
+                withContext(Dispatchers.IO) { service.deleteChapter(series.key, key) }
+            }.isSuccess
+            if (deleted) onPurged()
+        }
     }
 
     // ------------------------------------------------------------ 최근 소설

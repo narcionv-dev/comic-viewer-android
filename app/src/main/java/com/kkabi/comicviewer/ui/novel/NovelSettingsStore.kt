@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 /**
  * 소설 리더 표시 설정을 이 기기에 저장한다(SharedPreferences `novel_reader`).
  *
- * 읽는 동안 슬라이더를 움직일 때마다 저장하므로 앱을 다시 켜도 같은 글자 크기·줄 간격·여백·배경으로
+ * 읽는 동안 슬라이더를 움직일 때마다 저장하므로 앱을 다시 켜도 같은 글자 크기·줄 간격·여백·배경·읽기 방식으로
  * 시작한다. 저장값은 [NovelReaderSettings.fromStorage]가 범위 안으로 다듬는다.
  */
 class NovelSettingsStore(context: Context) {
@@ -34,7 +34,8 @@ class NovelSettingsStore(context: Context) {
             fontSizeSp = font,
             lineHeight = line,
             marginDp = margin,
-            themeName = prefs.getString(KEY_THEME, null)
+            themeName = prefs.getString(KEY_THEME, null),
+            readModeName = prefs.getString(KEY_READ_MODE, null)
         )
     }
 
@@ -45,6 +46,7 @@ class NovelSettingsStore(context: Context) {
             .putFloat(KEY_LINE, safe.lineHeight)
             .putInt(KEY_MARGIN, safe.marginDp)
             .putString(KEY_THEME, safe.theme.name)
+            .putString(KEY_READ_MODE, safe.readMode.name)
             .apply()
     }
 
@@ -56,5 +58,6 @@ class NovelSettingsStore(context: Context) {
         private const val KEY_LINE = "line_height"
         private const val KEY_MARGIN = "margin_dp"
         private const val KEY_THEME = "theme"
+        private const val KEY_READ_MODE = "read_mode"
     }
 }
