@@ -26,8 +26,15 @@ data class DownloadedChapterSummary(
     val title: String,
     val pageCount: Int,
     val savedAtMillis: Long,
-    val totalBytes: Long
-)
+    val totalBytes: Long,
+    /** 이 화가 속한 작품명. 페이지에서 찾지 못했거나 예전 저장본이면 null. */
+    val seriesTitle: String? = null,
+    /** 이 화가 속한 작품을 구분하는 키. 없으면 null(읽을 때 주소로 짐작한다). */
+    val seriesKey: String? = null
+) {
+    /** 이 화가 속한 작품(저장된 값이 없으면 제목·주소로 짐작한다). */
+    fun series(): SeriesRef = SeriesInfo.resolve(title, url, seriesTitle, seriesKey)
+}
 
 /** 화 하나의 다운로드 진행 상태. */
 sealed interface DownloadState {
@@ -180,6 +187,7 @@ class ChapterDownloadStore(
             val metaFile = File(dir, META_NAME)
             if (!metaFile.isFile) return@runCatching null
             val meta = ChapterMeta.fromJson(metaFile.readText(Charsets.UTF_8)) ?: return@runCatching null
+            val series = meta.series()
 
             val images = meta.images.mapNotNull { item ->
                 val file = File(dir, item.file)
@@ -193,7 +201,9 @@ class ChapterDownloadStore(
                 url = meta.url.ifBlank { key },
                 prevUrl = meta.prevUrl,
                 nextUrl = meta.nextUrl,
-                images = images
+                images = images,
+                seriesTitle = series.title,
+                seriesKey = series.key
             )
         }.getOrNull()
     }
@@ -215,6 +225,25 @@ class ChapterDownloadStore(
         purgeTempDirs(key)
         synchronized(lock) { _states.value = _states.value - key }
         refreshDownloadedList()
+    }
+
+    /**
+     * 저장해 둔 화 여러 개를 한 번에 지운다(작품 폴더 삭제). 받는 중이면 먼저 멈춘다.
+     * 중간에 하나가 실패해도 나머지는 계속 지우고 마지막에 목록을 한 번만 새로 읽는다.
+     */
+    fun deleteChapters(urls: List<String>) {
+        var changed = false
+        for (url in urls.distinct()) {
+            val key = url.trim()
+            if (key.isEmpty()) continue
+            val job = synchronized(lock) { jobs.remove(key) }
+            job?.cancel()
+            deleteRecursively(chapterDir(key))
+            purgeTempDirs(key)
+            synchronized(lock) { _states.value = _states.value - key }
+            changed = true
+        }
+        if (changed) refreshDownloadedList()
     }
 
     // ---------------------------------------------------------------- 내부
@@ -248,6 +277,7 @@ class ChapterDownloadStore(
 
             coroutineContext.ensureActive()
 
+            val series = chapter.series()
             val meta = ChapterMeta(
                 url = chapter.url,
                 title = chapter.title,
@@ -255,7 +285,9 @@ class ChapterDownloadStore(
                 nextUrl = chapter.nextUrl,
                 savedAtMillis = System.currentTimeMillis(),
                 totalBytes = totalBytes,
-                images = metaImages
+                images = metaImages,
+                seriesTitle = series.title,
+                seriesKey = series.key
             )
             File(tempDir, META_NAME).writeText(meta.toJson(), Charsets.UTF_8)
 
@@ -369,7 +401,9 @@ class ChapterDownloadStore(
                         title = meta.title,
                         pageCount = meta.images.size,
                         savedAtMillis = meta.savedAtMillis,
-                        totalBytes = meta.totalBytes
+                        totalBytes = meta.totalBytes,
+                        seriesTitle = meta.series().title,
+                        seriesKey = meta.series().key
                     )
                 }
                 .sortedByDescending { it.savedAtMillis }
@@ -444,8 +478,14 @@ class ChapterDownloadStore(
         val nextUrl: String?,
         val savedAtMillis: Long,
         val totalBytes: Long,
-        val images: List<MetaImage>
+        val images: List<MetaImage>,
+        /** 작품 정보(형식 2에서 추가). 예전 파일에는 없어서 null이고, 읽을 때 제목·주소로 짐작한다. */
+        val seriesTitle: String? = null,
+        val seriesKey: String? = null
     ) {
+        /** 이 화의 작품 정보. 저장된 값이 없으면(형식 1 파일) 제목·주소로 짐작한다. */
+        fun series(): SeriesRef = SeriesInfo.resolve(title, url, seriesTitle, seriesKey)
+
         fun toJson(): String = buildString {
             append("{\n")
             append("  \"version\": ").append(META_JSON_VERSION).append(",\n")
@@ -453,6 +493,8 @@ class ChapterDownloadStore(
             append("  \"title\": ").append(jsonQuote(title)).append(",\n")
             append("  \"prevUrl\": ").append(jsonQuoteOrNull(prevUrl)).append(",\n")
             append("  \"nextUrl\": ").append(jsonQuoteOrNull(nextUrl)).append(",\n")
+            append("  \"seriesTitle\": ").append(jsonQuoteOrNull(seriesTitle)).append(",\n")
+            append("  \"seriesKey\": ").append(jsonQuoteOrNull(seriesKey)).append(",\n")
             append("  \"savedAtMillis\": ").append(savedAtMillis).append(",\n")
             append("  \"totalBytes\": ").append(totalBytes).append(",\n")
             append("  \"images\": [")
@@ -481,7 +523,10 @@ class ChapterDownloadStore(
                     nextUrl = (root["nextUrl"] as? String)?.takeIf { it.isNotBlank() },
                     savedAtMillis = (root["savedAtMillis"] as? Number)?.toLong() ?: 0L,
                     totalBytes = (root["totalBytes"] as? Number)?.toLong() ?: 0L,
-                    images = images
+                    images = images,
+                    // 형식 1 파일에는 이 두 값이 없다 — 없는 것이 정상이고, 읽을 때 짐작한다.
+                    seriesTitle = (root["seriesTitle"] as? String)?.takeIf { it.isNotBlank() },
+                    seriesKey = (root["seriesKey"] as? String)?.takeIf { it.isNotBlank() }
                 )
             }
         }
@@ -520,8 +565,8 @@ class ChapterDownloadStore(
     }
 }
 
-/** meta.json 형식 번호. 나중에 형식이 바뀌면 올린다. */
-private const val META_JSON_VERSION = 1
+/** meta.json 형식 번호. 2: 작품 정보(seriesTitle·seriesKey) 추가. 1은 그 값이 없고, 읽을 때 짐작한다. */
+private const val META_JSON_VERSION = 2
 
 /** JSON 문자열 하나를 따옴표로 감싼다. */
 private fun jsonQuote(value: String): String {

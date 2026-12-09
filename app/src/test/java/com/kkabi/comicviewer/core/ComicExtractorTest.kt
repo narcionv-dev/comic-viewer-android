@@ -50,6 +50,62 @@ class ComicExtractorTest {
 
         assertEquals("https://example.com/comic/1", page.prevUrl)
         assertEquals("https://example.com/comic/3", page.nextUrl)
+        // 작품 정보가 없으면 null로 두고, 저장할 때 제목·주소로 짐작한다.
+        assertNull(page.seriesTitle)
+        assertNull(page.seriesKey)
+    }
+
+    @Test
+    fun `작품 정보 메타 태그에서 작품명을 읽는다`() {
+        val html = """
+            <html><head>
+              <title>원피스 12화</title>
+              <meta property="og:novel:book_name" content="원피스">
+            </head><body>
+              <a href="/list/77">목록</a>
+              <img src="/img/01.jpg">
+            </body></html>
+        """.trimIndent()
+
+        val page = ComicExtractor.parsePage(html, "https://example.com/comic/12")
+
+        assertEquals("원피스", page.seriesTitle)
+        assertEquals("example.com/list/77", page.seriesKey)
+    }
+
+    @Test
+    fun `작품 목록으로 돌아가는 링크에서 작품명을 읽는다`() {
+        val html = """
+            <html><head><title>12화</title></head>
+            <body>
+              <a href="/detail/1234">원피스</a>
+              <a href="/comic/11">이전화</a>
+              <img src="/img/01.jpg">
+            </body></html>
+        """.trimIndent()
+
+        val page = ComicExtractor.parsePage(html, "https://example.com/detail/1234/567")
+
+        assertEquals("원피스", page.seriesTitle)
+        // 작품 번호까지 남기고 회차 번호만 뗀다.
+        assertEquals("example.com/detail/1234", page.seriesKey)
+    }
+
+    @Test
+    fun `목록 같은 안내 글자는 작품명으로 쓰지 않는다`() {
+        val html = """
+            <html><head><title>3화</title></head>
+            <body>
+              <a href="/list/9">목록</a>
+              <img src="/img/01.jpg">
+            </body></html>
+        """.trimIndent()
+
+        val page = ComicExtractor.parsePage(html, "https://example.com/comic/3")
+
+        // 작품명은 못 찾았지만 키는 작품 목록 주소로 남긴다.
+        assertNull(page.seriesTitle)
+        assertEquals("example.com/list/9", page.seriesKey)
     }
 
     @Test
