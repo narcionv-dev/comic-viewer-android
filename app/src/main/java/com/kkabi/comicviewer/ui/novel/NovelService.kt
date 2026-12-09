@@ -2,31 +2,44 @@ package com.kkabi.comicviewer.ui.novel
 
 import android.content.Context
 import android.net.Uri
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.kkabi.comicviewer.core.NovelBatchDownloader
+import com.kkabi.comicviewer.core.NovelChapter
+import com.kkabi.comicviewer.core.NovelExtractor
+import com.kkabi.comicviewer.core.NovelRepository
+import com.kkabi.comicviewer.core.NovelSeries
+import com.kkabi.comicviewer.core.NovelStore
+import com.kkabi.comicviewer.core.TxtExporter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 소설 기능이 ui에 필요로 하는 동작. **core 연동 지점은 이 파일 하나다.**
  *
- * core/에 `NovelExtractor`·`NovelStore`·`NovelBatchDownloader`·`TxtExporter`가 `main`에 들어오면
- * [NovelServices.current]가 돌려주는 구현만 `CoreNovelService`로 바꾸면 된다(각 메서드가 core API와 1:1).
+ * ui는 core/의 `NovelExtractor`·`NovelStore`·`NovelRepository`·`NovelBatchDownloader`·`TxtExporter`를
+ * 직접 부르지 않고, [NovelServices.current]가 돌려주는 이 인터페이스 너머로만 이야기한다(각 메서드가 core API와 1:1).
  *
  * | 여기 | core |
  * | --- | --- |
- * | [extract] | `NovelExtractor().extract(url)` (blocking → 호출은 VM이 IO로 감싼다) |
+ * | [extract] | `NovelRepository.loadChapter(url)` (앱에선 `NovelExtractor().extract(url)`) |
  * | [library] | `NovelStore.library` |
  * | [loadSaved] | `NovelStore.loadChapter(url)` |
  * | [save] | `NovelStore.saveChapter(chapter)` |
  * | [deleteChapter] | `NovelStore.deleteChapter(seriesKey, url)` |
  * | [deleteSeries] | `NovelStore.deleteSeries(seriesKey)` |
- * | [seriesText] | `NovelStore.seriesText(seriesKey)` |
+ * | [seriesText] | `NovelStore.seriesText(seriesKey)` (블로킹 → IO로 감싼다) |
  * | [suggestFileName] | `TxtExporter.suggestFileName(seriesTitle, chapterCount)` |
  * | [writeText] | `TxtExporter.write(context, uri, text)` |
  * | [progress]·[startBatch]·[cancelBatch] | `NovelBatchDownloader` |
  *
- * 구현은 무거운 일(추출·파일 쓰기)을 직접 IO로 돌려도 되고, ui가 IO로 감싸 불러도 된다.
- * 지금 구현([PendingNovelService])은 core가 없으므로 추출·저장을 "아직 연결 전"으로 알린다.
+ * 실제 구현은 [CoreNovelService]다. 무거운 일(추출·파일 읽기/쓰기)은 구현 안에서 IO로 돌린다.
  */
 interface NovelService {
 
@@ -36,7 +49,7 @@ interface NovelService {
     /** 묶음 저장(5·10화) 진행 상황. 아직 시작하지 않았으면 null. */
     val progress: StateFlow<NovelBatchProgress?>
 
-    /** 회차 주소에서 본문을 뽑는다. core가 없으면 [NovelNotReadyException]. */
+    /** 회차 주소에서 본문을 뽑는다. 실패하면 core가 준 한국어 `message`를 가진 예외를 던진다. */
     suspend fun extract(url: String): NovelChapterView
 
     /** 저장해 둔 회차를 읽는다. 없으면 null(이때는 [extract]로 넘어간다). */
@@ -68,45 +81,173 @@ interface NovelService {
     }
 }
 
-/** core의 소설 API가 아직 연결되지 않았을 때 던진다. 화면은 "아직 연결 전" 안내로 바꾼다. */
+/** core의 소설 API가 연결되지 않았을 때 던진다. 화면은 "아직 연결 전" 안내로 바꾼다. */
 class NovelNotReadyException : IllegalStateException("novel core not connected")
 
-/** core 연동 전까지 쓰는 구현. 목록은 비어 있고, 추출·저장은 [NovelNotReadyException]. */
-class PendingNovelService(context: Context) : NovelService {
+/**
+ * core의 소설 API(`com.kkabi.comicviewer.core`)를 ui 값으로 옮겨 주는 구현.
+ *
+ * - 저장소는 `filesDir/novels/` 아래 작품별 폴더([NovelStore]) 하나만 쓰고, 목록·진행 상황은 core의
+ *   `StateFlow`를 ui 값으로 매핑해 그대로 흘려보낸다(Compose는 `collectAsState()`로 구독).
+ * - 추출·저장·삭제·본문 읽기는 모두 IO 스레드에서 돈다. `NovelStore.seriesText`는 블로킹 함수라
+ *   반드시 `withContext(Dispatchers.IO)`로 감싼다.
+ * - 묶음 저장은 리더에서 넘어온 화를 그대로 시작점으로 쓴다(이미 본문·다음 화를 알고 있으므로 다시 받지 않는다).
+ *   홈의 작품 폴더에서 시작할 때는 넘어온 화에 본문이 없으므로 저장본 → 사이트 순서로 시작점을 채운 뒤 시작한다.
+ */
+class CoreNovelService(context: Context) : NovelService {
 
-    private val emptyLibrary = MutableStateFlow<List<NovelSeriesView>>(emptyList())
-    private val noProgress = MutableStateFlow<NovelBatchProgress?>(null)
+    private val appContext: Context = context.applicationContext
 
-    override val library: StateFlow<List<NovelSeriesView>> = emptyLibrary.asStateFlow()
-    override val progress: StateFlow<NovelBatchProgress?> = noProgress.asStateFlow()
+    private val store = NovelStore(appContext)
+    private val repository = NovelRepository(extractor = NovelExtractor(), store = store)
+    private val batches = NovelBatchDownloader(repository, store)
 
-    override suspend fun extract(url: String): NovelChapterView = throw NovelNotReadyException()
+    /** core 흐름을 ui 값으로 매핑해 두는 스코프(앱 프로세스 범위). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    override suspend fun loadSaved(url: String): NovelChapterView? = null
+    override val library: StateFlow<List<NovelSeriesView>> = store.library
+        .map { series -> series.map(::seriesView) }
+        .stateIn(scope, SharingStarted.Eagerly, store.library.value.map(::seriesView))
 
-    override suspend fun save(chapter: NovelChapterView) = throw NovelNotReadyException()
+    override val progress: StateFlow<NovelBatchProgress?> = batches.progress
+        .map { batch -> batch?.let(::batchView) }
+        .stateIn(scope, SharingStarted.Eagerly, batches.progress.value?.let(::batchView))
 
-    override suspend fun deleteChapter(seriesKey: String, url: String) = Unit
+    /** 홈 폴더에서 시작한 묶음의 시작점을 채우는 중인 작업(취소할 수 있게 들고 있는다). */
+    private var pendingStart: Job? = null
 
-    override suspend fun deleteSeries(seriesKey: String) = Unit
+    // ---------------------------------------------------------------- 읽기
 
-    override suspend fun seriesText(seriesKey: String): String = ""
+    override suspend fun extract(url: String): NovelChapterView {
+        val chapter = repository.loadChapter(url).getOrElse { error -> throw error }
+        return chapterView(chapter)
+    }
+
+    override suspend fun loadSaved(url: String): NovelChapterView? =
+        withContext(Dispatchers.IO) { store.loadChapter(url) }?.let(::chapterView)
+
+    // ---------------------------------------------------------------- 저장·삭제
+
+    override suspend fun save(chapter: NovelChapterView) {
+        val saved = withContext(Dispatchers.IO) { store.saveChapter(chapter.toCore()) }
+        if (!saved) throw IllegalStateException("저장하지 못했어요")
+    }
+
+    override suspend fun deleteChapter(seriesKey: String, url: String) {
+        withContext(Dispatchers.IO) { store.deleteChapter(seriesKey, url) }
+    }
+
+    override suspend fun deleteSeries(seriesKey: String) {
+        withContext(Dispatchers.IO) { store.deleteSeries(seriesKey) }
+    }
+
+    // ---------------------------------------------------------------- .txt 내보내기
+
+    override suspend fun seriesText(seriesKey: String): String =
+        withContext(Dispatchers.IO) { store.seriesText(seriesKey) }
 
     override fun suggestFileName(seriesTitle: String?, chapterCount: Int): String =
-        NovelExport.fileName(seriesTitle, chapterCount, fallback = "novel")
+        TxtExporter.suggestFileName(seriesTitle, chapterCount)
 
-    override suspend fun writeText(uri: Uri, text: String) = throw NovelNotReadyException()
+    override suspend fun writeText(uri: Uri, text: String) {
+        TxtExporter.write(appContext, uri, text)
+    }
 
-    override fun startBatch(from: NovelChapterView, count: Int) = Unit
+    // ---------------------------------------------------------------- 묶음 저장
 
-    override fun cancelBatch() = Unit
+    override fun startBatch(from: NovelChapterView, count: Int) {
+        pendingStart?.cancel()
+        pendingStart = scope.launch {
+            val start = resolveBatchStart(from) ?: return@launch
+            batches.start(start, count)
+        }
+    }
+
+    override fun cancelBatch() {
+        pendingStart?.cancel()
+        pendingStart = null
+        batches.cancel()
+    }
+
+    /**
+     * 묶음 저장의 시작점 화. 넘어온 화에 본문·다음 화가 있으면(리더에서 시작) 그대로 쓴다.
+     *
+     * 홈의 작품 폴더처럼 본문 없이 주소만 넘어오면, 저장본에서 다음 화까지 아는 화를 먼저 찾고,
+     * 없으면 사이트에서 새로 읽는다. 어느 쪽도 본문을 얻지 못하면 시작하지 않는다(빈 화를 저장하지 않는다).
+     */
+    private suspend fun resolveBatchStart(from: NovelChapterView): NovelChapter? {
+        if (from.url.isBlank()) return null
+        val seriesTitle = from.seriesTitle?.trim()?.takeIf { it.isNotEmpty() }
+
+        if (from.paragraphs.isNotEmpty() && from.hasNext) {
+            return from.toCore().let { if (it.seriesTitle == null) it.copy(seriesTitle = seriesTitle) else it }
+        }
+
+        val stored = runCatching { store.loadChapter(from.url) }.getOrNull()
+        if (stored != null && !stored.nextUrl.isNullOrBlank()) {
+            return if (stored.seriesTitle == null) stored.copy(seriesTitle = seriesTitle) else stored
+        }
+
+        val fresh = repository.loadChapter(from.url, forceNetwork = true).getOrNull()
+        if (fresh != null) {
+            val withTitle = if (fresh.seriesTitle == null) fresh.copy(seriesTitle = seriesTitle) else fresh
+            return withTitle
+        }
+
+        return stored
+    }
+
+    // ---------------------------------------------------------------- ui 값 매핑
+
+    private fun seriesView(series: NovelSeries): NovelSeriesView = NovelSeriesView(
+        key = series.key,
+        title = series.title,
+        chapters = series.chapters.map { chapter ->
+            NovelChapterSummary(
+                title = chapter.title,
+                url = chapter.url,
+                charCount = chapter.charCount,
+                savedAt = chapter.savedAtMillis
+            )
+        }
+    )
+
+    private fun batchView(progress: NovelBatchDownloader.BatchProgress): NovelBatchProgress =
+        NovelBatchProgress(
+            total = progress.total,
+            done = progress.done,
+            currentTitle = progress.currentTitle,
+            failedCount = progress.failedCount,
+            failedTitles = progress.failedTitles,
+            running = progress.running,
+            preparing = progress.running && progress.phase == NovelBatchDownloader.Phase.Preparing,
+            stoppedReason = progress.stoppedReason
+        )
+
+    private fun chapterView(chapter: NovelChapter): NovelChapterView = NovelChapterView(
+        title = chapter.title,
+        url = chapter.url,
+        prevUrl = chapter.prevUrl,
+        nextUrl = chapter.nextUrl,
+        seriesTitle = chapter.seriesTitle,
+        seriesKey = NovelStore.seriesKeyOf(chapter.url),
+        paragraphs = chapter.paragraphs
+    )
+
+    private fun NovelChapterView.toCore(): NovelChapter = NovelChapter(
+        title = title,
+        url = url,
+        prevUrl = prevUrl,
+        nextUrl = nextUrl,
+        seriesTitle = seriesTitle,
+        paragraphs = paragraphs
+    )
 }
 
 /**
  * 지금 앱이 쓰는 소설 서비스.
  *
- * core가 `main`에 반영되면 여기 한 줄(`PendingNovelService(appContext)` → `CoreNovelService(appContext)`)만
- * 바꾸면 소설 탭·리더·내보내기가 그대로 동작한다. 화면 코드는 [NovelService]만 알고 있다.
+ * 화면 코드는 [NovelService]만 알고 있으므로, 구현을 바꾸려면 이 한 줄만 바꾸면 된다.
  */
 object NovelServices {
 
@@ -116,7 +257,7 @@ object NovelServices {
     fun current(context: Context): NovelService {
         instance?.let { return it }
         return synchronized(this) {
-            instance ?: PendingNovelService(context.applicationContext).also { instance = it }
+            instance ?: CoreNovelService(context.applicationContext).also { instance = it }
         }
     }
 }

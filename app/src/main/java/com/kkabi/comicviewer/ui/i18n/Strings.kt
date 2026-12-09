@@ -201,6 +201,7 @@ data class UiStrings(
     val novelOpen: String = "소설로 열기",
     val novelOpening: String = "여는 중",
     val novelOpenHint: String = "회차 주소를 넣으면 본문만 뽑아 이어 읽어요",
+    val novelLimitNotice: String = "문피아·조아라·노벨피아 등 일부 동적 뷰어와 로그인·유료 화는 자동 추출을 지원하지 않아요.",
     val novelRecentLinks: String = "최근에 연 소설",
     val novelTabRecent: String = "최근 소설",
     val novelTabSaved: String = "저장된 소설",

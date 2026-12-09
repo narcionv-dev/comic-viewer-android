@@ -158,6 +158,14 @@ fun NovelHome(
             hint = strings.novelOpenHint
         )
 
+        // 자동 추출이 안 되는 화가 있다는 것을, 주소를 넣기 전에 짧게 알린다.
+        Text(
+            text = strings.novelLimitNotice,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp)
+        )
+
         vm.state.error?.let { error ->
             Spacer(Modifier.height(10.dp))
             ErrorLine(
