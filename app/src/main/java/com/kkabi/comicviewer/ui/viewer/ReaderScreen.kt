@@ -55,6 +55,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -239,8 +240,13 @@ fun ReaderScreen(
             .collectLatest { index ->
                 delay(450)
                 vm.savePosition(chapter.url, chapter.title, index, chapter.pageCount)
-                if (index >= chapter.pageCount - 1 && !chapter.hasNext) {
-                    vm.markFinishedIfNeeded(chapter.url, chapter.title)
+                // 마지막 페이지까지 봤다 — 저장본이면 이 화를 벗어날 때 정리할 수 있게 표시한다.
+                // 다음 화 유무와 상관없이 표시해, 마지막 화를 다 보고 닫을 때도 지워지게 한다.
+                if (index >= chapter.pageCount - 1) {
+                    vm.noteChapterViewed(chapter.url)
+                    if (!chapter.hasNext) {
+                        vm.markFinishedIfNeeded(chapter.url, chapter.title)
+                    }
                 }
             }
     }
@@ -277,6 +283,21 @@ fun ReaderScreen(
     val downloadStates by vm.downloadStates.collectAsState()
     val downloadState = downloadStates[chapter.url]
     var deleteDownloadOpen by remember(chapter.url) { mutableStateOf(false) }
+
+    // 회차 묶음 저장(5·10화) 진행 상황. 코어가 마지막 결과를 들고 있어 끝난 뒤에도 보여 줄 수 있다.
+    val batchProgress by vm.batchProgress.collectAsState()
+    val batchView = batchSaveView(batchProgress, strings)
+    val batchCounts = batchSaveCounts(strings)
+    var batchClosed by remember(chapter.url) { mutableStateOf(false) }
+    var lastBatchCount by remember(chapter.url) { mutableIntStateOf(5) }
+
+    // 묶음을 시작하면 결과 카드를 다시 열고, 결과가 보이도록 위아래 바를 켜 준다.
+    LaunchedEffect(batchProgress?.running) {
+        if (batchProgress?.running == true) {
+            batchClosed = false
+            barsVisible = true
+        }
+    }
 
     // 받기 시작 → 완료/실패로 바뀔 때만 한 번 알린다(이미 저장된 화를 열었을 때는 조용히).
     var saving by remember(chapter.url) { mutableStateOf(false) }
@@ -360,6 +381,16 @@ fun ReaderScreen(
         vm.openNext()
     }
 
+    /**
+     * 회차 묶음 저장을 시작한다(지금 화 포함 [count]화).
+     * 결과 카드를 닫아 두었으면 다시 열고, 화 수는 재시도에 쓰려고 기억해 둔다.
+     */
+    fun startBatch(count: Int) {
+        lastBatchCount = count
+        batchClosed = false
+        vm.startBatchDownload(chapter, count)
+    }
+
     fun changeMode(next: ReaderMode) {
         if (next == mode) return
         imageIndex = currentImageIndex
@@ -388,6 +419,27 @@ fun ReaderScreen(
         retryAction = vm::reload
         vm.reload()
         notify(strings.refreshed)
+    }
+
+    // 결과 카드를 닫았으면 화 수 버튼만 남긴다(진행 중에는 닫아도 진행 상태를 보여 준다).
+    val batchForBar = if (batchClosed && !batchView.running) {
+        BatchSaveView(
+            idle = true,
+            preparing = false,
+            running = false,
+            progressText = "",
+            resultText = null,
+            stoppedReason = null,
+            failedTitles = emptyList(),
+            showProgress = false,
+            percent = null,
+            showCancel = false,
+            showRetry = false,
+            showDismiss = false,
+            note = batchView.note
+        )
+    } else {
+        batchView
     }
 
     Box(
@@ -420,6 +472,7 @@ fun ReaderScreen(
                         nextChapterTapLabel = strings.autoNextTap,
                         nextChapterLoadingLabel = strings.autoNextLoading,
                         onNextChapter = ::requestNextChapter,
+                        onLastChapter = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize
                     )
@@ -434,6 +487,7 @@ fun ReaderScreen(
                         refreshNonce = refreshNonce,
                         hasNextChapter = chapter.hasNext,
                         nextChapterLoading = vm.state.loading,
+                        restored = restored,
                         onNextChapter = ::requestNextChapter,
                         onLastPage = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
@@ -580,6 +634,19 @@ fun ReaderScreen(
                 page = currentPage,
                 pageCount = pageCount,
                 nextPrefetched = nextReady,
+                batch = {
+                    BatchSaveBar(
+                        view = batchForBar,
+                        counts = batchCounts,
+                        onStart = ::startBatch,
+                        onCancel = {
+                            vm.cancelBatchDownload()
+                            notify(strings.downloadCancelled)
+                        },
+                        onRetry = { startBatch(lastBatchCount) },
+                        onDismiss = { batchClosed = true }
+                    )
+                },
                 onSeek = ::seekTo,
                 onPrevChapter = {
                     retryAction = vm::openPrev
@@ -928,6 +995,7 @@ private fun BottomReaderBar(
     page: Int,
     pageCount: Int,
     nextPrefetched: Boolean,
+    batch: @Composable () -> Unit,
     onSeek: (Int) -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit
@@ -949,6 +1017,8 @@ private fun BottomReaderBar(
             .padding(horizontal = 10.dp)
             .padding(top = 18.dp, bottom = 8.dp)
     ) {
+        batch()
+        Spacer(Modifier.height(8.dp))
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -1356,6 +1426,202 @@ private fun ErrorBanner(
                 )
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------- 회차 묶음 저장 바
+
+/**
+ * 뷰어 하단의 회차 묶음 저장 줄.
+ *
+ * - 아무 것도 받지 않을 때: "5화 저장"·"10화 저장" 버튼 두 개
+ * - 받는 중: "준비 중" 또는 "3/5화 · 원피스 12화" + 진행률 + 취소
+ * - 끝났을 때: "5화 중 3화 저장 · 2화 실패" + 실패 목록 + 다시 받기·닫기
+ *
+ * 진행 상태는 메모리에만 있다는 짧은 안내를 함께 둔다.
+ */
+@Composable
+private fun BatchSaveBar(
+    view: BatchSaveView,
+    counts: BatchSaveCounts,
+    onStart: (Int) -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalStrings.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = HudScrim,
+        border = BorderStroke(1.dp, HudOutline)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            when {
+                view.running -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = view.progressText,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        BatchTextButton(label = strings.downloadCancel, onClick = onCancel)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val percent = view.percent
+                    if (percent == null) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = Coral400,
+                            trackColor = Color.White.copy(alpha = 0.18f)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { percent.coerceIn(0, 100) / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = Coral400,
+                            trackColor = Color.White.copy(alpha = 0.18f)
+                        )
+                    }
+                    view.stoppedReason?.let { reason ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = strings.batchStopped.format(reason),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFFB4AB),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = view.note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.42f),
+                        maxLines = 2
+                    )
+                }
+
+                view.resultText != null -> {
+                    Text(
+                        text = view.resultText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                    view.stoppedReason?.let { reason ->
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = strings.batchStopped.format(reason),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFFB4AB),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (view.failedTitles.isNotEmpty()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "${strings.batchFailedTitle}: ${view.failedTitles.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.65f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (view.showRetry) {
+                            BatchTextButton(label = strings.batchRetryFailed, onClick = onRetry)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        if (view.showDismiss) {
+                            BatchTextButton(label = strings.batchDismiss, onClick = onDismiss)
+                        }
+                    }
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BatchCountChip(label = counts.five, onClick = { onStart(5) })
+                        Spacer(Modifier.width(6.dp))
+                        BatchCountChip(label = counts.ten, onClick = { onStart(10) })
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = view.note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.42f),
+                        maxLines = 2
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 묶음 저장 바의 화 수 버튼(5화 저장·10화 저장). */
+@Composable
+private fun BatchCountChip(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clip(CircleShape)
+            .background(Coral400.copy(alpha = 0.92f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A0B05),
+            maxLines = 1
+        )
+    }
+}
+
+/** 묶음 저장 바의 글자 버튼(취소·다시 받기·닫기). 터치 높이는 40dp 이상으로 둔다. */
+@Composable
+private fun BatchTextButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 

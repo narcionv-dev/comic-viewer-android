@@ -76,6 +76,9 @@ private const val NEXT_FOOTER_KEY = "next-chapter-footer"
  * - 세로 스크롤은 목록이, 가로 끌기는 확대 이동이 맡아 서로 부딪히지 않는다.
  * - 다음 화가 있으면 맨 아래에 전환 푸터를 붙인다. 맨 아래에 머물면 [AutoNextChapter.DWELL_MILLIS] 뒤,
  *   푸터를 탭하거나 한 번 더 당기면 곧바로 [onNextChapter]를 부른다(화당 1회).
+ * - 복원 직후(이미 본 화를 다시 열었거나 한 화면에 다 들어오는 짧은 화)에는 사용자가 실제로
+ *   스크롤·탭·드래그하기 전까지 자동 넘김이 발동하지 않는다 — 손을 대기 전에 화가 저절로 넘어가지 않게.
+ * - 마지막 화에서는 같은 동작(푸터 탭·한 번 더 당김)에 [onLastChapter]로 "마지막 화" 안내만 한다.
  */
 @Composable
 fun WebtoonReader(
@@ -90,7 +93,8 @@ fun WebtoonReader(
     nextChapterLabel: String = "",
     nextChapterTapLabel: String = "",
     nextChapterLoadingLabel: String = "",
-    onNextChapter: () -> Unit = {}
+    onNextChapter: () -> Unit = {},
+    onLastChapter: () -> Unit = {}
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
@@ -98,16 +102,20 @@ fun WebtoonReader(
     // 화당 한 번만 다음 화를 연다. 새 화가 열리면(chapter.url 변경) 다시 열린다.
     var fired by remember(chapter.url) { mutableStateOf(false) }
 
+    // 이 화에 들어온 뒤 사용자가 실제로 스크롤·탭·드래그를 했는지(복원 직후 자동 넘김 가드).
+    var userInteracted by remember(chapter.url) { mutableStateOf(false) }
+
     val footer = AutoNextChapter.footerVisible(chapter.hasNext)
     val itemCount = chapter.images.size + if (footer) 1 else 0
 
     // 맨 아래(마지막 항목까지)에 머무는 상태.
-    val holdingAtEnd by remember(chapter.url, itemCount, restored) {
+    val holdingAtEnd by remember(chapter.url, itemCount, restored, userInteracted) {
         derivedStateOf {
             AutoNextChapter.isHoldingAtEnd(
                 restored = restored,
                 canScrollForward = listState.canScrollForward,
-                lastItemVisible = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= itemCount - 1
+                lastItemVisible = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= itemCount - 1,
+                userInteracted = userInteracted
             )
         }
     }
@@ -116,9 +124,15 @@ fun WebtoonReader(
         chapter.images.isNotEmpty() &&
             AutoNextChapter.canOpenNext(chapter.hasNext, fired, nextChapterLoading)
 
-    // 저절로 부를 때는 화당 한 번, 푸터를 직접 탭했을 때는 실패 뒤에도 다시 시도할 수 있게 한다.
+    // 저절로 부를 때는 화당 한 번, 직접 누르거나 당겼을 때는 실패 뒤에도 다시 시도할 수 있게 한다.
     fun fire(manual: Boolean = false) {
-        if (chapter.images.isEmpty() || !chapter.hasNext || nextChapterLoading) return
+        if (chapter.images.isEmpty()) return
+        if (!chapter.hasNext) {
+            // 마지막 화: 넘길 곳이 없으니 직접 시도했을 때만 안내한다(가만히 머물러도 잔소리하지 않는다).
+            if (manual) onLastChapter()
+            return
+        }
+        if (nextChapterLoading) return
         if (fired && !manual) return
         fired = true
         onNextChapter()
@@ -131,7 +145,7 @@ fun WebtoonReader(
         fire()
     }
 
-    // 맨 아래에서 한 번 더 아래로 당기면 곧바로 넘긴다.
+    // 맨 아래에서 한 번 더 아래로 당기면 곧바로 넘긴다(마지막 화면 안내만).
     val pullThresholdPx = with(LocalDensity.current) { PullThreshold.toPx() }
     var pullPx by remember(chapter.url) { mutableFloatStateOf(0f) }
     val pullConnection = object : NestedScrollConnection {
@@ -141,6 +155,8 @@ fun WebtoonReader(
             source: NestedScrollSource
         ): Offset {
             if (source != NestedScrollSource.UserInput) return Offset.Zero
+            // 손으로 스크롤했다 — 이제부터는 자동 넘김이 발동해도 된다.
+            userInteracted = true
             if (available.y >= 0f) {
                 pullPx = 0f
                 return Offset.Zero
@@ -148,7 +164,7 @@ fun WebtoonReader(
             pullPx = (pullPx - available.y).coerceAtLeast(0f)
             if (AutoNextChapter.isForwardPull(!listState.canScrollForward, pullPx, pullThresholdPx)) {
                 pullPx = 0f
-                fire()
+                fire(manual = true)
             }
             return Offset.Zero
         }
@@ -158,10 +174,14 @@ fun WebtoonReader(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
-            .pointerInput(Unit) {
+            .pointerInput(chapter.url) {
                 detectTapGestures(
-                    onTap = { onToggleBars() },
+                    onTap = {
+                        userInteracted = true
+                        onToggleBars()
+                    },
                     onDoubleTap = {
+                        userInteracted = true
                         if (scale > 1f) {
                             scale = 1f
                             panX = 0f
@@ -172,12 +192,14 @@ fun WebtoonReader(
                     }
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(chapter.url) {
                 val area = Size(size.width.toFloat(), size.height.toFloat())
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     while (true) {
                         val event = awaitPointerEvent()
+                        // 손가락이 실제로 움직였을 때만 "사용자가 손을 댔다"로 본다(누르고만 있어도 짧은 화가 넘어가지 않게).
+                        if (event.changes.any { it.positionChanged() }) userInteracted = true
                         if (event.changes.count { it.pressed } > 1) {
                             val zoomChange = event.calculateZoom()
                             if (zoomChange != 1f) {
@@ -198,8 +220,9 @@ fun WebtoonReader(
                     }
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(chapter.url) {
                 detectHorizontalDragGestures { change, dragAmount ->
+                    userInteracted = true
                     if (scale > 1f) {
                         val width = size.width.toFloat()
                         panX = (panX + dragAmount).coerceIn(minPanX(scale, width), 0f)

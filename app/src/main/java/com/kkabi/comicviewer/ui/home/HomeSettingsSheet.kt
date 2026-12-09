@@ -180,6 +180,13 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 checked = vm.settings.hideSmallImages,
                 onCheckedChange = vm::setHideSmallImages
             )
+            // 다 본 저장 회차를 기기에서 지워 공간을 비우는 스위치(기본 켜짐).
+            ToggleRow(
+                title = strings.autoDelete,
+                hint = strings.autoDeleteHint,
+                checked = vm.autoDeleteOn,
+                onCheckedChange = vm::setAutoDeleteChapters
+            )
 
             Text(
                 text = strings.settingsHint,

@@ -46,6 +46,48 @@ class AutoNextChapterTest {
     }
 
     @Test
+    fun `복원 직후에는 사용자가 손을 대기 전까지 자동 넘김이 발동하지 않는다`() {
+        // 짧은 화(한 화면에 다 들어오는 화)나 이미 본 화를 다시 열면 처음부터 맨 아래다.
+        // 그때도 아직 손대지 않았으면 900ms 자동 넘김을 발동하지 않는다.
+        assertFalse(
+            AutoNextChapter.isHoldingAtEnd(
+                restored = true,
+                canScrollForward = false,
+                lastItemVisible = true,
+                userInteracted = false
+            )
+        )
+        // 사용자가 스크롤·탭·드래그를 하면 그때부터 맨 아래인지 판단한다.
+        assertTrue(
+            AutoNextChapter.isHoldingAtEnd(
+                restored = true,
+                canScrollForward = false,
+                lastItemVisible = true,
+                userInteracted = true
+            )
+        )
+        // 복원이 끝나지 않았으면 손을 대도 넘기지 않는다.
+        assertFalse(
+            AutoNextChapter.isHoldingAtEnd(
+                restored = false,
+                canScrollForward = false,
+                lastItemVisible = true,
+                userInteracted = true
+            )
+        )
+    }
+
+    @Test
+    fun `마지막 화에서는 넘길 곳이 없으니 가만히 머물러도 안내하지 않는다`() {
+        // 자동 넘김은 다음 화가 있을 때만 발동한다(마지막 화 안내는 직접 탭·당김에서만).
+        assertFalse(AutoNextChapter.canOpenNext(hasNext = false, alreadyOpened = false, loading = false))
+        assertEquals(
+            AutoNextChapter.TapAction.ANNOUNCE_LAST,
+            AutoNextChapter.tapAction(target = 5, pageCount = 5, hasNext = false)
+        )
+    }
+
+    @Test
     fun `맨 아래에 머무는 시간은 900ms다`() {
         assertEquals(900L, AutoNextChapter.DWELL_MILLIS)
     }

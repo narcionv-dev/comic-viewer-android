@@ -18,7 +18,11 @@ data class ParsedPage(
     val title: String,
     val images: List<String>,
     val prevUrl: String?,
-    val nextUrl: String?
+    val nextUrl: String?,
+    /** 페이지에서 찾은 작품명. 찾지 못하면 null(그때는 [SeriesInfo]가 제목·주소로 짐작한다). */
+    val seriesTitle: String? = null,
+    /** 작품을 구분하는 키(보통 작품 목록 주소에서 만든다). 찾지 못하면 null. */
+    val seriesKey: String? = null
 )
 
 /**
@@ -113,7 +117,9 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
                 url = finalUrl,
                 prevUrl = parsed.prevUrl,
                 nextUrl = parsed.nextUrl,
-                images = parsed.images.map { ComicImage(it, finalUrl) }
+                images = parsed.images.map { ComicImage(it, finalUrl) },
+                seriesTitle = parsed.seriesTitle,
+                seriesKey = parsed.seriesKey
             )
         }
     }
@@ -171,6 +177,17 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
 
         private val PREV_LABELS = setOf("이전화", "이전 화", "이전", "prev", "previous")
         private val NEXT_LABELS = setOf("다음화", "다음 화", "다음", "next")
+
+        /** 작품명이 들어 있는 메타 태그(이름). 사이트마다 조금씩 달라 몇 개를 함께 본다. */
+        private val SERIES_META = listOf("og:novel:book_name", "og:novel:series_name", "book_name", "series_name")
+
+        /** 작품 목록·시리즈 주소의 첫 조각. */
+        private val SERIES_LIST_SEGMENTS = setOf("list", "series", "book", "books", "title", "toon", "webtoon", "category")
+
+        /** 작품명이 아니라 "목록으로" 같은 안내 글자인 링크. */
+        private val GENERIC_LINK_LABELS = setOf(
+            "목록", "리스트", "list", "more", "더보기", "홈", "home", "전체", "all", "이전화", "다음화", "prev", "next"
+        )
 
         /**
          * 만화 사이트는 느릴 때가 있어 넉넉히 잡되, 한 번의 호출이 영영 끝나지 않게 [callTimeout]으로 상한을 둔다.
@@ -306,13 +323,76 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
                 }
             }
 
+            val series = findSeries(doc, finalUrl, title)
+
             return ParsedPage(
                 title = title.take(80),
                 images = candidates,
                 prevUrl = prevUrl,
-                nextUrl = nextUrl
+                nextUrl = nextUrl,
+                seriesTitle = series.title,
+                seriesKey = series.key
             )
         }
+
+        /**
+         * 이 화가 속한 작품을 페이지에서 찾는다.
+         *
+         * 1. 작품 정보 메타 태그(`og:novel:book_name` 등)
+         * 2. 작품 목록으로 돌아가는 링크(작품명이 링크 글자에 있는 경우가 많다)
+         *
+         * 둘 다 없으면 (null, null)이고, 저장할 때 [SeriesInfo]가 제목·주소로 짐작한다.
+         */
+        private fun findSeries(doc: org.jsoup.nodes.Document, finalUrl: String, chapterTitle: String): SeriesOnPage {
+            for (name in SERIES_META) {
+                val content = doc.select("meta").firstOrNull {
+                    it.attr("property").equals(name, true) || it.attr("name").equals(name, true)
+                }?.attr("content")?.replace(WHITESPACE, " ")?.trim()
+                if (!content.isNullOrBlank()) {
+                    val listUrl = listUrlOf(doc, finalUrl) ?: finalUrl
+                    return SeriesOnPage(content.take(80), SeriesInfo.keyFromUrl(listUrl))
+                }
+            }
+
+            var key: String? = null
+            for (a in doc.select("a[href]")) {
+                val href = a.attr("href")
+                if (href.isBlank() || href.startsWith("javascript:", true) || href.startsWith("#")) continue
+                val abs = absoluteUrl(finalUrl, href) ?: continue
+                if (!looksLikeSeriesList(abs)) continue
+                val text = a.text().replace(WHITESPACE, " ").trim()
+                if (key == null) key = SeriesInfo.keyFromUrl(abs)
+                if (text.length in 2..60 && text.lowercase() !in GENERIC_LINK_LABELS && text != chapterTitle.trim()) {
+                    return SeriesOnPage(text, SeriesInfo.keyFromUrl(abs))
+                }
+            }
+            return SeriesOnPage(null, key)
+        }
+
+        /** 작품 목록·시리즈 주소처럼 생겼는지. `/list/12`, `/series/abc`, `/detail/1234`, `/book/7` 같은 주소. */
+        private fun looksLikeSeriesList(url: String): Boolean {
+            val parsed = url.toHttpUrlOrNull() ?: return false
+            val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+            if (segments.isEmpty()) return false
+            val head = segments.first().substringBefore('.').lowercase()
+            if (head in SERIES_LIST_SEGMENTS) return true
+            // `/detail/{작품번호}`(회차 번호가 붙지 않은 주소)도 작품 목록이다.
+            return head == "detail" && segments.size == 2 && segments[1].all { it.isDigit() }
+        }
+
+        /** 페이지에서 찾은 작품 목록 주소. 없으면 null. */
+        private fun listUrlOf(doc: org.jsoup.nodes.Document, finalUrl: String): String? {
+            for (a in doc.select("a[href]")) {
+                val href = a.attr("href")
+                if (href.isBlank() || href.startsWith("javascript:", true) || href.startsWith("#")) continue
+                val abs = absoluteUrl(finalUrl, href) ?: continue
+                if (looksLikeSeriesList(abs)) return abs
+            }
+            return null
+        }
+
+        /** [findSeries]의 결과. */
+        private data class SeriesOnPage(val title: String?, val key: String?)
 
         private fun scriptUrlList(html: String): String? = URLS_RE.find(html)?.groupValues?.get(1)
 

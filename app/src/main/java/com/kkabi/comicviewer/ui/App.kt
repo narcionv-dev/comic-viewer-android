@@ -12,6 +12,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kkabi.comicviewer.ui.browser.BrowserState
+import com.kkabi.comicviewer.ui.browser.createBrowserState
 import com.kkabi.comicviewer.ui.home.HomeScreen
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.stringsFor
@@ -64,7 +67,24 @@ fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
             }
 
             var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-            BackHandler(enabled = screen == Screen.READER) { screen = Screen.HOME }
+
+            // 브라우저 탭의 WebView는 홈보다 오래 살아 있어야(뷰어를 읽다 돌아와도) 페이지가 남는다.
+            val browser: BrowserState = remember(context) { createBrowserState(context) }
+            DisposableEffect(browser) {
+                onDispose { browser.destroy() }
+            }
+
+            // 뷰어를 닫는다. 다 본 저장 회차는 이때 정리되고, 지운 화가 있으면 한 번만 알린다.
+            val leaveReader: () -> Unit = {
+                vm.leaveReader { purged ->
+                    screen = Screen.HOME
+                    when {
+                        purged.size == 1 -> notify(strings.purgedOne)
+                        purged.size > 1 -> notify(strings.purgedMany.format(purged.size))
+                    }
+                }
+            }
+            BackHandler(enabled = screen == Screen.READER) { leaveReader() }
 
             Box(
                 modifier = Modifier
@@ -74,13 +94,14 @@ fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
                 when (screen) {
                     Screen.HOME -> HomeScreen(
                         vm = vm,
+                        browser = browser,
                         onOpenReader = { screen = Screen.READER },
                         notify = notify
                     )
 
                     Screen.READER -> ReaderScreen(
                         vm = vm,
-                        onBack = { screen = Screen.HOME },
+                        onBack = leaveReader,
                         notify = notify
                     )
                 }

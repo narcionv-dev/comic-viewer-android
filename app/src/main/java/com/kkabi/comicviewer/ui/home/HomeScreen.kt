@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -35,8 +36,11 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,11 +49,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,6 +69,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -71,7 +79,11 @@ import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.DownloadedChapterSummary
 import com.kkabi.comicviewer.core.FavoritesStore
 import com.kkabi.comicviewer.core.ReaderPositionStore
+import com.kkabi.comicviewer.core.SeriesFolder
+import com.kkabi.comicviewer.core.SeriesFolders
 import com.kkabi.comicviewer.ui.ReaderViewModel
+import com.kkabi.comicviewer.ui.browser.BrowserState
+import com.kkabi.comicviewer.ui.browser.BrowserTab
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.EmptyState
 import com.kkabi.comicviewer.ui.components.InfoPill
@@ -101,6 +113,7 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeScreen(
     vm: ReaderViewModel,
+    browser: BrowserState,
     onOpenReader: () -> Unit,
     notify: (String) -> Unit
 ) {
@@ -112,15 +125,27 @@ fun HomeScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var pendingOpen by remember { mutableStateOf(false) }
+    // 브라우저 탭의 "뷰어로 열기"로 연 경우에만 실패 문구를 브라우저 안에 보여 준다.
+    var pendingFromBrowser by remember { mutableStateOf(false) }
+    var browserNotice by remember { mutableStateOf<String?>(null) }
 
     // 오프라인으로 저장한 화 목록(코어 저장소의 StateFlow).
     val downloads by vm.downloadedChapters.collectAsState()
 
     // 주소를 열어 화가 도착하면 그때 뷰어로 넘어간다(로딩·오류는 홈에서 보여 준다).
-    LaunchedEffect(pendingOpen, state.loading, state.chapter?.url) {
-        if (pendingOpen && !state.loading && state.chapter != null) {
+    LaunchedEffect(pendingOpen, state.loading, state.error, state.chapter?.url) {
+        if (!pendingOpen || state.loading) return@LaunchedEffect
+        if (state.error == null && state.chapter != null) {
             pendingOpen = false
+            pendingFromBrowser = false
+            browserNotice = null
             onOpenReader()
+        } else if (state.error != null && pendingFromBrowser) {
+            // 브라우저에서 넘긴 페이지를 추출하지 못했다 — 뷰어로 가지 않고 브라우저에 머문다.
+            pendingOpen = false
+            pendingFromBrowser = false
+            browserNotice = strings.browserCannotOpen
+            vm.clearError()
         }
     }
 
@@ -129,8 +154,16 @@ fun HomeScreen(
             notify(strings.openEmpty)
         } else {
             pendingOpen = true
+            pendingFromBrowser = false
             vm.load(url)
         }
+    }
+
+    val openFromBrowser: (String) -> Unit = { url ->
+        pendingOpen = true
+        pendingFromBrowser = true
+        browserNotice = null
+        vm.load(url)
     }
 
     val paste: () -> Unit = {
@@ -192,7 +225,13 @@ fun HomeScreen(
 
             Spacer(Modifier.height(16.dp))
             PillTabRow(
-                labels = listOf(strings.tabRecent, strings.tabFavorites, strings.tabLibrary, strings.tabOffline),
+                labels = listOf(
+                    strings.tabRecent,
+                    strings.tabFavorites,
+                    strings.tabLibrary,
+                    strings.tabOffline,
+                    strings.tabBrowser
+                ),
                 selectedIndex = tab,
                 onSelect = { tab = it },
                 counts = listOf(vm.recent.size, vm.favorites.size, vm.library.size, downloads.size),
@@ -238,13 +277,24 @@ fun HomeScreen(
                             }
                         )
 
-                        else -> OfflineList(
+                        3 -> OfflineFolderList(
                             items = downloads,
                             onOpen = open,
-                            onDelete = { summary ->
+                            onDeleteChapter = { summary ->
                                 vm.deleteDownload(summary.url)
                                 notify(strings.downloadRemoved)
+                            },
+                            onDeleteFolder = { folder ->
+                                vm.deleteDownloadFolder(folder.chapters.map { it.url })
+                                notify(strings.folderDeleted.format(folder.chapterCount))
                             }
+                        )
+
+                        else -> BrowserTab(
+                            state = browser,
+                            strings = strings,
+                            notice = browserNotice,
+                            onOpenInReader = openFromBrowser
                         )
                     }
                 }
@@ -713,14 +763,18 @@ private fun LibraryList(
 }
 
 /**
- * 저장된 화(오프라인 보관함) 목록. 제목·장수·용량·저장 시각을 보여 주고,
- * 탭하면 그 화를 저장본에서 바로 열고(오프라인 우선), ✕는 받아 둔 이미지를 지운다.
+ * 저장된 화(오프라인 보관함) 목록을 **작품별 폴더**로 보여 준다.
+ *
+ * 작품 한 칸은 작품명·저장한 화 수·총 용량을 보여 주고, 누르면 화 목록이 펼쳐진다.
+ * 펼친 안에서는 회차를 열거나 지울 수 있고, 맨 아래에서 폴더 전체를 지울 수 있다.
+ * 폴더 묶기는 코어의 [SeriesFolders]가 정한다(작품 정보가 없는 예전 저장본도 제목·주소로 묶인다).
  */
 @Composable
-private fun OfflineList(
+private fun OfflineFolderList(
     items: List<DownloadedChapterSummary>,
     onOpen: (String) -> Unit,
-    onDelete: (DownloadedChapterSummary) -> Unit
+    onDeleteChapter: (DownloadedChapterSummary) -> Unit,
+    onDeleteFolder: (SeriesFolder) -> Unit
 ) {
     val strings = LocalStrings.current
     if (items.isEmpty()) {
@@ -731,27 +785,186 @@ private fun OfflineList(
         )
         return
     }
+
+    val folders = remember(items) { SeriesFolders.group(items) }
+    // 처음에는 모두 접어 두고, 폴더가 하나뿐이면 펼쳐 둔다(한 편만 보고 있을 때 바로 보이게).
+    val expanded = remember(folders.size) {
+        mutableStateMapOf<String, Boolean>().apply {
+            if (folders.size == 1) folders.firstOrNull()?.let { put(it.key, true) }
+        }
+    }
+    var pendingDelete by remember { mutableStateOf<SeriesFolder?>(null) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        items(items = items, key = { it.url }) { item ->
-            val parts = listOf(
-                strings.chapterPages.format(item.pageCount),
-                formatBytes(item.totalBytes),
-                relativeTime(item.savedAtMillis, strings)
-            )
-            ChapterCard(
-                title = item.title.ifBlank { hostOf(item.url).ifBlank { item.url } },
-                subtitle = parts.joinToString(" · "),
-                seed = item.url,
-                fraction = null,
-                badgeText = strings.offlineBadge,
-                onOpen = { onOpen(item.url) },
-                onRemove = { onDelete(item) }
-            )
+        folders.forEach { folder ->
+            val isOpen = expanded[folder.key] == true
+            item(key = "folder:${folder.key}") {
+                FolderCard(
+                    folder = folder,
+                    expanded = isOpen,
+                    onToggle = { expanded[folder.key] = !isOpen }
+                )
+            }
+            if (isOpen) {
+                items(items = folder.chapters, key = { "chapter:${it.url}" }) { chapter ->
+                    val parts = listOf(
+                        strings.chapterPages.format(chapter.pageCount),
+                        formatBytes(chapter.totalBytes),
+                        relativeTime(chapter.savedAtMillis, strings)
+                    )
+                    ChapterCard(
+                        title = chapter.title.ifBlank { hostOf(chapter.url).ifBlank { chapter.url } },
+                        subtitle = parts.joinToString(" · "),
+                        seed = chapter.url,
+                        fraction = null,
+                        badgeText = strings.offlineBadge,
+                        onOpen = { onOpen(chapter.url) },
+                        onRemove = { onDeleteChapter(chapter) },
+                        modifier = Modifier.padding(start = 12.dp)
+                    )
+                }
+                item(key = "folder-delete:${folder.key}") {
+                    FolderDeleteRow(onClick = { pendingDelete = folder })
+                }
+            }
         }
+    }
+
+    pendingDelete?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(strings.folderDeleteTitle) },
+            text = {
+                Text(
+                    text = strings.folderDeleteBody + "\n" +
+                        strings.folderTotalSize.format(formatBytes(folder.totalBytes))
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        expanded.remove(folder.key)
+                        onDeleteFolder(folder)
+                    }
+                ) {
+                    Text(strings.downloadDeleteConfirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(strings.close)
+                }
+            }
+        )
+    }
+}
+
+/** 작품 폴더 한 칸. 탭하면 화 목록이 펼쳐지고 접힌다. */
+@Composable
+private fun FolderCard(
+    folder: SeriesFolder,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val strings = LocalStrings.current
+    val shape = RoundedCornerShape(22.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressScale = rememberPressScale(interaction, pressedScale = 0.98f)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .scale(pressScale)
+            .clip(shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onToggle
+            ),
+        shape = shape,
+        color = colors.surfaceContainer,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Thumbnail(seed = folder.key, title = folder.title)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = folder.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = listOf(
+                        strings.folderChapterCount.format(folder.chapterCount),
+                        strings.folderTotalSize.format(formatBytes(folder.totalBytes))
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggle)
+                    .semantics {
+                        contentDescription = if (expanded) strings.folderCollapse else strings.folderExpand
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+/** 펼친 폴더 맨 아래의 "폴더 삭제" 줄. */
+@Composable
+private fun FolderDeleteRow(onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val strings = LocalStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp)
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Close,
+            contentDescription = null,
+            tint = colors.error.copy(alpha = 0.85f),
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = strings.folderDelete,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.error,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
@@ -767,7 +980,8 @@ private fun ChapterCard(
     fraction: Float?,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
-    badgeText: String? = null
+    badgeText: String? = null,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val strings = LocalStrings.current
@@ -775,7 +989,7 @@ private fun ChapterCard(
     val interaction = remember { MutableInteractionSource() }
     val pressScale = rememberPressScale(interaction, pressedScale = 0.978f)
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .scale(pressScale)
             .clip(shape)
