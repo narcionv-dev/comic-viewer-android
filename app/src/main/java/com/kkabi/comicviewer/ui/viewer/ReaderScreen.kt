@@ -161,6 +161,9 @@ fun ReaderScreen(
     var readerError by remember { mutableStateOf<String?>(null) }
     var retryAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    // 다음 화를 여는 중인지(자동 넘김·탭이 겹쳐 부르지 않도록 화당 한 번만 연다).
+    var nextRequested by remember(chapter.url) { mutableStateOf(false) }
+
     // 화 전체 새로고침 값. 올리면 실패한 이미지까지 모든 이미지가 다시 요청된다.
     var refreshNonce by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
 
@@ -243,8 +246,10 @@ fun ReaderScreen(
     }
 
     // 이전화/다음화를 여는 데 실패하면 화면 위 배너 하나로 알린다(같은 문장을 스낵바로 또 띄우지 않는다).
+    // 실패했을 때는 다음 화 요청 표시를 풀어, 푸터·탭으로 다시 시도할 수 있게 한다.
     LaunchedEffect(vm.state.error, chapter.url) {
         val error = vm.state.error ?: return@LaunchedEffect
+        nextRequested = false
         readerError = error.displayText(strings)
         vm.clearError()
     }
@@ -340,6 +345,21 @@ fun ReaderScreen(
         }
     }
 
+    /**
+     * 다음 화를 연다. 마지막 화면 마지막 화라고 알린다.
+     * 화를 여는 중이거나 이 화에서 이미 열었으면 겹쳐 부르지 않는다("맨 아래에 머물러도 한 번만").
+     */
+    fun requestNextChapter() {
+        if (!chapter.hasNext) {
+            notify(strings.lastChapter)
+            return
+        }
+        if (nextRequested || vm.state.loading) return
+        nextRequested = true
+        retryAction = vm::openNext
+        vm.openNext()
+    }
+
     fun changeMode(next: ReaderMode) {
         if (next == mode) return
         imageIndex = currentImageIndex
@@ -394,6 +414,12 @@ fun ReaderScreen(
                         listState = webtoonState,
                         hideSmallImages = vm.settings.hideSmallImages,
                         refreshNonce = refreshNonce,
+                        restored = restored,
+                        nextChapterLoading = vm.state.loading,
+                        nextChapterLabel = strings.autoNextHint,
+                        nextChapterTapLabel = strings.autoNextTap,
+                        nextChapterLoadingLabel = strings.autoNextLoading,
+                        onNextChapter = ::requestNextChapter,
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize
                     )
@@ -406,6 +432,10 @@ fun ReaderScreen(
                         hideSmallImages = vm.settings.hideSmallImages,
                         reversed = order == HalfOrder.RL,
                         refreshNonce = refreshNonce,
+                        hasNextChapter = chapter.hasNext,
+                        nextChapterLoading = vm.state.loading,
+                        onNextChapter = ::requestNextChapter,
+                        onLastPage = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize
                     )
@@ -445,9 +475,11 @@ fun ReaderScreen(
                 )
                 QuickPageOrb(
                     icon = Icons.Filled.KeyboardArrowRight,
-                    contentDescription = strings.nextPage,
-                    enabled = currentPage < pageCount - 1,
-                    onClick = { seekTo(currentPage + 1) }
+                    contentDescription = if (currentPage < pageCount - 1) strings.nextPage else strings.nextChapter,
+                    enabled = currentPage < pageCount - 1 || chapter.hasNext,
+                    onClick = {
+                        if (currentPage < pageCount - 1) seekTo(currentPage + 1) else requestNextChapter()
+                    }
                 )
             }
         }
@@ -555,7 +587,7 @@ fun ReaderScreen(
                 },
                 onNextChapter = {
                     retryAction = vm::openNext
-                    vm.openNext()
+                    requestNextChapter()
                 }
             )
         }
