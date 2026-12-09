@@ -59,9 +59,21 @@ object AutoNextChapter {
     }
 
     /**
+     * 탭 넘김 방향을 뒤집을지.
+     *
+     * 반반 보기([ReaderMode.SPLIT])는 반쪽 페이지가 이미 읽는 순서대로 늘어서 있다([HalfOrder.RL]이면
+     * 오른쪽 반쪽 → 왼쪽 반쪽). 그래서 좌우 탭까지 뒤집으면 넘김이 거꾸로 느껴지므로 반반 보기에서는
+     * 뒤집지 않고 한국 만화와 같이 오른쪽 탭=다음, 왼쪽 탭=이전으로 둔다.
+     * 2장 보기([ReaderMode.DOUBLE])·1장 보기([ReaderMode.SINGLE])는 [reversed]를 그대로 따른다.
+     */
+    fun tapReversed(mode: ReaderMode, reversed: Boolean): Boolean =
+        if (mode == ReaderMode.SPLIT) false else reversed
+
+    /**
      * 탭한 자리가 이전(-1)/다음(+1)/가운데(null) 중 어디인지.
      *
-     * 일본 만화 방향([reversed])이면 다음이 왼쪽이다.
+     * 일본 만화 방향([reversed])이면 다음이 왼쪽이다. 반반 보기에서 무엇을 넘길지는
+     * [tapReversed]로 먼저 정한다.
      */
     fun tapTarget(x: Float, page: Int, third: Float, reversed: Boolean): Int? = when {
         x < third -> if (reversed) page + 1 else page - 1

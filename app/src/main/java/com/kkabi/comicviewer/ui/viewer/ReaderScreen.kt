@@ -526,7 +526,7 @@ fun ReaderScreen(
         if (mode != ReaderMode.WEBTOON) {
             TapZoneGuide(
                 visible = guideVisible,
-                reversed = order == HalfOrder.RL,
+                reversed = AutoNextChapter.tapReversed(mode, order == HalfOrder.RL),
                 strings = strings,
                 onDismiss = { guideVisible = false }
             )
@@ -1265,6 +1265,7 @@ private fun ChapterStep(
 /**
  * 좌·중앙·우 탭 존 안내. 화면을 한 번 탭하면(또는 잠시 뒤) 스스로 사라진다.
  * 일본 만화(우→좌)로 읽는 중이면 좌우 화살표 방향을 바꿔 보여 준다.
+ * 반반 보기는 반쪽 순서가 읽는 순서를 이미 정하므로 뒤집지 않는다([AutoNextChapter.tapReversed]).
  */
 @Composable
 private fun TapZoneGuide(
