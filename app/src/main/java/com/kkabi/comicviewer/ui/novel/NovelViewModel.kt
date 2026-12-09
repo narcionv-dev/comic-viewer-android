@@ -166,13 +166,20 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** SAF로 고른 [uri]에 본문을 쓴다. */
-    fun writeExport(uri: Uri, plan: NovelExportPlan, onDone: (Boolean) -> Unit = {}) {
+    /**
+     * SAF로 고른 [uri]에 본문을 쓴다.
+     *
+     * 쓰지 못하면 core가 준 한국어 문장을 [NovelExportResult.Failed]에 담아 [onDone]으로 돌려준다
+     * (문장이 없는 예외만 `message = null`).
+     */
+    fun writeExport(uri: Uri, plan: NovelExportPlan, onDone: (NovelExportResult) -> Unit = {}) {
         viewModelScope.launch {
-            val ok = runCatching {
+            val error = runCatching {
                 withContext(Dispatchers.IO) { service.writeText(uri, plan.text) }
-            }.isSuccess
-            onDone(ok)
+            }.exceptionOrNull()
+            onDone(
+                if (error == null) NovelExportResult.Done else NovelExportResult.Failed(error.message)
+            )
         }
     }
 

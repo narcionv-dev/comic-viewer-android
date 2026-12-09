@@ -276,42 +276,72 @@ private fun OpenButton(
     }
 }
 
-/** 홈 위쪽의 오류 한 줄. [retryLabel]을 누르면 [onRetry]. */
+/**
+ * 홈 위쪽의 오류 한 줄. [retryLabel]을 누르면 [onRetry].
+ *
+ * [secondaryLabel]과 [onSecondary]를 주면 그 아래에 다른 길(예: 「브라우저로 열기」)을 하나 더 둔다.
+ * 자동 추출이 안 되는 사이트에서 안내만 남아 막다른 길이 되지 않게 한다.
+ */
 @Composable
-fun ErrorLine(message: String, onRetry: () -> Unit, retryLabel: String, modifier: Modifier = Modifier) {
+fun ErrorLine(
+    message: String,
+    onRetry: () -> Unit,
+    retryLabel: String,
+    modifier: Modifier = Modifier,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = colors.errorContainer.copy(alpha = 0.35f)
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
         ) {
-            Text(
-                text = message,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.error,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = retryLabel,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = message,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.error,
-                    fontWeight = FontWeight.Bold
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = retryLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (secondaryLabel != null && onSecondary != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .heightIn(min = 40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSecondary)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = secondaryLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.error
+                    )
+                }
             }
         }
     }

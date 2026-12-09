@@ -108,8 +108,15 @@ fun NovelHome(
         val plan = pendingExport
         pendingExport = null
         if (uri == null || plan == null) return@rememberLauncherForActivityResult
-        vm.writeExport(uri, plan) { ok ->
-            notify(if (ok) strings.novelExportDone.format(plan.fileName) else strings.novelExportFailed)
+        vm.writeExport(uri, plan) { result ->
+            notify(
+                when (result) {
+                    NovelExportResult.Done -> strings.novelExportDone.format(plan.fileName)
+                    // core(TxtExporter)가 준 문장을 그대로 쓴다. 비었을 때만 기본 문구.
+                    is NovelExportResult.Failed ->
+                        novelExportErrorText(result.message, strings.novelExportFailed)
+                }
+            )
         }
     }
 
@@ -168,10 +175,20 @@ fun NovelHome(
 
         vm.state.error?.let { error ->
             Spacer(Modifier.height(10.dp))
+            // 자동 추출이 안 되는 사이트(예: SCRIPT_ONLY_MESSAGE)에서 막다른 길이 되지 않게,
+            // 같은 주소를 작은 브라우저 탭으로 바로 열어 볼 수 있게 한다.
+            val failedUrl = vm.state.urlInput.trim()
+            val openInBrowser: () -> Unit = {
+                vm.clearError()
+                browser.open(failedUrl, strings)
+                tab = 2
+            }
             ErrorLine(
                 message = error.displayText(strings),
                 onRetry = { onOpenNovel(vm.state.urlInput) },
-                retryLabel = strings.retry
+                retryLabel = strings.retry,
+                secondaryLabel = if (failedUrl.isEmpty()) null else strings.novelOpenInBrowser,
+                onSecondary = if (failedUrl.isEmpty()) null else openInBrowser
             )
         }
 
@@ -207,19 +224,12 @@ fun NovelHome(
                         onOpen = onOpenNovel,
                         onExport = startExport,
                         onBatch = { series, count ->
-                            val from = series.chapters.firstOrNull()
+                            // 폴더의 마지막 저장 화부터 이어 받는다(첫 화부터면 이미 저장된 화만 훑고 끝난다).
+                            val from = novelBatchStart(series)
                             if (from == null) {
-                                notify(strings.novelExportEmpty)
+                                notify(strings.emptyNovelSavedTitle)
                             } else {
-                                vm.saveBatch(
-                                    NovelChapterView(
-                                        title = from.title,
-                                        url = from.url,
-                                        seriesTitle = series.title,
-                                        seriesKey = series.key
-                                    ),
-                                    count
-                                )
+                                vm.saveBatch(from, count)
                             }
                         },
                         onDeleteChapter = { series, chapter ->
@@ -477,8 +487,9 @@ private fun NovelSeriesCard(
                 Text(
                     text = listOf(
                         strings.novelSeriesChapters.format(series.chapterCount),
-                        strings.novelChapterChars.format(NovelExport.charCountText(series.charCount))
-                    ).joinToString(" · "),
+                        strings.novelChapterChars.format(NovelExport.charCountText(series.charCount)),
+                        if (series.lastSavedAt > 0L) relativeTime(series.lastSavedAt, strings) else ""
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,

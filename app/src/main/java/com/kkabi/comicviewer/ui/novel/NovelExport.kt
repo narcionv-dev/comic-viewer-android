@@ -22,6 +22,29 @@ data class NovelExportPlan(
     val charCount: Int get() = text.trimEnd().length
 }
 
+/**
+ * `.txt` 쓰기 한 번의 결과.
+ *
+ * 실패했을 때 core(`TxtExporter`)가 던진 `TxtExportException.message`는 사용자에게 그대로 보여 줄 수 있는
+ * 문장이다. 그래서 `Boolean`으로 줄이지 않고 그 문장을 [Failed.message]에 담아 화면에 전달한다.
+ */
+sealed interface NovelExportResult {
+
+    /** 파일에 다 썼다. */
+    data object Done : NovelExportResult
+
+    /** 쓰지 못했다. [message]가 비었으면 화면이 기본 문구를 쓴다. */
+    data class Failed(val message: String?) : NovelExportResult
+}
+
+/**
+ * 내보내기 실패를 화면에 보여 줄 문장으로 바꾼다.
+ *
+ * core가 준 문장을 다듬지 않고 그대로 쓰고, 비었을 때만 [fallback](기본 문구)을 쓴다.
+ */
+fun novelExportErrorText(message: String?, fallback: String): String =
+    message?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+
 object NovelExport {
 
     const val EXTENSION = ".txt"

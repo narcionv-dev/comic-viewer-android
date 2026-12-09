@@ -107,6 +107,43 @@ class NovelBatchModelTest {
     }
 
     @Test
+    fun `묶음 저장은 폴더의 마지막 화부터 이어 받는다`() {
+        val series = NovelSeriesView(
+            key = "series-key",
+            title = "원피스",
+            chapters = listOf(
+                summary("1화", "https://x.test/1"),
+                summary("2화", "https://x.test/2"),
+                summary("3화", "https://x.test/3")
+            ),
+            lastSavedAt = 1_000L
+        )
+
+        val start = novelBatchStart(series)
+        // 첫 화가 아니라 마지막(가장 나중) 화부터 시작해야 새 화를 받는다.
+        assertEquals("https://x.test/3", start?.url)
+        assertEquals("3화", start?.title)
+        // 작품 정보는 폴더에서 그대로 넘겨 저장 폴더가 갈라지지 않게 한다.
+        assertEquals("원피스", start?.seriesTitle)
+        assertEquals("series-key", start?.seriesKey)
+        // 넘기는 화에는 본문이 없다(저장본·사이트에서 채운다).
+        assertEquals(emptyList<String>(), start?.paragraphs)
+        assertFalse(start?.hasNext ?: true)
+        assertFalse(start?.hasPrev ?: true)
+    }
+
+    @Test
+    fun `한 화만 있으면 그 화부터 시작한다`() {
+        val series = NovelSeriesView(key = "k", title = "작품", chapters = listOf(summary("12화", "https://x.test/12")))
+        assertEquals("https://x.test/12", novelBatchStart(series)?.url)
+    }
+
+    @Test
+    fun `저장된 화가 없으면 시작점도 없다`() {
+        assertNull(novelBatchStart(NovelSeriesView(key = "k", title = "작품")))
+    }
+
+    @Test
     fun `소설 오류는 화면 문장으로 바뀐다`() {
         assertEquals(strings.novelNeedCore, NovelError.NotReady.displayText(strings))
         assertEquals(strings.openFailed, NovelError.OpenFailed.displayText(strings))
@@ -134,5 +171,13 @@ class NovelBatchModelTest {
         assertEquals(KoreanStrings.novelOpen, EnglishStrings.novelOpen)
         assertEquals(KoreanStrings.novelNeedCore, ChineseStrings.novelNeedCore)
         assertEquals(KoreanStrings.browserOpenInNovel, EnglishStrings.browserOpenInNovel)
+        assertEquals(KoreanStrings.novelOpenInBrowser, ChineseStrings.novelOpenInBrowser)
     }
+
+    private fun summary(title: String, url: String) = NovelChapterSummary(
+        title = title,
+        url = url,
+        charCount = 1_000,
+        savedAt = 1_000L
+    )
 }

@@ -4,6 +4,24 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.viewer.BatchSaveView
 
 /**
+ * 작품 폴더에서 묶음 저장(5·10화)을 시작할 화.
+ *
+ * 폴더의 회차 목록([NovelSeriesView.chapters])은 회차 순서(앞 화부터)라서 **마지막 화**가 가장 나중에
+ * 저장한 화다. 첫 화부터 시작하면 이미 저장된 화만 훑고 끝나므로, 마지막 화에서 이어받아 새 화를 받는다.
+ * 넘기는 화에 본문은 없다(본문은 [NovelService] 구현이 저장본·사이트에서 채운다).
+ * 화가 없으면 null(폴더는 화가 있어야 만들어지므로 실제로는 오지 않는다).
+ */
+fun novelBatchStart(series: NovelSeriesView): NovelChapterView? {
+    val last = series.chapters.lastOrNull() ?: return null
+    return NovelChapterView(
+        title = last.title,
+        url = last.url,
+        seriesTitle = series.title,
+        seriesKey = series.key
+    )
+}
+
+/**
  * 소설 묶음 저장 진행 상황([NovelBatchProgress])을 하단 카드 내용([BatchSaveView])으로 바꾼다.
  *
  * 만화 뷰어와 같은 카드([com.kkabi.comicviewer.ui.components.BatchSaveCard])를 쓰므로,
