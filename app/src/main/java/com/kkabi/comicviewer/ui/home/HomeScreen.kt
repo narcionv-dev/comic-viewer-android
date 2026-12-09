@@ -1,6 +1,5 @@
 package com.kkabi.comicviewer.ui.home
 
-import android.net.Uri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -22,31 +21,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,9 +44,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,7 +61,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,10 +73,15 @@ import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
 import com.kkabi.comicviewer.ui.browser.BrowserTab
 import com.kkabi.comicviewer.ui.components.AppGlyphs
+import com.kkabi.comicviewer.ui.components.ChapterCard
 import com.kkabi.comicviewer.ui.components.EmptyState
+import com.kkabi.comicviewer.ui.components.ErrorLine
 import com.kkabi.comicviewer.ui.components.InfoPill
 import com.kkabi.comicviewer.ui.components.PillTabRow
-import com.kkabi.comicviewer.ui.components.QuickChip
+import com.kkabi.comicviewer.ui.components.Thumbnail
+import com.kkabi.comicviewer.ui.components.UrlChip
+import com.kkabi.comicviewer.ui.components.UrlOpenCard
+import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
@@ -96,25 +89,31 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.formatBytes
 import com.kkabi.comicviewer.ui.i18n.pageCounter
 import com.kkabi.comicviewer.ui.i18n.relativeTime
+import com.kkabi.comicviewer.ui.novel.NovelHome
+import com.kkabi.comicviewer.ui.novel.NovelViewModel
 import com.kkabi.comicviewer.ui.theme.Amber300
-import com.kkabi.comicviewer.ui.theme.Coral300
 import com.kkabi.comicviewer.ui.theme.Coral400
-import com.kkabi.comicviewer.ui.theme.Coral500
 import com.kkabi.comicviewer.ui.theme.Teal300
-import kotlin.math.roundToInt
+
+/** 홈의 두 구역. 위쪽 세그먼트로 만화와 소설을 오간다(브라우저는 두 구역이 함께 쓴다). */
+enum class HomeSection { COMIC, NOVEL }
 
 /**
- * 보관함(홈). 위에서 만화 주소를 붙여넣어 열고, 아래 알약 탭으로 최근 기록·즐겨찾기·보관함·저장된 화를 오간다.
+ * 보관함(홈).
  *
- * 코어의 [ReaderPositionStore.recent]와 [FavoritesStore.favoritesFlow]·[FavoritesStore.libraryFlow]를
- * 뷰모델이 구독해 둔 값을 그대로 그리기만 하고, "저장됨" 탭은 오프라인 저장소([com.kkabi.comicviewer.core.ChapterDownloadStore])의
- * 목록을 그대로 그린다.
+ * 맨 위의 **만화 / 소설** 세그먼트로 두 구역을 오가고, 구역마다 주소를 넣어 열고 아래 알약 탭으로
+ * 목록을 바꾼다. 브라우저 탭과 그 WebView는 두 구역이 함께 쓴다(보던 페이지가 유지된다).
+ *
+ * 만화 구역은 기존 흐름 그대로다: 최근 기록·즐겨찾기·보관함·저장됨·브라우저.
+ * 소설 구역은 [NovelHome]이 맡는다: 최근 소설·저장된 소설(작품별 폴더)·브라우저.
  */
 @Composable
 fun HomeScreen(
     vm: ReaderViewModel,
+    novel: NovelViewModel,
     browser: BrowserState,
     onOpenReader: () -> Unit,
+    onOpenNovelReader: () -> Unit,
     notify: (String) -> Unit
 ) {
     val strings = LocalStrings.current
@@ -123,6 +122,8 @@ fun HomeScreen(
     val clipboard = LocalClipboardManager.current
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var sectionName by rememberSaveable { mutableStateOf(HomeSection.COMIC.name) }
+    val section = HomeSection.entries.firstOrNull { it.name == sectionName } ?: HomeSection.COMIC
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var pendingOpen by remember { mutableStateOf(false) }
     // 브라우저 탭의 "뷰어로 열기"로 연 경우에만 실패 문구를 브라우저 안에 보여 준다.
@@ -166,6 +167,17 @@ fun HomeScreen(
         vm.load(url)
     }
 
+    // 소설 열기. 브라우저에서 눌러도 소설 구역으로 옮겨 가며 연다(오류 문구도 그 구역에 보인다).
+    val openNovel: (String) -> Unit = { url ->
+        if (url.isBlank()) {
+            notify(strings.openEmpty)
+        } else {
+            sectionName = HomeSection.NOVEL.name
+            novel.onUrlChange(url)
+            novel.open(url) { onOpenNovelReader() }
+        }
+    }
+
     val paste: () -> Unit = {
         val text = clipboard.getText()?.text?.trim().orEmpty()
         if (text.isBlank()) {
@@ -199,127 +211,160 @@ fun HomeScreen(
             Spacer(Modifier.height(10.dp))
             HomeHeader(strings = strings, onOpenSettings = { settingsOpen = true })
 
-            Spacer(Modifier.height(16.dp))
-            OpenCard(
-                url = state.urlInput,
-                loading = state.loading,
-                recent = vm.recent,
-                onUrlChange = vm::onUrlChange,
-                onOpen = { open(state.urlInput) },
-                onPaste = paste,
-                onClear = {
-                    vm.onUrlChange("")
-                    notify(strings.clearInput)
-                },
-                onPickRecent = { url ->
-                    vm.onUrlChange(url)
-                    notify(strings.fillInput)
-                },
-                strings = strings
-            )
-
-            state.error?.let { error ->
-                Spacer(Modifier.height(10.dp))
-                ErrorLine(message = error.displayText(strings), onRetry = { vm.load() }, retryLabel = strings.retry)
-            }
-
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
+            // 만화 / 소설 — 이 홈의 가장 큰 갈림길. 브라우저는 두 구역에 함께 있다.
             PillTabRow(
-                labels = listOf(
-                    strings.tabRecent,
-                    strings.tabFavorites,
-                    strings.tabLibrary,
-                    strings.tabOffline,
-                    strings.tabBrowser
-                ),
-                selectedIndex = tab,
-                onSelect = { tab = it },
-                counts = listOf(vm.recent.size, vm.favorites.size, vm.library.size, downloads.size),
-                compact = true
+                labels = listOf(strings.tabComic, strings.tabNovel),
+                selectedIndex = section.ordinal,
+                onSelect = { index ->
+                    sectionName = HomeSection.entries.getOrElse(index) { HomeSection.COMIC }.name
+                },
+                height = 40.dp
             )
-            Spacer(Modifier.height(10.dp))
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                Crossfade(
-                    targetState = tab,
-                    animationSpec = tween(200),
-                    label = "homeTab"
-                ) { current ->
-                    when (current) {
-                        0 -> RecentList(
-                            items = vm.recent,
-                            onOpen = open,
-                            onRemove = { url ->
-                                vm.forget(url)
-                                notify(strings.removed)
-                            }
-                        )
+            Spacer(Modifier.height(12.dp))
 
-                        1 -> FavoriteList(
-                            items = vm.favorites,
-                            onOpen = open,
-                            onRemove = { url ->
-                                vm.removeFavorite(url)
-                                notify(strings.removed)
-                            }
+            if (section == HomeSection.NOVEL) {
+                NovelHome(
+                    vm = novel,
+                    browser = browser,
+                    browserNotice = browserNotice,
+                    onOpenNovel = openNovel,
+                    onOpenComicFromBrowser = openFromBrowser,
+                    notify = notify,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                UrlOpenCard(
+                    url = state.urlInput,
+                    loading = state.loading,
+                    recent = vm.recent.map {
+                        UrlChip(
+                            label = it.title.ifBlank { hostOf(it.url).ifBlank { it.url } },
+                            url = it.url
                         )
+                    },
+                    onUrlChange = vm::onUrlChange,
+                    onOpen = { open(state.urlInput) },
+                    onPaste = paste,
+                    onClear = {
+                        vm.onUrlChange("")
+                        notify(strings.clearInput)
+                    },
+                    onPickRecent = { url ->
+                        vm.onUrlChange(url)
+                        notify(strings.fillInput)
+                    }
+                )
 
-                        2 -> LibraryList(
-                            items = vm.library,
-                            onOpen = open,
-                            onRemove = { url ->
-                                vm.removeFromLibrary(url)
-                                notify(strings.removed)
-                            }
-                        )
+                state.error?.let { error ->
+                    Spacer(Modifier.height(10.dp))
+                    ErrorLine(
+                        message = error.displayText(strings),
+                        onRetry = { vm.load() },
+                        retryLabel = strings.retry
+                    )
+                }
 
-                        3 -> OfflineFolderList(
-                            items = downloads,
-                            onOpen = open,
-                            onDeleteChapter = { summary ->
-                                vm.deleteDownload(summary.url)
-                                notify(strings.downloadRemoved)
-                            },
-                            onDeleteFolder = { folder ->
-                                vm.deleteDownloadFolder(folder.chapters.map { it.url })
-                                notify(strings.folderDeleted.format(folder.chapterCount))
-                            }
-                        )
+                Spacer(Modifier.height(16.dp))
+                PillTabRow(
+                    labels = listOf(
+                        strings.tabRecent,
+                        strings.tabFavorites,
+                        strings.tabLibrary,
+                        strings.tabOffline,
+                        strings.tabBrowser
+                    ),
+                    selectedIndex = tab,
+                    onSelect = { tab = it },
+                    counts = listOf(vm.recent.size, vm.favorites.size, vm.library.size, downloads.size),
+                    compact = true
+                )
+                Spacer(Modifier.height(10.dp))
 
-                        else -> BrowserTab(
-                            state = browser,
-                            strings = strings,
-                            notice = browserNotice,
-                            onOpenInReader = openFromBrowser
-                        )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    Crossfade(
+                        targetState = tab,
+                        animationSpec = tween(200),
+                        label = "homeTab"
+                    ) { current ->
+                        when (current) {
+                            0 -> RecentList(
+                                items = vm.recent,
+                                onOpen = open,
+                                onRemove = { url ->
+                                    vm.forget(url)
+                                    notify(strings.removed)
+                                }
+                            )
+
+                            1 -> FavoriteList(
+                                items = vm.favorites,
+                                onOpen = open,
+                                onRemove = { url ->
+                                    vm.removeFavorite(url)
+                                    notify(strings.removed)
+                                }
+                            )
+
+                            2 -> LibraryList(
+                                items = vm.library,
+                                onOpen = open,
+                                onRemove = { url ->
+                                    vm.removeFromLibrary(url)
+                                    notify(strings.removed)
+                                }
+                            )
+
+                            3 -> OfflineFolderList(
+                                items = downloads,
+                                onOpen = open,
+                                onDeleteChapter = { summary ->
+                                    vm.deleteDownload(summary.url)
+                                    notify(strings.downloadRemoved)
+                                },
+                                onDeleteFolder = { folder ->
+                                    vm.deleteDownloadFolder(folder.chapters.map { it.url })
+                                    notify(strings.folderDeleted.format(folder.chapterCount))
+                                }
+                            )
+
+                            else -> BrowserTab(
+                                state = browser,
+                                strings = strings,
+                                notice = browserNotice,
+                                onOpenInReader = openFromBrowser,
+                                onOpenInNovel = openNovel
+                            )
+                        }
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.primary.copy(alpha = 0.55f))
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = strings.libraryHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.75f),
-                    textAlign = TextAlign.Center
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary.copy(alpha = 0.55f))
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.libraryHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.75f),
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }
@@ -401,257 +446,6 @@ private fun HomeHeader(strings: UiStrings, onOpenSettings: () -> Unit) {
                 tint = colors.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
-        }
-    }
-}
-
-/**
- * 주소를 넣는 히어로 카드.
- *
- * 붙여넣기·지우기 칩과 최근에 연 주소 칩을 함께 두어, 손가락 두 번이면 다시 읽던 작품으로 돌아간다.
- */
-@Composable
-private fun OpenCard(
-    url: String,
-    loading: Boolean,
-    recent: List<ReaderPositionStore.RecentChapter>,
-    onUrlChange: (String) -> Unit,
-    onOpen: () -> Unit,
-    onPaste: () -> Unit,
-    onClear: () -> Unit,
-    onPickRecent: (String) -> Unit,
-    strings: UiStrings
-) {
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(26.dp)
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = colors.surfaceContainer,
-        tonalElevation = 2.dp,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f))
-    ) {
-        Box {
-            // 카드 안쪽 위의 빛무리: 입력칸이 화면의 주인공처럼 보이게 한다.
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Coral400.copy(alpha = 0.14f), Color.Transparent),
-                                center = Offset(size.width * 0.85f, 0f),
-                                radius = size.width * 0.85f
-                            )
-                        )
-                    }
-            )
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = strings.urlLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = onUrlChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = strings.urlPlaceholder,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { onOpen() }),
-                    trailingIcon = {
-                        if (url.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onClear),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Clear,
-                                    contentDescription = strings.clearInput,
-                                    tint = colors.onSurfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.outlineVariant,
-                        focusedContainerColor = colors.surface.copy(alpha = 0.75f),
-                        unfocusedContainerColor = colors.surface.copy(alpha = 0.45f),
-                        cursorColor = colors.primary
-                    )
-                )
-
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    QuickChip(label = strings.paste, onClick = onPaste)
-                    if (url.isNotBlank()) {
-                        QuickChip(
-                            label = strings.clearInput,
-                            onClick = onClear,
-                            icon = Icons.Filled.Close
-                        )
-                    }
-                }
-
-                if (recent.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = strings.recentLinks,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant.copy(alpha = 0.85f)
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(end = 4.dp)
-                    ) {
-                        items(items = recent.take(6), key = { it.url }) { item ->
-                            QuickChip(
-                                label = item.title.ifBlank { hostOf(item.url).ifBlank { item.url } },
-                                onClick = { onPickRecent(item.url) },
-                                modifier = Modifier.widthIn(max = 190.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                OpenButton(
-                    loading = loading,
-                    openLabel = strings.open,
-                    openingLabel = strings.opening,
-                    onOpen = onOpen
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = strings.openHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.75f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-/** 그라데이션을 입힌 큰 열기 버튼. 누르면 살짝 줄어들고, 여는 동안에는 진행 표시가 돈다. */
-@Composable
-private fun OpenButton(
-    loading: Boolean,
-    openLabel: String,
-    openingLabel: String,
-    onOpen: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val scale = rememberPressScale(interaction, pressedScale = 0.975f)
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .scale(scale)
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(colors.primary, colors.secondary.copy(alpha = 0.95f))
-                )
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                enabled = !loading,
-                onClick = onOpen
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.onPrimary
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = openingLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onPrimary
-                )
-            } else {
-                Text(
-                    text = openLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onPrimary
-                )
-                Spacer(Modifier.width(6.dp))
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = colors.onPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ErrorLine(message: String, onRetry: () -> Unit, retryLabel: String) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.errorContainer.copy(alpha = 0.35f)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = message,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.error,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = retryLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.error,
-                    fontWeight = FontWeight.Bold
-                )
-            }
         }
     }
 }
@@ -768,6 +562,9 @@ private fun LibraryList(
  * 작품 한 칸은 작품명·저장한 화 수·총 용량을 보여 주고, 누르면 화 목록이 펼쳐진다.
  * 펼친 안에서는 회차를 열거나 지울 수 있고, 맨 아래에서 폴더 전체를 지울 수 있다.
  * 폴더 묶기는 코어의 [SeriesFolders]가 정한다(작품 정보가 없는 예전 저장본도 제목·주소로 묶인다).
+ *
+ * 펼침 상태는 **작품 키**로만 기억한다([FolderExpansion]). 예전처럼 `folders.size`에 묶어 두면
+ * 화를 하나 더 저장하는 순간 목록이 바뀌어 펼쳐 둔 폴더가 전부 접혔다.
  */
 @Composable
 private fun OfflineFolderList(
@@ -787,12 +584,26 @@ private fun OfflineFolderList(
     }
 
     val folders = remember(items) { SeriesFolders.group(items) }
-    // 처음에는 모두 접어 두고, 폴더가 하나뿐이면 펼쳐 둔다(한 편만 보고 있을 때 바로 보이게).
-    val expanded = remember(folders.size) {
-        mutableStateMapOf<String, Boolean>().apply {
-            if (folders.size == 1) folders.firstOrNull()?.let { put(it.key, true) }
+    val folderKeys = remember(folders) { folders.map { it.key } }
+
+    // 펼친 작품 키만 저장한다(회전·재진입에도 유지, 목록이 바뀌어도 접히지 않음).
+    val openKeysSaver = remember {
+        Saver<Set<String>, ArrayList<String>>(
+            save = { ArrayList(FolderExpansion.toList(it)) },
+            restore = { FolderExpansion.fromList(it) }
+        )
+    }
+    var openKeys by rememberSaveable(stateSaver = openKeysSaver) { mutableStateOf(emptySet()) }
+    // 처음 목록이 도착했을 때 한 번만 "폴더가 하나면 펼치기"를 판단한다.
+    var seeded by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(folderKeys) {
+        if (!seeded && folderKeys.isNotEmpty()) {
+            openKeys = FolderExpansion.seed(openKeys, folderKeys, seeded = false)
+            seeded = true
         }
     }
+
     var pendingDelete by remember { mutableStateOf<SeriesFolder?>(null) }
 
     LazyColumn(
@@ -801,12 +612,12 @@ private fun OfflineFolderList(
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
         folders.forEach { folder ->
-            val isOpen = expanded[folder.key] == true
+            val isOpen = FolderExpansion.isOpen(openKeys, folder.key)
             item(key = "folder:${folder.key}") {
                 FolderCard(
                     folder = folder,
                     expanded = isOpen,
-                    onToggle = { expanded[folder.key] = !isOpen }
+                    onToggle = { openKeys = FolderExpansion.toggle(openKeys, folder.key) }
                 )
             }
             if (isOpen) {
@@ -848,7 +659,7 @@ private fun OfflineFolderList(
                 TextButton(
                     onClick = {
                         pendingDelete = null
-                        expanded.remove(folder.key)
+                        openKeys = FolderExpansion.close(openKeys, folder.key)
                         onDeleteFolder(folder)
                     }
                 ) {
@@ -966,162 +777,4 @@ private fun FolderDeleteRow(onClick: () -> Unit) {
             fontWeight = FontWeight.SemiBold
         )
     }
-}
-
-/**
- * 목록 한 줄. 왼쪽 표지 자리(제목 첫 글자 + 주소에서 뽑은 색), 제목·부제, 진행률, 지우기 버튼.
- * 카드 전체가 44dp 이상 터치 영역이고, 누르면 살짝 줄어드는 피드백을 준다.
- */
-@Composable
-private fun ChapterCard(
-    title: String,
-    subtitle: String,
-    seed: String,
-    fraction: Float?,
-    onOpen: () -> Unit,
-    onRemove: () -> Unit,
-    badgeText: String? = null,
-    modifier: Modifier = Modifier
-) {
-    val colors = MaterialTheme.colorScheme
-    val strings = LocalStrings.current
-    val shape = RoundedCornerShape(22.dp)
-    val interaction = remember { MutableInteractionSource() }
-    val pressScale = rememberPressScale(interaction, pressedScale = 0.978f)
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .scale(pressScale)
-            .clip(shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onOpen
-            ),
-        shape = shape,
-        color = colors.surfaceContainer,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f))
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Thumbnail(seed = seed, title = title)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (badgeText != null) {
-                        InfoPill(
-                            text = badgeText,
-                            contentColor = colors.primary,
-                            containerColor = colors.primary.copy(alpha = 0.14f)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (fraction != null) {
-                    Spacer(Modifier.height(8.dp))
-                    ProgressLine(fraction = fraction)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = strings.delete,
-                    tint = colors.onSurfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        }
-    }
-}
-
-/** 표지 자리. 주소 해시로 색을 골라 작품마다 다른 색을 갖게 하고, 제목 첫 글자를 얹는다. */
-@Composable
-private fun Thumbnail(seed: String, title: String) {
-    val shape = RoundedCornerShape(16.dp)
-    val monogram = title.trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()
-    Box(
-        modifier = Modifier
-            .size(56.dp)
-            .clip(shape)
-            .background(thumbBrush(seed)),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.18f), Color.Transparent)
-                    )
-                )
-        )
-        if (monogram.isNotBlank()) {
-            Text(
-                text = monogram,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White.copy(alpha = 0.92f)
-            )
-        }
-    }
-}
-
-/** 진행률 막대 + 퍼센트. */
-@Composable
-private fun ProgressLine(fraction: Float) {
-    val colors = MaterialTheme.colorScheme
-    val safe = fraction.coerceIn(0f, 1f)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        LinearProgressIndicator(
-            progress = { safe },
-            modifier = Modifier
-                .weight(1f)
-                .height(4.dp)
-                .clip(CircleShape),
-            color = colors.primary,
-            trackColor = colors.surfaceVariant
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = "${(safe * 100f).roundToInt()}%",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant
-        )
-    }
-}
-
-/** 주소에서 사이트 이름만 뽑는다(즐겨찾기 목록의 부제). */
-private fun hostOf(url: String): String =
-    runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
-
-/** 주소 해시로 고르는 표지 색. 같은 작품은 늘 같은 색을 갖는다. */
-private fun thumbBrush(seed: String): Brush {
-    val palette = listOf(Coral400, Amber300, Teal300, Coral300, Coral500)
-    val hash = seed.hashCode() and 0x7fffffff
-    val first = palette[hash % palette.size]
-    val second = palette[(hash / 7 + 2) % palette.size]
-    return Brush.linearGradient(listOf(first, second))
 }

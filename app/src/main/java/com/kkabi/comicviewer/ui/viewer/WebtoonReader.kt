@@ -94,7 +94,8 @@ fun WebtoonReader(
     nextChapterTapLabel: String = "",
     nextChapterLoadingLabel: String = "",
     onNextChapter: () -> Unit = {},
-    onLastChapter: () -> Unit = {}
+    onLastChapter: () -> Unit = {},
+    onUserInteract: () -> Unit = {}
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
@@ -104,6 +105,12 @@ fun WebtoonReader(
 
     // 이 화에 들어온 뒤 사용자가 실제로 스크롤·탭·드래그를 했는지(복원 직후 자동 넘김 가드).
     var userInteracted by remember(chapter.url) { mutableStateOf(false) }
+
+    // 이 화에서 사용자가 손을 댔음을 화면(ReaderScreen)에도 알린다 — "다 봤다" 표시를 미루는 데 쓴다.
+    fun markInteracted() {
+        userInteracted = true
+        onUserInteract()
+    }
 
     val footer = AutoNextChapter.footerVisible(chapter.hasNext)
     val itemCount = chapter.images.size + if (footer) 1 else 0
@@ -156,7 +163,7 @@ fun WebtoonReader(
         ): Offset {
             if (source != NestedScrollSource.UserInput) return Offset.Zero
             // 손으로 스크롤했다 — 이제부터는 자동 넘김이 발동해도 된다.
-            userInteracted = true
+            markInteracted()
             if (available.y >= 0f) {
                 pullPx = 0f
                 return Offset.Zero
@@ -177,11 +184,11 @@ fun WebtoonReader(
             .pointerInput(chapter.url) {
                 detectTapGestures(
                     onTap = {
-                        userInteracted = true
+                        markInteracted()
                         onToggleBars()
                     },
                     onDoubleTap = {
-                        userInteracted = true
+                        markInteracted()
                         if (scale > 1f) {
                             scale = 1f
                             panX = 0f
@@ -199,7 +206,7 @@ fun WebtoonReader(
                     while (true) {
                         val event = awaitPointerEvent()
                         // 손가락이 실제로 움직였을 때만 "사용자가 손을 댔다"로 본다(누르고만 있어도 짧은 화가 넘어가지 않게).
-                        if (event.changes.any { it.positionChanged() }) userInteracted = true
+                        if (event.changes.any { it.positionChanged() }) markInteracted()
                         if (event.changes.count { it.pressed } > 1) {
                             val zoomChange = event.calculateZoom()
                             if (zoomChange != 1f) {
@@ -222,7 +229,7 @@ fun WebtoonReader(
             }
             .pointerInput(chapter.url) {
                 detectHorizontalDragGestures { change, dragAmount ->
-                    userInteracted = true
+                    markInteracted()
                     if (scale > 1f) {
                         val width = size.width.toFloat()
                         panX = (panX + dragAmount).coerceIn(minPanX(scale, width), 0f)

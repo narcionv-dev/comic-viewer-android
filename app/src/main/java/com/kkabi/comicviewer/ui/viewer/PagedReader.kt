@@ -59,7 +59,8 @@ fun PagedReader(
     nextChapterLoading: Boolean = false,
     restored: Boolean = true,
     onNextChapter: () -> Unit = {},
-    onLastPage: () -> Unit = {}
+    onLastPage: () -> Unit = {},
+    onUserInteract: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
 
@@ -84,6 +85,8 @@ fun PagedReader(
                 source: NestedScrollSource
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
+                // 손으로 밀었다 — 이 화에서 사용자가 직접 움직인 것으로 본다.
+                onUserInteract()
                 // 복원 중(이어보기 위치로 옮기는 중)에는 다음 화로 넘기지 않는다.
                 if (!restored) return Offset.Zero
                 if (available.x >= 0f) {
@@ -111,6 +114,7 @@ fun PagedReader(
                 modifier = Modifier.fillMaxSize(),
                 doubleTapZoom = false,
                 onTap = { position ->
+                    onUserInteract()
                     val target = AutoNextChapter.tapTarget(
                         x = position.x,
                         page = page,

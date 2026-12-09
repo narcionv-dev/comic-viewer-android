@@ -31,20 +31,25 @@ import com.kkabi.comicviewer.ui.browser.createBrowserState
 import com.kkabi.comicviewer.ui.home.HomeScreen
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.stringsFor
+import com.kkabi.comicviewer.ui.novel.NovelReaderScreen
+import com.kkabi.comicviewer.ui.novel.NovelViewModel
 import com.kkabi.comicviewer.ui.theme.ComicViewerTheme
 import com.kkabi.comicviewer.ui.viewer.ComicImages
 import com.kkabi.comicviewer.ui.viewer.ReaderScreen
 import kotlinx.coroutines.launch
 
-/** 앱의 두 화면. 보관함(홈)에서 뷰어로 들어가고, 뒤로 가면 홈으로 돌아온다. */
-private enum class Screen { HOME, READER }
+/** 앱의 화면. 보관함(홈)에서 만화 뷰어나 소설 리더로 들어가고, 뒤로 가면 홈으로 돌아온다. */
+private enum class Screen { HOME, READER, NOVEL_READER }
 
 /**
  * 앱 루트. 테마·언어를 [ReaderViewModel.settings]에 맞춰 깔고, 홈과 뷰어를 오가며
  * 스낵바(붙여넣기·즐겨찾기·회전 같은 즉각 피드백)를 한곳에서 띄운다.
  */
 @Composable
-fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
+fun ComicViewerApp(
+    vm: ReaderViewModel = viewModel(),
+    novelVm: NovelViewModel = viewModel()
+) {
     val settings = vm.settings
     val context = LocalContext.current
 
@@ -85,6 +90,8 @@ fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
                 }
             }
             BackHandler(enabled = screen == Screen.READER) { leaveReader() }
+            // 소설 리더는 저장본 정리 같은 뒷일이 없어 바로 홈으로 돌아간다.
+            BackHandler(enabled = screen == Screen.NOVEL_READER) { screen = Screen.HOME }
 
             Box(
                 modifier = Modifier
@@ -94,14 +101,22 @@ fun ComicViewerApp(vm: ReaderViewModel = viewModel()) {
                 when (screen) {
                     Screen.HOME -> HomeScreen(
                         vm = vm,
+                        novel = novelVm,
                         browser = browser,
                         onOpenReader = { screen = Screen.READER },
+                        onOpenNovelReader = { screen = Screen.NOVEL_READER },
                         notify = notify
                     )
 
                     Screen.READER -> ReaderScreen(
                         vm = vm,
                         onBack = leaveReader,
+                        notify = notify
+                    )
+
+                    Screen.NOVEL_READER -> NovelReaderScreen(
+                        vm = novelVm,
+                        onBack = { screen = Screen.HOME },
                         notify = notify
                     )
                 }
