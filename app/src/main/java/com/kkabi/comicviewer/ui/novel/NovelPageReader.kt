@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -52,6 +53,27 @@ private val PageBottomGap = 40.dp
 
 /** 마지막 페이지에서 한 번 더 밀어 다음 화를 열 때 필요한 거리. */
 private val PullThreshold = 48.dp
+
+/**
+ * 페이지 리더의 pager와 바깥에서 온 읽던 자리([NovelAnchor])를 맞추는 규칙.
+ *
+ * 화면 없이 확인할 수 있도록 판단만 따로 모아 둔다([NovelPageSyncTest]).
+ */
+internal object NovelPageSync {
+
+    /** 읽던 자리가 있는 페이지. 페이지 수를 벗어나면 가까운 쪽(마지막 페이지)으로 당긴다. */
+    fun target(pages: NovelPages, anchor: NovelAnchor): Int =
+        pages.pageOf(anchor).coerceIn(0, (pages.count - 1).coerceAtLeast(0))
+
+    /**
+     * pager가 보고한 [page]를 읽던 자리로 받아들일지.
+     *
+     * [first]는 이 수집에서 처음 온 값인지다. pager는 읽던 자리로 옮겨가기 **전**의 값을 먼저
+     * 내놓으므로(대개 첫 페이지), 그 값을 그대로 받으면 읽던 자리가 첫 페이지로 덮여
+     * 스크롤에서 넘어올 때 1페이지로 튄다. 첫 값은 이미 그 자리일 때만 받아들인다.
+     */
+    fun adopts(first: Boolean, page: Int, target: Int): Boolean = !first || page == target
+}
 
 /**
  * 페이지 모드 본문.
@@ -114,23 +136,38 @@ fun NovelPageReader(
         }
         val pageCount = pages.count
         val pagerState = rememberPagerState(
-            initialPage = pages.pageOf(anchor).coerceIn(0, pageCount - 1)
+            initialPage = NovelPageSync.target(pages, anchor)
         ) { pageCount }
 
-        // 글자 크기·줄 간격·여백이 바뀌어 페이지가 다시 나뉘면 읽던 자리로 돌아간다.
-        LaunchedEffect(pages) {
-            val target = pages.pageOf(anchor).coerceIn(0, (pages.count - 1).coerceAtLeast(0))
+        // 바깥에서 온 읽던 자리. 이 효과는 페이지가 다시 나뉠 때만 다시 시작하므로, 그 사이에
+        // 자리가 바뀌어도 지금 값을 읽도록 최신 상태를 들고 있는다.
+        val readingAnchor by rememberUpdatedState(anchor)
+
+        // 읽던 자리가 바뀌거나(스크롤 → 페이지 전환), 글자 크기·줄 간격·여백이 바뀌어 페이지가 다시
+        // 나뉘면 그 자리의 페이지로 맞춘다. 이미 그 자리면 아무것도 하지 않는다.
+        LaunchedEffect(pagerState, pages, anchor) {
+            val target = NovelPageSync.target(pages, anchor)
             if (pagerState.currentPage != target) pagerState.scrollToPage(target)
         }
 
-        // 페이지가 바뀔 때마다 자리를 알리고, 마지막 페이지에 닿았는지도 알린다.
+        // 페이지가 바뀔 때마다 화면에 알리고, 사용자가 넘긴 페이지를 읽던 자리로 기억한다.
+        // 처음 온 값은 pager가 읽던 자리로 옮겨가기 전의 값일 수 있으므로 그대로 받지 않는다.
         LaunchedEffect(pagerState, pages) {
+            var first = true
             snapshotFlow { pagerState.currentPage }
                 .distinctUntilChanged()
                 .collect { raw ->
                     val page = raw.coerceIn(0, (pages.count - 1).coerceAtLeast(0))
                     onPageChanged(page, pages.count)
-                    onAnchorChanged(pages.anchorOf(page))
+                    val adopt = NovelPageSync.adopts(
+                        first = first,
+                        page = page,
+                        target = NovelPageSync.target(pages, readingAnchor)
+                    )
+                    first = false
+                    // 첫 값이 아직 읽던 자리가 아니면 버린다 — 그 값으로 읽던 자리를 덮으면
+                    // 스크롤에서 넘어온 자리가 첫 페이지로 튄다.
+                    if (adopt) onAnchorChanged(pages.anchorOf(page))
                 }
         }
 
@@ -200,6 +237,7 @@ fun NovelPageReader(
             ) {
                 NovelPageContent(
                     page = pages.pages.getOrNull(page),
+                    showEmptyBody = pages.showsEmptyBodyNotice(page),
                     settings = settings,
                     palette = palette
                 )
@@ -208,10 +246,16 @@ fun NovelPageReader(
     }
 }
 
-/** 페이지 한 장을 그린다. 빈칸·구분선 두께는 페이지를 나눌 때 쓴 값과 같다. */
+/**
+ * 페이지 한 장을 그린다. 빈칸·구분선 두께는 페이지를 나눌 때 쓴 값과 같다.
+ *
+ * [showEmptyBody]는 본문 문단이 하나도 없는 화에서만 참이다. 제목·구분선 같은 블록은 있어도
+ * 문단이 없으면, 스크롤 모드와 같은 "본문이 없어요" 안내를 본문 머리 아래에 붙인다.
+ */
 @Composable
 private fun NovelPageContent(
     page: NovelPage?,
+    showEmptyBody: Boolean,
     settings: NovelReaderSettings,
     palette: NovelPalette
 ) {
@@ -229,16 +273,6 @@ private fun NovelPageContent(
                 bottom = PageBottomGap
             )
     ) {
-        if (page.blocks.isEmpty()) {
-            // 본문이 없는 화 — 스크롤 모드와 같은 안내를 보여 준다(빈 화면이 되지 않게).
-            Text(
-                text = strings.novelEmptyBody,
-                modifier = Modifier.padding(top = 12.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.secondary
-            )
-            return@Column
-        }
         page.blocks.forEach { block ->
             val spacing = with(density) { block.spacingBeforePx.toDp() }
             if (block.kind == NovelBlockKind.RULE) {
@@ -261,6 +295,15 @@ private fun NovelPageContent(
                     overflow = TextOverflow.Clip
                 )
             }
+        }
+        if (showEmptyBody) {
+            // 본문이 없는 화 — 스크롤 모드와 같은 안내를 보여 준다(빈 화면이 되지 않게).
+            Text(
+                text = strings.novelEmptyBody,
+                modifier = Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.secondary
+            )
         }
     }
 }
