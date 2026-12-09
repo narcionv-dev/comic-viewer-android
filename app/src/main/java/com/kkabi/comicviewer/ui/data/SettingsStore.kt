@@ -31,7 +31,8 @@ private val Context.uiSettings: DataStore<Preferences> by preferencesDataStore(n
  * - [rotation]: 본문 회전 각도(0/90/180/270). 화를 넘겨도 그대로 유지한다.
  * - [hideSmallImages]: 110px 미만 아이콘·배너를 목록에서 감출지
  * - [keepScreenOn]: 읽는 동안 화면이 꺼지지 않게 할지
- * - [tapZoneGuide]: 뷰어를 열 때 좌·중앙·우 터치 안내를 잠깐 보여 줄지
+ * - [tapZoneGuide]: 뷰어를 열 때 좌·중앙·우 터치 안내를 잠깐 보여 줄지(기본은 꺼짐,
+ *   설정에서 직접 켜야 보인다)
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -41,7 +42,7 @@ data class AppSettings(
     val rotation: Int = 0,
     val hideSmallImages: Boolean = true,
     val keepScreenOn: Boolean = false,
-    val tapZoneGuide: Boolean = true
+    val tapZoneGuide: Boolean = false
 )
 
 /**
@@ -63,7 +64,7 @@ class SettingsStore(private val context: Context) {
             rotation = parseRotation(prefs[ROTATION_KEY]),
             hideSmallImages = prefs[HIDE_SMALL_KEY] ?: true,
             keepScreenOn = prefs[KEEP_AWAKE_KEY] ?: false,
-            tapZoneGuide = prefs[TAP_GUIDE_KEY] ?: true
+            tapZoneGuide = prefs[TAP_GUIDE_KEY] ?: false
         )
     }
 

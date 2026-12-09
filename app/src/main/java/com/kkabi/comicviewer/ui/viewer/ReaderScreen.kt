@@ -1310,48 +1310,6 @@ private fun TapZoneGuide(
                     modifier = Modifier.weight(1f)
                 )
             }
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = HudScrim,
-                border = BorderStroke(1.dp, HudOutline)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = strings.tapGuideTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = strings.tapGuideBody,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.75f)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .heightIn(min = 44.dp)
-                            .clip(CircleShape)
-                            .background(Coral400)
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = strings.tapGuideGotIt,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF1A0B05),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
         }
     }
 }
