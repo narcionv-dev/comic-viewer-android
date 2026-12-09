@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +88,7 @@ fun NovelHome(
     vm: NovelViewModel,
     browser: BrowserState,
     browserNotice: String?,
-    onOpenNovel: (String) -> Unit,
+    onOpenNovel: (url: String, renderedHtml: String?) -> Unit,
     onOpenComicFromBrowser: (String) -> Unit,
     notify: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -98,6 +99,14 @@ fun NovelHome(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val library by vm.library.collectAsState()
     val batch by vm.batchProgress.collectAsState()
+
+    // 리더에서 "브라우저에서 열기"를 눌러 돌아온 요청 — 브라우저 탭으로 그 화를 연다.
+    LaunchedEffect(vm.browserRequest) {
+        val url = vm.consumeBrowserRequest() ?: return@LaunchedEffect
+        vm.dismissFailure()
+        tab = 2
+        browser.open(url, strings)
+    }
 
     // SAF 런처는 파일 이름을 먼저 정해 띄우고, 사용자가 고른 uri가 돌아온 뒤에 쓴다.
     // 그 사이에 들고 있을 계획(이름+본문)이다.
@@ -147,7 +156,7 @@ fun NovelHome(
             loading = vm.state.loading,
             recent = vm.recent.map { UrlChip(it.displayTitle, it.url) },
             onUrlChange = vm::onUrlChange,
-            onOpen = { onOpenNovel(vm.state.urlInput) },
+            onOpen = { onOpenNovel(vm.state.urlInput, null) },
             onPaste = paste,
             onClear = {
                 vm.onUrlChange("")
@@ -185,7 +194,7 @@ fun NovelHome(
             }
             ErrorLine(
                 message = error.displayText(strings),
-                onRetry = { onOpenNovel(vm.state.urlInput) },
+                onRetry = { onOpenNovel(vm.state.urlInput, null) },
                 retryLabel = strings.retry,
                 secondaryLabel = if (failedUrl.isEmpty()) null else strings.novelOpenInBrowser,
                 onSecondary = if (failedUrl.isEmpty()) null else openInBrowser
@@ -211,7 +220,7 @@ fun NovelHome(
                 when (current) {
                     0 -> NovelRecentList(
                         items = vm.recent,
-                        onOpen = onOpenNovel,
+                        onOpen = { url -> onOpenNovel(url, null) },
                         onRemove = { url ->
                             vm.forgetRecent(url)
                             notify(strings.removed)
@@ -221,7 +230,7 @@ fun NovelHome(
                     1 -> NovelSavedList(
                         seriesList = library,
                         batch = batch,
-                        onOpen = onOpenNovel,
+                        onOpen = { url -> onOpenNovel(url, null) },
                         onExport = startExport,
                         onBatch = { series, count ->
                             // 폴더의 마지막 저장 화부터 이어 받는다(첫 화부터면 이미 저장된 화만 훑고 끝난다).

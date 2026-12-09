@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kkabi.comicviewer.core.NovelExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -17,7 +18,14 @@ data class NovelUiState(
     val urlInput: String = "",
     val loading: Boolean = false,
     val chapter: NovelChapterView? = null,
-    val error: NovelError? = null
+    val error: NovelError? = null,
+    /**
+     * 마지막으로 열지 못한 화의 주소. 리더가 "브라우저에서 열기"로 빠져나가는 데 쓴다.
+     * 성공하거나 사용자가 오류를 닫으면 null.
+     */
+    val failedUrl: String? = null,
+    /** 그 실패가 "브라우저로 열어야만 하는" 사이트(자바스크립트 전용 뷰어) 때문인지. */
+    val failedNeedsBrowser: Boolean = false
 ) {
     val hasChapter: Boolean get() = chapter != null
 }
@@ -51,6 +59,13 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
     var recent by mutableStateOf(recentStore.load())
         private set
 
+    /**
+     * 소설 리더에서 막혔을 때 "브라우저 탭으로 이 주소를 열어 달라"는 요청.
+     * 홈(소설 구역)이 한 번 읽고 [consumeBrowserRequest]로 지운다.
+     */
+    var browserRequest by mutableStateOf<String?>(null)
+        private set
+
     /** 저장된 작품 폴더 목록(core 저장소의 흐름을 그대로 구독한다). */
     val library: StateFlow<List<NovelSeriesView>> = service.library
 
@@ -65,6 +80,13 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         if (state.error != null) state = state.copy(error = null)
     }
 
+    /** 열지 못한 화 안내(리더의 "브라우저에서 열기" 카드)를 닫는다. */
+    fun dismissFailure() {
+        if (state.error != null || state.failedUrl != null) {
+            state = state.copy(error = null, failedUrl = null, failedNeedsBrowser = false)
+        }
+    }
+
     /**
      * 회차를 연다. 저장해 둔 화가 있으면 그것을 쓰고(네트워크 없이), 없으면 [NovelService.extract]로 뽑는다.
      * 성공하면 [onReady]에 화를 넘긴다(홈은 리더로 이동).
@@ -77,7 +99,7 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (state.loading) return
         viewModelScope.launch {
-            state = state.copy(urlInput = target, loading = true, error = null)
+            state = state.copy(urlInput = target, loading = true, error = null, failedUrl = null, failedNeedsBrowser = false)
             val saved = runCatching {
                 withContext(Dispatchers.IO) { service.loadSaved(target) }
             }.getOrNull()
@@ -85,14 +107,68 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
             val chapter = saved ?: runCatching {
                 withContext(Dispatchers.IO) { service.extract(target) }
             }.getOrElse { error ->
-                state = state.copy(loading = false, error = toNovelError(error))
+                state = state.copy(
+                    loading = false,
+                    error = toNovelError(error),
+                    failedUrl = target,
+                    failedNeedsBrowser = needsBrowser(error)
+                )
                 return@launch
             }
 
-            state = state.copy(loading = false, chapter = chapter, error = null)
+            state = state.copy(loading = false, chapter = chapter, error = null, failedUrl = null, failedNeedsBrowser = false)
             rememberRecent(chapter)
             onReady(chapter)
         }
+    }
+
+    /**
+     * 브라우저에서 "소설로 열기"를 눌렀을 때.
+     *
+     * 브라우저가 그린 [renderedHtml]에 본문이 충분하면 그것으로 바로 열고(SPA 사이트도 열린다),
+     * 비었거나 부족하면 [open]과 같은 폴백(저장본 → 사이트 원본)으로 넘어간다.
+     */
+    fun openFromBrowser(
+        url: String,
+        renderedHtml: String?,
+        onReady: (NovelChapterView) -> Unit = {}
+    ) {
+        val target = url.trim()
+        if (target.isEmpty()) {
+            state = state.copy(error = NovelError.EmptyInput)
+            return
+        }
+        if (state.loading) return
+        viewModelScope.launch {
+            state = state.copy(urlInput = target, loading = true, error = null, failedUrl = null, failedNeedsBrowser = false)
+            val chapter = runCatching {
+                withContext(Dispatchers.IO) { service.openFromRenderedHtml(target, renderedHtml) }
+            }.getOrElse { error ->
+                state = state.copy(
+                    loading = false,
+                    error = toNovelError(error),
+                    failedUrl = target,
+                    failedNeedsBrowser = needsBrowser(error)
+                )
+                return@launch
+            }
+
+            state = state.copy(loading = false, chapter = chapter, error = null, failedUrl = null, failedNeedsBrowser = false)
+            rememberRecent(chapter)
+            onReady(chapter)
+        }
+    }
+
+    /** 리더에서 막힌 화를 브라우저 탭으로 넘겨 달라고 요청한다(홈이 받아 연다). */
+    fun requestBrowserOpen(url: String) {
+        browserRequest = url.trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** 홈이 요청을 한 번 처리하고 지운다. */
+    fun consumeBrowserRequest(): String? {
+        val url = browserRequest
+        browserRequest = null
+        return url
     }
 
     /** 이전 화. */
@@ -228,4 +304,8 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
             ?.let { NovelError.Detail(it) }
             ?: NovelError.OpenFailed
     }
+
+    /** 자바스크립트로만 본문을 그리는 사이트라 브라우저로 열어야 하는 실패인지. */
+    private fun needsBrowser(error: Throwable): Boolean =
+        error.message?.trim() == NovelExtractor.SCRIPT_ONLY_MESSAGE
 }

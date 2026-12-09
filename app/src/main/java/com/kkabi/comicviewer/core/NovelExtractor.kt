@@ -26,8 +26,9 @@ class NovelExtractException(message: String) : Exception(message)
  * 2. **일반 휴리스틱**: 규칙이 없거나 규칙이 맞지 않으면, 페이지 안의 컨테이너들 중
  *    `<p>`·`<br>`로 나뉜 줄이 많고 링크 글자 비율이 낮은 요소를 본문으로 고른다.
  *    고른 요소 안에서는 문단을 정규화하면서 광고 문구·"구독"·"댓글" 같은 화면 글자를 걷어 낸다.
- * 3. **실패**: 자바스크립트로만 본문을 그리는 페이지는 이번 범위에서 지원하지 않는다.
- *    그때는 "이 사이트는 자동 추출을 지원하지 않아요."라는 문장으로 실패한다(WebView 렌더링은 다음 단계).
+ * 3. **실패**: 자바스크립트로만 본문을 그리는 페이지는 서버 원본 HTML에 본문이 없다.
+ *    그때는 "이 사이트는 자동 추출을 지원하지 않아요."라는 문장으로 실패한다. 이런 사이트는
+ *    앱 안 브라우저(WebView)가 그린 DOM을 [parseHtml]로 넣으면 열린다(원본을 다시 받지 않는다).
  *
  * 네트워크 작업이므로 IO 스레드에서 부른다. 일시적인 실패(연결·읽기 오류, HTTP 502/503/504)는
  * 잠깐 쉬었다가 최대 [MAX_RETRIES]번 다시 시도하고, 403/404 같은 4xx는 곧바로 실패한다.
@@ -58,6 +59,32 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
                 }
             }
         }
+    }
+
+    /**
+     * 이미 받아 둔 HTML 문자열에서 화를 뽑는다. **네트워크를 타지 않는다.**
+     *
+     * 앱 안 브라우저(WebView)가 자바스크립트로 그린 뒤의 DOM(`document.documentElement.outerHTML`)을
+     * [NovelRepository.loadChapter] 대신 이 길로 넣을 때 쓴다. 서버 원본에 본문이 없는 SPA 사이트도
+     * 화면에 그려진 글자로 열린다. [parsePage]와 같은 규칙을 쓰되, 주소를 정리하고 본문 글자 수를
+     * 확인하는 검사만 앞에 둔다.
+     *
+     * - [html]이 비었거나 너무 크면 [NovelExtractException].
+     * - [url]이 잘못됐으면 [NovelExtractException](`normalizeUrl`이 던진다).
+     * - 본문을 찾지 못하거나 글자가 [MIN_BODY_CHARS]자보다 적으면 [NovelExtractException].
+     *
+     * 던지는 `message`는 사용자에게 그대로 보여 줄 수 있는 문장이다. 부르는 쪽(ui)은 이 실패를
+     * "렌더링 DOM에서 못 뽑았다"로 보고 [NovelRepository.loadChapter]로 넘어가면 된다.
+     */
+    fun parseHtml(html: String, url: String): NovelChapter {
+        val source = html.trim()
+        if (source.isEmpty()) throw NovelExtractException("화면 내용을 읽지 못했어요.")
+        if (source.length > MAX_RENDERED_HTML_CHARS) {
+            throw NovelExtractException("페이지가 너무 커서 열지 못했어요.")
+        }
+        val chapter = parsePage(source, normalizeUrl(url))
+        if (chapter.charCount < MIN_BODY_CHARS) throw NovelExtractException(RENDERED_TOO_SHORT_MESSAGE)
+        return chapter
     }
 
     /** [extract]의 한 번의 시도. 다시 해 볼 만한 실패는 [TransientFailure]로 알린다. */
@@ -119,6 +146,12 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
 
         private const val MAX_HTML_BYTES = 3 * 1024 * 1024
 
+        /**
+         * 브라우저가 그려 둔 DOM은 광고·스크립트까지 담겨 원본보다 클 수 있어 글자 수로 따로 둔다.
+         * (단위는 글자 수. 흔한 한국어 화면은 수십만 자로 끝나므로 이 상한에 걸리지 않는다.)
+         */
+        private const val MAX_RENDERED_HTML_CHARS = 6_000_000
+
         /** 본문으로 인정할 최소 글자 수(짧은 공지·안내 페이지를 본문으로 착각하지 않게). */
         private const val MIN_BODY_CHARS = 60
 
@@ -175,11 +208,11 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
         /** 본문 후보로 볼 태그. */
         private val CANDIDATE_TAGS = setOf("div", "article", "section", "main", "td", "body")
 
-        /** 화면 글자(광고·메뉴·댓글·공유)가 들어 있는 요소는 본문에서 뺀다. */
+        /** 화면 글자(광고·메뉴·댓글·공유)가 들어 있는 요소는 본문에서 뺀다. 복수형(`comments`)도 함께 본다. */
         private val JUNK_MARKER = Regex(
             """(^|[^a-z])(comment|reply|reple|cmt|advert|adsbygoogle|banner|recommend|sns|share|""" +
                 """toolbar|pagination|paging|nav|menu|header|footer|sidebar|ranking|notice|popup|""" +
-                """modal|subscribe|bookmark|event|quick)([^a-z]|$)""",
+                """modal|subscribe|bookmark|event|quick)(s|es)?([^a-z]|$)""",
             RegexOption.IGNORE_CASE
         )
 
@@ -363,6 +396,9 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
 
         /** 자바스크립트로만 본문을 그리는 페이지에 쓰는 안내 문장. */
         const val SCRIPT_ONLY_MESSAGE = "이 사이트는 자동 추출을 지원하지 않아요."
+
+        /** 브라우저가 그린 DOM에서도 본문을 충분히 찾지 못했을 때의 안내 문장. */
+        const val RENDERED_TOO_SHORT_MESSAGE = "이 화면에서 본문을 충분히 읽지 못했어요."
 
         // ------------------------------------------------------------ 본문 고르기
 
