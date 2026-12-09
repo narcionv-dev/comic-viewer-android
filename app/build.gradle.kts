@@ -4,6 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 실행마다 versionCode가 올라가도록 CI 실행 번호를 쓴다. 로컬 빌드(환경변수 없음)는 1.
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+val ciRunAttempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+
+// 고정 서명 키: Gradle 프로퍼티(-PkkabiSigning...) 또는 환경변수에서 읽는다.
+// 값이 없으면 비워 두고, 아래에서 기존처럼 debug 서명(자동 생성 키)으로 빌드한다.
+fun signingValue(propertyName: String, envName: String): String? =
+    (providers.gradleProperty(propertyName).orNull ?: System.getenv(envName))
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+val fixedSigningStorePath = signingValue("kkabiSigningStoreFile", "ANDROID_KEYSTORE_PATH")
+val fixedSigningStorePassword = signingValue("kkabiSigningStorePassword", "ANDROID_KEYSTORE_PASSWORD")
+val fixedSigningKeyAlias = signingValue("kkabiSigningKeyAlias", "ANDROID_KEY_ALIAS")
+val fixedSigningKeyPassword = signingValue("kkabiSigningKeyPassword", "ANDROID_KEY_PASSWORD")
+val useFixedSigning = fixedSigningStorePath != null &&
+    File(fixedSigningStorePath).isFile &&
+    fixedSigningStorePassword != null &&
+    fixedSigningKeyAlias != null
+
 android {
     namespace = "com.kkabi.comicviewer"
     compileSdk = 35
@@ -12,14 +32,37 @@ android {
         applicationId = "com.kkabi.comicviewer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // 같은 키로 서명하면 versionCode만 크면 기존 앱 위에 덮어 설치된다.
+        versionCode = ciRunNumber
+        versionName = "1.0.$ciRunNumber" + if (ciRunAttempt > 1) ".$ciRunAttempt" else ""
+    }
+
+    signingConfigs {
+        if (useFixedSigning) {
+            create("kkabi") {
+                storeFile = File(fixedSigningStorePath!!)
+                storePassword = fixedSigningStorePassword
+                keyAlias = fixedSigningKeyAlias
+                keyPassword = fixedSigningKeyPassword ?: fixedSigningStorePassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            // 고정 키가 준비돼 있으면 debug 빌드도 그 키로 서명한다.
+            if (useFixedSigning) {
+                signingConfig = signingConfigs.getByName("kkabi")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (useFixedSigning) {
+                signingConfig = signingConfigs.getByName("kkabi")
+            }
         }
     }
 
