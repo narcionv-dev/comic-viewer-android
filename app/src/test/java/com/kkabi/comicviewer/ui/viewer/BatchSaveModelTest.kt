@@ -149,10 +149,23 @@ class BatchSaveModelTest {
     }
 
     @Test
-    fun `화 수 버튼은 5화와 10화로 나뉜다`() {
+    fun `화 수 버튼은 5·10·20·50·100화 다섯 개다`() {
         val counts = batchSaveCounts(strings)
-        assertEquals("5화 저장", counts.five)
-        assertEquals("10화 저장", counts.ten)
+        assertEquals(listOf(5, 10, 20, 50, 100), counts.options.map { it.count })
+        assertEquals(
+            listOf("5화", "10화", "20화", "50화", "100화"),
+            counts.options.map { it.label }
+        )
+        // 코어 상한(MAX_COUNT)보다 큰 버튼은 두지 않는다.
+        assertTrue(counts.options.all { it.count <= ChapterBatchDownloader.MAX_COUNT })
+    }
+
+    @Test
+    fun `화 수 버튼은 좁은 화면에서 세 개씩 두 줄로 나뉜다`() {
+        val counts = batchSaveCounts(strings)
+        assertEquals(listOf(3, 2), counts.rows.map { it.size })
+        // 줄을 이어 붙이면 원래 순서 그대로다.
+        assertEquals(counts.options, counts.rows.flatten())
     }
 
     @Test

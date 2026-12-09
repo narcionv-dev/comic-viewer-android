@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 소설 묶음 저장 카드(5·10화)가 진행 상황을 어떻게 그리는지 검증.
+ * 소설 묶음 저장 카드(5·10·20·50·100화)가 진행 상황을 어떻게 그리는지 검증.
  *
  * 만화의 [com.kkabi.comicviewer.ui.viewer.BatchSaveModel]과 같은 카드를 쓰므로 해석도 같아야 한다:
  * 준비 중 → 진행률 → 결과(실패 목록), 그리고 마지막 결과는 끝난 뒤에도 남는다.

@@ -16,7 +16,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * 회차 묶음 저장(현재 화부터 5화·10화) 검증.
+ * 회차 묶음 저장(현재 화부터 5·10·20·50·100화) 검증.
  *
  * 가짜 만화 사이트([LocalHttpServer])에 화마다 다른 페이지를 두고, 실제 HTTP로 다음 화를 읽고
  * 이미지를 받는다. 저장 폴더는 [TemporaryFolder]를 쓰므로 안드로이드 기기 없이 JVM에서 그대로 돈다.
@@ -128,6 +128,22 @@ class ChapterBatchDownloaderTest {
         assertEquals(5, store.downloadedList.value.size)
         // 화마다 이미지는 정확히 한 번만 받는다.
         assertEquals(1, server.requestsTo("/img/3-2.jpg").size)
+    }
+
+    @Test
+    fun `요청 화 수는 최대 100화로 막는다`() {
+        assertEquals(100, ChapterBatchDownloader.MAX_COUNT)
+        // 화면에서 고를 수 있는 가장 큰 화 수(100화)는 그대로 두고, 그보다 큰 수는 100화로 줄인다.
+        server.pageDelayMs = 200L
+        val chapters = publishChapters(2)
+
+        batch.start(chapters[0], 100)
+        assertEquals(100, batch.progress.value?.total)
+        batch.cancel()
+
+        batch.start(chapters[0], 150)
+        assertEquals(ChapterBatchDownloader.MAX_COUNT, batch.progress.value?.total)
+        batch.cancel()
     }
 
     @Test

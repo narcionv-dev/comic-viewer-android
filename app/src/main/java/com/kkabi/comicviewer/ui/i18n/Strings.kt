@@ -147,8 +147,14 @@ data class UiStrings(
     val lastChapter: String = "마지막 화예요",
 
     // 회차 묶음 저장 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
-    val batchSave5: String = "5화 저장",
-    val batchSave10: String = "10화 저장",
+    /** 묶음 저장 화 수 버튼 줄의 제목. */
+    val batchSaveTitle: String = "묶음 저장",
+    /** 화 수 버튼의 라벨. 좁은 화면에서 두 줄로 나눠도 넘치지 않도록 "N화"로 짧게 쓴다. */
+    val batchSave5: String = "5화",
+    val batchSave10: String = "10화",
+    val batchSave20: String = "20화",
+    val batchSave50: String = "50화",
+    val batchSave100: String = "100화",
     val batchPreparing: String = "준비 중",
     /** "3/5화 · 원피스 12화" 처럼 진행률과 지금 받는 화를 함께 쓴다. */
     val batchProgress: String = "%1\$d/%2\$d화 · %3\$s",
@@ -211,7 +217,7 @@ data class UiStrings(
     val emptyNovelRecentTitle: String = "아직 연 소설이 없어요",
     val emptyNovelRecentBody: String = "위에 회차 주소를 넣고 소설로 열기를 누르면\n읽던 자리와 함께 여기에 쌓입니다.",
     val emptyNovelSavedTitle: String = "저장된 소설이 없어요",
-    val emptyNovelSavedBody: String = "리더 아래 5화·10화 저장을 누르면\n작품별 폴더에 본문이 쌓입니다.",
+    val emptyNovelSavedBody: String = "리더 아래 5화~100화 저장을 누르면\n작품별 폴더에 본문이 쌓입니다.",
     val novelSeriesChapters: String = "%d화 저장",
     val novelChapterChars: String = "%s자",
     val novelSavedBadge: String = "저장됨",

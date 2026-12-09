@@ -81,7 +81,7 @@ import com.kkabi.comicviewer.ui.viewer.batchSaveCounts
  * 그 주소로 소설 리더가 열린다.
  *
  * 저장된 소설은 작품별 폴더로 묶여 있고, 펼치면 회차 목록과 함께
- * 5화·10화 묶음 저장, `.txt` 내보내기(SAF), 폴더 삭제가 있다.
+ * 5~100화 묶음 저장, `.txt` 내보내기(SAF), 폴더 삭제가 있다.
  */
 @Composable
 fun NovelHome(
@@ -344,6 +344,8 @@ private fun NovelSavedList(
     // 펼침은 작품 키로 기억한다 — 목록이 바뀌어도 펼쳐 둔 폴더가 접히지 않는다.
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     var pendingDelete by remember { mutableStateOf<NovelSeriesView?>(null) }
+    // 묶음 저장 화 수 버튼(5·10·20·50·100화). 리더 카드와 같은 목록을 쓴다.
+    val batchCounts = batchSaveCounts(strings)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -378,19 +380,26 @@ private fun NovelSavedList(
                 }
                 item(key = "series-actions:${series.key}") {
                     Column(modifier = Modifier.padding(start = 12.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NovelActionPill(
-                                label = strings.batchSave5,
-                                emphasized = true,
-                                onClick = { onBatch(series, 5) }
-                            )
-                            NovelActionPill(
-                                label = strings.batchSave10,
-                                emphasized = true,
-                                onClick = { onBatch(series, 10) }
-                            )
+                        Text(
+                            text = strings.batchSaveTitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        // 5·10·20화 / 50·100화 — 좁은 화면에서도 넘치지 않게 두 줄로 나눈다.
+                        batchCounts.rows.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { option ->
+                                    NovelActionPill(
+                                        label = option.label,
+                                        emphasized = true,
+                                        onClick = { onBatch(series, option.count) }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(2.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NovelActionPill(
                                 label = strings.novelExport,
@@ -523,7 +532,7 @@ private fun NovelSeriesCard(
     }
 }
 
-/** 폴더 안쪽의 작은 동작 알약(5화·10화 저장, 내보내기, 폴더 삭제). */
+/** 폴더 안쪽의 작은 동작 알약(5·10·20·50·100화 저장, 내보내기, 폴더 삭제). */
 @Composable
 private fun NovelActionPill(
     label: String,
@@ -543,7 +552,7 @@ private fun NovelActionPill(
     }
     Surface(
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 44.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,

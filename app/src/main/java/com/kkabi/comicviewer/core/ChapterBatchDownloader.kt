@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 /**
- * 회차 묶음 저장(현재 화부터 5화·10화를 한 번에 받기)을 조율한다.
+ * 회차 묶음 저장(현재 화부터 5·10·20·50·100화를 한 번에 받기)을 조율한다.
  *
  * 화 하나를 받는 일은 [ChapterDownloadStore]가 이미 하고, 이 클래스는 그 위에서
  * "어떤 화를 어떤 순서로 받을지"만 정한다.
@@ -25,7 +25,7 @@ import kotlin.coroutines.coroutineContext
  *    이미 저장된 화는 다시 받지 않고 완료로 센다.
  *
  * 진행 상황은 [progress] 하나로 본다. 묶음이 끝난 뒤에도 마지막 결과가 남아 있어서
- * "5화 중 3화 저장, 2화 실패" 같은 요약을 그대로 보여 줄 수 있다.
+ * "10화 중 8화 저장, 2화 실패" 같은 요약을 그대로 보여 줄 수 있다.
  *
  * ```kotlin
  * val batches = ChapterBatchDownloader(repository, store)
@@ -332,7 +332,10 @@ class ChapterBatchDownloader(
     private data class Opened(val chapter: ComicChapter?, val message: String?)
 
     companion object {
-        /** 한 번에 저장할 수 있는 최대 화 수. 5·10화가 보통이고, 실수로 큰 수가 와도 여기서 막는다. */
-        const val MAX_COUNT = 20
+        /**
+         * 한 번에 저장할 수 있는 최대 화 수. 화면에서는 5·10·20·50·100화를 고를 수 있고,
+         * 실수로 더 큰 수가 와도 여기서 막는다(ui의 `BatchSaveCounts`와 같은 상한).
+         */
+        const val MAX_COUNT = 100
     }
 }
