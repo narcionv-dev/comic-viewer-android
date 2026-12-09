@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.viewer.AutoNextChapter
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -215,6 +217,7 @@ private fun NovelPageContent(
 ) {
     if (page == null) return
     val density = LocalDensity.current
+    val strings = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -226,6 +229,16 @@ private fun NovelPageContent(
                 bottom = PageBottomGap
             )
     ) {
+        if (page.blocks.isEmpty()) {
+            // 본문이 없는 화 — 스크롤 모드와 같은 안내를 보여 준다(빈 화면이 되지 않게).
+            Text(
+                text = strings.novelEmptyBody,
+                modifier = Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.secondary
+            )
+            return@Column
+        }
         page.blocks.forEach { block ->
             val spacing = with(density) { block.spacingBeforePx.toDp() }
             if (block.kind == NovelBlockKind.RULE) {
