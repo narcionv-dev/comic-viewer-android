@@ -50,6 +50,9 @@ internal class LocalHttpServer {
     @Volatile
     var pageHtml: String = DEFAULT_PAGE
 
+    /** 경로별 HTML. 여기에 있는 경로는 [pageHtml] 대신 이 값을 돌려준다(화마다 다른 페이지를 만들 때). */
+    val pageHtmlByPath: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
+
     init {
         serverSocket.reuseAddress = true
         serverSocket.bind(InetSocketAddress("127.0.0.1", 0))
@@ -108,7 +111,7 @@ internal class LocalHttpServer {
                     }
                     path == "/missing" -> respond(output, 404, "not found", "text/plain")
                     consume(pageFailures) -> respond(output, 503, "busy", "text/plain")
-                    else -> respond(output, 200, pageHtml, "text/html; charset=utf-8")
+                    else -> respond(output, 200, pageHtmlByPath[path] ?: pageHtml, "text/html; charset=utf-8")
                 }
             } catch (ignored: IOException) {
                 // 클라이언트가 먼저 끊은 경우(취소 테스트)는 그냥 둔다.

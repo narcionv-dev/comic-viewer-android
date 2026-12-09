@@ -108,17 +108,46 @@ class ChapterDownloadStore(
      * 받기는 [Dispatchers.IO]에서 돌고, 이 함수는 바로 돌아온다. 진행 상황은 [states]로 본다.
      */
     fun downloadChapter(chapter: ComicChapter) {
+        startDownload(chapter)
+    }
+
+    /**
+     * [chapter]를 저장하고, 그 저장이 끝날 때까지 기다린다.
+     *
+     * 화를 여러 개 이어서 받을 때([ChapterBatchDownloader]) 한 화가 끝난 뒤 다음 화를 시작하는 데 쓴다.
+     * 이미 그 화를 받는 중이면 그 작업이 끝나기를 기다린다.
+     * [downloadChapter]와 저장 방식은 같고(임시 폴더·meta.json·진행 상태 모두 동일),
+     * 이 함수만 저장이 끝날 때까지 돌아오지 않는다. 부른 코루틴이 취소되면 기다리기를 멈추지만,
+     * 저장 작업 자체는 [cancelDownload]로 멈춰야 한다.
+     *
+     * @return 저장이 끝나 저장본이 있으면 true, 실패했거나 취소됐으면 false.
+     */
+    suspend fun downloadChapterAndWait(chapter: ComicChapter): Boolean {
+        val key = chapter.url.trim()
+        val job = startDownload(chapter) ?: return isDownloaded(key)
+        job.join()
+        return isDownloaded(key)
+    }
+
+    /**
+     * [chapter]의 저장 작업을 걸고 그 작업을 돌려준다(이미 받는 중이면 그 작업).
+     * 걸 수 없으면(주소가 비었거나 이미지가 없으면) null.
+     */
+    private fun startDownload(chapter: ComicChapter): Job? {
         val url = chapter.url.trim()
-        if (url.isEmpty()) return
+        if (url.isEmpty()) return null
         if (chapter.images.isEmpty()) {
             synchronized(lock) { jobs.remove(url)?.cancel() }
             setState(url, DownloadState.Failed("저장할 이미지가 없어요."))
-            return
+            return null
         }
         synchronized(lock) {
-            if (jobs[url]?.isActive == true) return
+            val running = jobs[url]
+            if (running != null && running.isActive) return running
             setState(url, DownloadState.Downloading(0, chapter.images.size))
-            jobs[url] = scope.launch { runDownload(chapter, url) }
+            val job = scope.launch { runDownload(chapter, url) }
+            jobs[url] = job
+            return job
         }
     }
 
