@@ -67,7 +67,7 @@ interface NovelService {
     /** 내보낼 파일 이름(`.txt` 포함). */
     fun suggestFileName(seriesTitle: String?, chapterCount: Int): String
 
-    /** SAF로 고른 [uri]에 텍스트를 쓴다. */
+    /** SAF로 고른 [uri]에 텍스트를 쓴다. 실패하면 `TxtExportException`을 던지고, 그 `message`는 화면에 그대로 보여 줄 한국어 문장이다. */
     suspend fun writeText(uri: Uri, text: String)
 
     /** [from]부터 [count]화를 저장한다(최대 [MAX_BATCH]화). */
@@ -149,6 +149,12 @@ class CoreNovelService(context: Context) : NovelService {
     override fun suggestFileName(seriesTitle: String?, chapterCount: Int): String =
         TxtExporter.suggestFileName(seriesTitle, chapterCount)
 
+    /**
+     * SAF로 고른 [uri]에 텍스트를 쓴다.
+     *
+     * core의 `TxtExporter.write`가 던지는 `TxtExportException.message`는 사용자에게 그대로 보여 줄 수 있는
+     * 문장이라 잡아서 버리지 않고 그대로 올려 보낸다(화면이 스낵바에 그 문장을 쓴다).
+     */
     override suspend fun writeText(uri: Uri, text: String) {
         TxtExporter.write(appContext, uri, text)
     }
@@ -209,7 +215,8 @@ class CoreNovelService(context: Context) : NovelService {
                 charCount = chapter.charCount,
                 savedAt = chapter.savedAtMillis
             )
-        }
+        },
+        lastSavedAt = series.lastSavedAtMillis
     )
 
     private fun batchView(progress: NovelBatchDownloader.BatchProgress): NovelBatchProgress =

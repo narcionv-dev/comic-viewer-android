@@ -63,4 +63,23 @@ class NovelExportTest {
         assertEquals("1,000", NovelExport.charCountText(1_000))
         assertEquals("12,345", NovelExport.charCountText(12_345))
     }
+
+    @Test
+    fun `저장 실패는 core가 준 문장을 그대로 보여 준다`() {
+        val message = "저장 위치에 쓸 권한이 없어요. 다른 위치를 골라 주세요."
+        assertEquals(message, novelExportErrorText(message, fallback = "파일을 저장하지 못했어요"))
+    }
+
+    @Test
+    fun `실패 문장이 비었을 때만 기본 문구를 쓴다`() {
+        val fallback = "파일을 저장하지 못했어요"
+        assertEquals(fallback, novelExportErrorText(null, fallback))
+        assertEquals(fallback, novelExportErrorText("", fallback))
+        assertEquals(fallback, novelExportErrorText("   ", fallback))
+        // 문장이 있으면 앞뒤 공백만 다듬어 그대로 쓴다.
+        assertEquals(
+            "파일을 저장하지 못했어요: 디스크 가득 참",
+            novelExportErrorText("  파일을 저장하지 못했어요: 디스크 가득 참  ", fallback)
+        )
+    }
 }

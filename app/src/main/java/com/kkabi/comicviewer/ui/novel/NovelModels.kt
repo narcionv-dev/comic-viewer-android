@@ -44,11 +44,16 @@ data class NovelChapterSummary(
     val savedAt: Long = 0L
 )
 
-/** 작품별 폴더(core의 `NovelSeries`에 대응). */
+/**
+ * 작품별 폴더(core의 `NovelSeries`에 대응).
+ *
+ * [chapters]는 회차 순서(앞 화부터)이고, [lastSavedAt]은 폴더에서 가장 최근에 저장한 시각이다(모르면 0).
+ */
 data class NovelSeriesView(
     val key: String,
     val title: String,
-    val chapters: List<NovelChapterSummary> = emptyList()
+    val chapters: List<NovelChapterSummary> = emptyList(),
+    val lastSavedAt: Long = 0L
 ) {
     val chapterCount: Int get() = chapters.size
     val charCount: Int get() = chapters.sumOf { it.charCount }
