@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,9 +37,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -232,6 +232,13 @@ private fun ImageErrorNotice(
  * 그래서 반쪽이 화면 너비에 꽉 차고, 원본 해상도 그대로 선명하게 보인다
  * (Coil에는 두 배 너비로 요청이 가므로 확대해도 흐려지지 않는다).
  * 나누지 않는 이미지([HalfSide.FULL])는 한 장으로 맞춰 보여 준다.
+ *
+ * 두 배 너비는 `Modifier.width()`로 줄 수 없다. 부모(컨테이너)의 최대 너비가 한 쪽 너비라
+ * 그 값으로 잘려 버리기 때문이다(그래서 한 장이 쪼개지지 않고, 오른쪽은 빈 화면이었다).
+ * 대신 [HalfPageGeometry]가 정한 두 배 너비로 `Constraints.fixed` 측정하고, 좌/우 위치만큼 밀어
+ * 배치한 뒤 [clipToBounds]로 반대쪽 반을 잘라 낸다.
+ * 그림은 [ContentScale.Fit]으로 맞춰, 세로가 넘치는 화면(가로 모드 등)에서도
+ * 위아래가 잘리지 않고 이미지 가운데를 기준으로 반이 나뉜다.
  */
 @Composable
 fun HalfPageImage(
@@ -256,27 +263,38 @@ fun HalfPageImage(
         return
     }
 
-    BoxWithConstraints(modifier = modifier.clipToBounds()) {
-        val halfWidth = maxWidth
-        val height = maxHeight
-        Box(
-            modifier = Modifier
-                .width(halfWidth * 2)
-                .height(height)
-                .offset(x = if (side == HalfSide.LEFT) 0.dp else -halfWidth)
-                .align(Alignment.TopStart)
-        ) {
-            ChapterImage(
-                image = image,
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxSize(),
-                hideWhenTiny = hideWhenTiny,
-                refreshNonce = refreshNonce,
-                // 두 배 너비로 그린 그림의 가운데는 두 반쪽의 경계라, 실패 안내는 보이는 쪽 반에 놓는다.
-                errorAlignment = if (side == HalfSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
-                onSize = onSize
-            )
-        }
+    Box(modifier = modifier.clipToBounds().halfPageFrame(side)) {
+        ChapterImage(
+            image = image,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+            hideWhenTiny = hideWhenTiny,
+            refreshNonce = refreshNonce,
+            // 두 배 너비로 그린 그림의 가운데는 두 반쪽의 경계라, 실패 안내는 보이는 쪽 반에 놓는다.
+            errorAlignment = if (side == HalfSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
+            onSize = onSize
+        )
+    }
+}
+
+/**
+ * 반반 한 쪽의 자리를 정하는 측정기.
+ *
+ * 부모가 정해 준 자리(컨테이너) 크기로 [HalfPageGeometry.frame]을 만들고, 그 값 그대로
+ * 자식(두 배 너비 그림)을 측정해 좌/우 위치만큼 밀어 배치한다. 자식이 부모보다 넓어도
+ * [clipToBounds]로 잘리므로, 넘치는 쪽은 화면 밖으로 나가고 보이는 반쪽만 남는다.
+ */
+private fun Modifier.halfPageFrame(side: HalfSide): Modifier = layout { measurable, constraints ->
+    // 자리 크기를 모르는 곳(스크롤 안 등)에서는 두 배 너비를 만들 수 없으니 원래 크기로 둔다.
+    if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
+        val placeable = measurable.measure(constraints)
+        return@layout layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+    val frame = HalfPageGeometry.frame(side, constraints.maxWidth, constraints.maxHeight)
+    val placeable = measurable.measure(Constraints.fixed(frame.childWidthPx, frame.childHeightPx))
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        placeable.placeRelative(frame.childOffsetXPx, 0)
     }
 }
 
