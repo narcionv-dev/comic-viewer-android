@@ -35,6 +35,8 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── ComicModels.kt           ComicImage, ComicChapter (이미지/제목/이전화/다음화 모델)
 │   ├── ComicExtractor.kt        페이지 HTML → 제목·이미지 목록·이전/다음 화 추출
 │   ├── ComicRepository.kt       ui가 코어를 부르는 통로 (suspend, Result)
+│   ├── ChapterDownloadStore.kt  회차 하나를 앱 내부에 저장(오프라인 열기)
+│   ├── ChapterBatchDownloader.kt 회차 묶음 저장(현재 화부터 5·10화) 조율
 │   ├── NextChapterPreloader.kt  다음 화 이미지를 Coil 캐시에 미리 받아 둠
 │   ├── ReaderPositionStore.kt   화별 이어보기 위치 + 최근 기록 (DataStore)
 │   ├── FavoritesStore.kt        즐겨찾기 + 보관함/완독 여부 (DataStore)
@@ -94,6 +96,15 @@ ImageFilter.isSkippedUrl(url)       // 로고·배너·아이콘·1x1 픽셀 (�
 ImageFilter.isSkippedFileName(url)  // 파일 이름만 보기(쿼리의 logo 때문에 멀쩡한 이미지가 빠지지 않게)
 ImageFilter.isTooSmall(600, 80)     // 한 변이라도 110px 미만인지 (기준은 minSize로 변경)
 ImageFilter.filterImages(chapter.images, sizes)  // 목록에서 한 번에 걸러 내기
+
+// 회차 묶음 저장 — 지금 화부터 5화·10화를 한 번에
+val downloads = ChapterDownloadStore(context)              // 오프라인 저장소
+val batches = ChapterBatchDownloader(repository, downloads)
+batches.start(chapter, 5)                                  // 지금 화 포함 5화(10화도 같은 방식)
+batches.progress.collectAsState()                          // 진행률·취소 버튼에 쓴다
+// BatchProgress(total, done, currentTitle, failedCount, running, failedTitles, phase, stoppedReason)
+batches.cancel()                                           // 받던 화를 멈춘다(받은 화는 유지)
+// 끝난 뒤에도 progress에 마지막 결과가 남는다 — "5화 중 3화 저장, 2화 실패(failedTitles)"
 ```
 
 `ReaderViewModel`이 위 코어를 이미 연결해 두었으므로, ui는 뷰모델만 쓰면 됩니다.
