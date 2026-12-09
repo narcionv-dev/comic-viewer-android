@@ -9,11 +9,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.ComicChapter
 import com.kkabi.comicviewer.core.ComicImage
 import com.kkabi.comicviewer.core.HalfPage
@@ -22,12 +31,17 @@ import com.kkabi.comicviewer.core.ImageSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+/** 마지막 페이지에서 한 번 더 밀어 다음 화를 열 때 필요한 거리. */
+private val PullThreshold = 48.dp
+
 /**
  * 페이지를 한 장씩 넘기는 모드(가로 1장·2장·반반).
  *
  * - 한 번 탭: 화면 가운데는 상·하단 바 토글, 좌우 가장자리는 이전/다음 페이지.
  *   일본 만화 방향([reversed])이면 좌우 탭의 방향도 뒤집힌다.
  * - 더블탭·핀치: 확대. 확대한 동안에는 한 손가락 끌기가 화면 이동을 맡는다.
+ * - 마지막 페이지에서 다음 방향을 탭하거나 한 번 더 밀면 다음 화로 넘어간다.
+ *   다음 화가 없으면 [onLastPage]로 "마지막 화" 안내만 한다.
  */
 @Composable
 fun PagedReader(
@@ -39,7 +53,11 @@ fun PagedReader(
     reversed: Boolean,
     onToggleBars: () -> Unit,
     onReportSize: (Int, ImageSize) -> Unit,
-    refreshNonce: Int = 0
+    refreshNonce: Int = 0,
+    hasNextChapter: Boolean = false,
+    nextChapterLoading: Boolean = false,
+    onNextChapter: () -> Unit = {},
+    onLastPage: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
 
@@ -48,21 +66,64 @@ fun PagedReader(
         val third = width / 3f
         val pageCount = pagerState.pageCount
 
+        // 다음 화를 여는 중이면 중복 호출하지 않는다(화당 1회는 화면 쪽 가드가 함께 맡는다).
+        fun openNext() {
+            if (!AutoNextChapter.canOpenNext(hasNextChapter, alreadyOpened = false, loading = nextChapterLoading)) return
+            onNextChapter()
+        }
+
+        // 마지막 페이지에서 다음 방향으로 한 번 더 밀면 다음 화로 넘긴다.
+        val pullThresholdPx = with(LocalDensity.current) { PullThreshold.toPx() }
+        var pullPx by remember(chapter.url) { mutableFloatStateOf(0f) }
+        val pullConnection = object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.x >= 0f) {
+                    pullPx = 0f
+                    return Offset.Zero
+                }
+                pullPx = (pullPx - available.x).coerceAtLeast(0f)
+                if (AutoNextChapter.isForwardPull(pagerState.canScrollForward, pullPx, pullThresholdPx)) {
+                    pullPx = 0f
+                    openNext()
+                }
+                return Offset.Zero
+            }
+        }
+
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(pullConnection),
             beyondViewportPageCount = 1
         ) { page ->
             ZoomBox(
                 modifier = Modifier.fillMaxSize(),
                 doubleTapZoom = false,
                 onTap = { position ->
-                    val target = tapTarget(position = position, page = page, third = third, reversed = reversed)
-                    when {
-                        target == null -> onToggleBars()
-                        target in 0 until pageCount -> scope.launch {
-                            pagerState.animateScrollToPage(target)
+                    val target = AutoNextChapter.tapTarget(
+                        x = position.x,
+                        page = page,
+                        third = third,
+                        reversed = reversed
+                    )
+                    when (AutoNextChapter.tapAction(target, pageCount, hasNextChapter)) {
+                        AutoNextChapter.TapAction.PAGE -> if (target != null) {
+                            scope.launch { pagerState.animateScrollToPage(target) }
                         }
+
+                        AutoNextChapter.TapAction.OPEN_NEXT -> openNext()
+
+                        AutoNextChapter.TapAction.ANNOUNCE_LAST -> onLastPage()
+
+                        AutoNextChapter.TapAction.TOGGLE_BARS -> onToggleBars()
+
+                        AutoNextChapter.TapAction.NONE -> Unit
                     }
                 }
             ) {
@@ -95,16 +156,6 @@ fun PagedReader(
                 }
             }
         }
-    }
-}
-
-/** 탭한 자리가 이전(-1)/다음(+1)/가운데(null) 중 어디인지. */
-private fun tapTarget(position: Offset, page: Int, third: Float, reversed: Boolean): Int? {
-    val forwardOnRight = !reversed
-    return when {
-        position.x < third -> if (forwardOnRight) page - 1 else page + 1
-        position.x > third * 2f -> if (forwardOnRight) page + 1 else page - 1
-        else -> null
     }
 }
 

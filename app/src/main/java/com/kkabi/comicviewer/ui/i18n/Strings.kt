@@ -138,7 +138,13 @@ data class UiStrings(
     val emptyOfflineTitle: String = "저장된 화가 없어요",
     val emptyOfflineBody: String = "뷰어 위쪽 저장 버튼을 누르면\n이 화를 인터넷 없이 볼 수 있게 받아 둡니다.",
     val offlineBadge: String = "오프라인",
-    val chapterPages: String = "%d장"
+    val chapterPages: String = "%d장",
+
+    // 다음 화 자동 넘김 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val autoNextHint: String = "다음 화로 넘어갑니다…",
+    val autoNextTap: String = "탭하면 바로 넘어가요",
+    val autoNextLoading: String = "다음 화를 여는 중…",
+    val lastChapter: String = "마지막 화예요"
 )
 
 val KoreanStrings = UiStrings(
