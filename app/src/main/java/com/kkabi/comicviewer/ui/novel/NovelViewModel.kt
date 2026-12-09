@@ -352,4 +352,16 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
     /** 자바스크립트로만 본문을 그리는 사이트라 브라우저로 열어야 하는 실패인지. */
     private fun needsBrowser(error: Throwable): Boolean =
         error.message?.trim() == NovelExtractor.SCRIPT_ONLY_MESSAGE
+
+    /**
+     * 화면(Activity)이 완전히 사라졌을 때 소설 서비스의 프로세스 스코프를 놓아준다.
+     *
+     * 회전처럼 ViewModel이 살아남는 경우에는 불리지 않으므로, 화면 이동 중에 받던 묶음 저장은
+     * 끊기지 않는다. 그리고 저장이 돌고 있으면 [NovelServices.shutdown]이 닫기를 거절하므로
+     * 앱 화면을 나가도 받던 화는 이어진다.
+     */
+    override fun onCleared() {
+        NovelServices.shutdown()
+        super.onCleared()
+    }
 }

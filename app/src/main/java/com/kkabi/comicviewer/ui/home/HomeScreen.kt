@@ -71,7 +71,7 @@ import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.SeriesFolders
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
-import com.kkabi.comicviewer.ui.browser.BrowserTab
+import com.kkabi.comicviewer.ui.browser.BrowserWindow
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.ChapterCard
 import com.kkabi.comicviewer.ui.components.EmptyState
@@ -98,6 +98,9 @@ import com.kkabi.comicviewer.ui.theme.Teal300
 /** 홈의 두 구역. 위쪽 세그먼트로 만화와 소설을 오간다(브라우저는 두 구역이 함께 쓴다). */
 enum class HomeSection { COMIC, NOVEL }
 
+/** 만화 구역의 알약 탭 수(최근·즐겨찾기·보관함·저장됨·브라우저). */
+private const val COMIC_TAB_COUNT = 5
+
 /**
  * 보관함(홈).
  *
@@ -106,6 +109,9 @@ enum class HomeSection { COMIC, NOVEL }
  *
  * 만화 구역은 기존 흐름 그대로다: 최근 기록·즐겨찾기·보관함·저장됨·브라우저.
  * 소설 구역은 [NovelHome]이 맡는다: 최근 소설·저장된 소설(작품별 폴더)·브라우저.
+ *
+ * **브라우저** 칸은 목록 탭이 아니라 화면 전체를 덮는 큰 창([BrowserWindow])으로 열린다 — 홈의 머리말과
+ * 주소 카드에 가리지 않고 WebView가 화면을 최대한 쓴다. 창을 닫으면 직전 목록 탭으로 돌아온다.
  */
 @Composable
 fun HomeScreen(
@@ -129,6 +135,10 @@ fun HomeScreen(
     // 브라우저 탭의 "뷰어로 열기"로 연 경우에만 실패 문구를 브라우저 안에 보여 준다.
     var pendingFromBrowser by remember { mutableStateOf(false) }
     var browserNotice by remember { mutableStateOf<String?>(null) }
+    // 큰 브라우저 창이 열려 있는지. 창은 홈 화면을 다 덮으므로 회전해도 그대로 열려 있게 저장한다.
+    var browserOpen by rememberSaveable { mutableStateOf(false) }
+    // 목록 탭으로 쓸 수 있는 값(브라우저 칸·범위 밖 값이면 마지막 목록 탭).
+    val listTab = HomeTabNavigation.listTab(tab, COMIC_TAB_COUNT)
 
     // 오프라인으로 저장한 화 목록(코어 저장소의 StateFlow).
     val downloads by vm.downloadedChapters.collectAsState()
@@ -146,12 +156,15 @@ fun HomeScreen(
             pendingOpen = false
             pendingFromBrowser = false
             browserNotice = null
+            // 브라우저에서 넘긴 페이지로 뷰어가 열렸으니 큰 창은 접는다.
+            browserOpen = false
             onOpenReader()
         } else if (state.error != null && pendingFromBrowser) {
             // 브라우저에서 넘긴 페이지를 추출하지 못했다 — 뷰어로 가지 않고 브라우저에 머문다.
             pendingOpen = false
             pendingFromBrowser = false
             browserNotice = strings.browserCannotOpen
+            browserOpen = true
             vm.clearError()
         }
     }
@@ -173,6 +186,13 @@ fun HomeScreen(
         vm.load(url)
     }
 
+    // 브라우저는 탭 안의 목록이 아니라 화면을 덮는 큰 창으로 연다. 창을 닫으면 보던 목록 탭으로 돌아간다.
+    val openBrowserWindow: (String?) -> Unit = { url ->
+        browserNotice = null
+        if (!url.isNullOrBlank()) browser.open(url, strings)
+        browserOpen = true
+    }
+
     // 소설 열기. 브라우저에서 눌러도 소설 구역으로 옮겨 가며 연다(오류 문구도 그 구역에 보인다).
     // [renderedHtml]은 브라우저가 그린 DOM — 있으면 SPA 사이트도 그 자리에서 본문을 뽑는다.
     val openNovel: (String, String?) -> Unit = { url, renderedHtml ->
@@ -180,6 +200,8 @@ fun HomeScreen(
             notify(strings.openEmpty)
         } else {
             sectionName = HomeSection.NOVEL.name
+            // 브라우저 창에서 넘어왔으면 창을 먼저 닫는다(리더에서 돌아오면 홈이 그대로 보이게).
+            browserOpen = false
             novel.onUrlChange(url)
             if (renderedHtml.isNullOrBlank()) {
                 novel.open(url) { onOpenNovelReader() }
@@ -238,10 +260,8 @@ fun HomeScreen(
             if (section == HomeSection.NOVEL) {
                 NovelHome(
                     vm = novel,
-                    browser = browser,
-                    browserNotice = browserNotice,
                     onOpenNovel = openNovel,
-                    onOpenComicFromBrowser = openFromBrowser,
+                    onOpenBrowser = openBrowserWindow,
                     notify = notify,
                     modifier = Modifier.weight(1f)
                 )
@@ -286,8 +306,15 @@ fun HomeScreen(
                         strings.tabOffline,
                         strings.tabBrowser
                     ),
-                    selectedIndex = tab,
-                    onSelect = { tab = it },
+                    selectedIndex = listTab,
+                    onSelect = { index ->
+                        // 마지막 칸(브라우저)은 목록이 아니라 큰 창을 연다.
+                        if (HomeTabNavigation.opensBrowserWindow(index, COMIC_TAB_COUNT)) {
+                            openBrowserWindow(null)
+                        } else {
+                            tab = HomeTabNavigation.listTab(index, COMIC_TAB_COUNT)
+                        }
+                    },
                     counts = listOf(vm.recent.size, vm.favorites.size, vm.library.size, downloads.size),
                     compact = true
                 )
@@ -299,7 +326,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                 ) {
                     Crossfade(
-                        targetState = tab,
+                        targetState = listTab,
                         animationSpec = tween(200),
                         label = "homeTab"
                     ) { current ->
@@ -344,13 +371,8 @@ fun HomeScreen(
                                 }
                             )
 
-                            else -> BrowserTab(
-                                state = browser,
-                                strings = strings,
-                                notice = browserNotice,
-                                onOpenInReader = openFromBrowser,
-                                onOpenInNovel = openNovel
-                            )
+                            // 브라우저는 목록 탭이 아니라 큰 창으로 열리므로 여기에 오지 않는다.
+                            else -> Unit
                         }
                     }
                 }
@@ -377,6 +399,29 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        // 브라우저 큰 창: 홈 머리말·주소 카드·알약 탭을 모두 덮고 WebView가 화면을 꽉 쓴다.
+        if (browserOpen) {
+            BrowserWindow(
+                state = browser,
+                strings = strings,
+                notice = browserNotice,
+                onClose = {
+                    browserOpen = false
+                    browserNotice = null
+                    tab = HomeTabNavigation.tabAfterClose(tab, COMIC_TAB_COUNT)
+                },
+                onOpenInReader = { url ->
+                    // 뷰어가 실제로 열릴 때까지 창은 열어 둔다(추출 중 로딩을 보여 주고,
+                    // 실패하면 원래대로 이 화면에 머물며 안내를 띄운다).
+                    openFromBrowser(url)
+                },
+                onOpenInNovel = { url, html ->
+                    browserOpen = false
+                    openNovel(url, html)
+                }
+            )
         }
     }
 

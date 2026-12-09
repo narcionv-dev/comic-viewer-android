@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -85,6 +86,18 @@ interface NovelService {
     fun startBatch(from: NovelChapterView, count: Int)
 
     fun cancelBatch()
+
+    /** 묶음 저장이 지금 돌고 있는지. 서비스를 닫아도 되는지 판단하는 데 쓴다. */
+    val batchRunning: Boolean
+
+    /** 홈 폴더에서 시작한 묶음의 시작점(본문)을 준비하는 중인지. */
+    val startPreparing: Boolean
+
+    /**
+     * 프로세스 범위 코루틴을 멈춘다. 화면이 모두 사라졌고 진행 중인 작업이 없을 때만
+     * [NovelServices.shutdown]이 부른다(직접 부르지 않는다).
+     */
+    fun close()
 
     companion object {
         /** 한 번에 저장할 수 있는 최대 화 수(core의 `NovelBatchDownloader.MAX_COUNT`와 같다). */
@@ -204,6 +217,22 @@ class CoreNovelService(context: Context) : NovelService {
         batches.cancel()
     }
 
+    override val batchRunning: Boolean
+        get() = batches.progress.value?.running == true
+
+    override val startPreparing: Boolean
+        get() = pendingStart?.isActive == true
+
+    /**
+     * 프로세스 범위 코루틴([scope])을 멈춘다. `stateIn` 구독과 시작점 준비가 함께 끝난다.
+     * 묶음 저장이 도는 중이면 부르지 않는다([NovelServices.shutdown]).
+     */
+    override fun close() {
+        pendingStart?.cancel()
+        pendingStart = null
+        scope.cancel()
+    }
+
     /**
      * 묶음 저장의 시작점 화. 넘어온 화에 본문·다음 화가 있으면(리더에서 시작) 그대로 쓴다.
      *
@@ -295,5 +324,33 @@ object NovelServices {
         return synchronized(this) {
             instance ?: CoreNovelService(context.applicationContext).also { instance = it }
         }
+    }
+
+    /**
+     * 화면(ViewModel)이 완전히 사라졌을 때 프로세스 범위 코루틴을 닫는다.
+     *
+     * **묶음 저장이 돌고 있으면 닫지 않는다** — 홈으로 나갔다고 받던 화가 끊기면 안 된다.
+     * 닫은 뒤 다시 필요해지면 [current]가 새로 만든다.
+     *
+     * @return 닫았으면 true, 진행 중인 작업이 있어 그대로 뒀으면 false.
+     */
+    fun shutdown(): Boolean {
+        val held = synchronized(this) {
+            val current = instance ?: return false
+            if (!NovelServiceLifetime.canShutdown(current.batchRunning, current.startPreparing)) {
+                return false
+            }
+            instance = null
+            current
+        }
+        held.close()
+        return true
+    }
+
+    /** 테스트용: 들고 있는 서비스를 바꾸고 이전 것을 돌려준다. */
+    internal fun swap(service: NovelService?): NovelService? = synchronized(this) {
+        val previous = instance
+        instance = service
+        previous
     }
 }

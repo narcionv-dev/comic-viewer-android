@@ -56,8 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kkabi.comicviewer.ui.browser.BrowserState
-import com.kkabi.comicviewer.ui.browser.BrowserTab
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.ChapterCard
@@ -71,14 +69,18 @@ import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.relativeTime
+import com.kkabi.comicviewer.ui.home.HomeTabNavigation
 import com.kkabi.comicviewer.ui.viewer.batchSaveCounts
+
+/** 소설 구역의 알약 탭 수(최근 소설·저장된 소설·브라우저). */
+private const val NOVEL_TAB_COUNT = 3
 
 /**
  * 홈의 **소설** 구역.
  *
  * 위의 주소 카드로 회차를 열고, 아래 알약 탭으로 최근 소설·저장된 소설·브라우저를 오간다.
- * 브라우저는 만화 탭과 같은 [BrowserState]를 그대로 쓰므로, 보던 페이지에서 "소설로 열기"를 누르면
- * 그 주소로 소설 리더가 열린다.
+ * 브라우저 칸은 화면을 덮는 큰 창을 연다([onOpenBrowser]). 만화 구역과 같은 WebView를 쓰므로,
+ * 보던 페이지에서 "소설로 열기"를 누르면 그 주소로 소설 리더가 열린다.
  *
  * 저장된 소설은 작품별 폴더로 묶여 있고, 펼치면 회차 목록과 함께
  * 5~100화 묶음 저장, `.txt` 내보내기(SAF), 폴더 삭제가 있다.
@@ -86,10 +88,8 @@ import com.kkabi.comicviewer.ui.viewer.batchSaveCounts
 @Composable
 fun NovelHome(
     vm: NovelViewModel,
-    browser: BrowserState,
-    browserNotice: String?,
     onOpenNovel: (url: String, renderedHtml: String?) -> Unit,
-    onOpenComicFromBrowser: (String) -> Unit,
+    onOpenBrowser: (url: String?) -> Unit,
     notify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -97,15 +97,16 @@ fun NovelHome(
     val clipboard = LocalClipboardManager.current
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 목록 탭으로 쓸 수 있는 값(브라우저 칸·범위 밖 값이면 마지막 목록 탭).
+    val listTab = HomeTabNavigation.listTab(tab, NOVEL_TAB_COUNT)
     val library by vm.library.collectAsState()
     val batch by vm.batchProgress.collectAsState()
 
-    // 리더에서 "브라우저에서 열기"를 눌러 돌아온 요청 — 브라우저 탭으로 그 화를 연다.
+    // 리더에서 "브라우저에서 열기"를 눌러 돌아온 요청 — 큰 브라우저 창으로 그 화를 연다.
     LaunchedEffect(vm.browserRequest) {
         val url = vm.consumeBrowserRequest() ?: return@LaunchedEffect
         vm.dismissFailure()
-        tab = 2
-        browser.open(url, strings)
+        onOpenBrowser(url)
     }
 
     // SAF 런처는 파일 이름을 먼저 정해 띄우고, 사용자가 고른 uri가 돌아온 뒤에 쓴다.
@@ -189,8 +190,7 @@ fun NovelHome(
             val failedUrl = vm.state.urlInput.trim()
             val openInBrowser: () -> Unit = {
                 vm.clearError()
-                browser.open(failedUrl, strings)
-                tab = 2
+                onOpenBrowser(failedUrl)
             }
             ErrorLine(
                 message = error.displayText(strings),
@@ -204,8 +204,15 @@ fun NovelHome(
         Spacer(Modifier.height(14.dp))
         PillTabRow(
             labels = listOf(strings.novelTabRecent, strings.novelTabSaved, strings.tabBrowser),
-            selectedIndex = tab,
-            onSelect = { tab = it },
+            selectedIndex = listTab,
+            onSelect = { index ->
+                // 마지막 칸(브라우저)은 목록이 아니라 화면을 덮는 큰 창을 연다.
+                if (HomeTabNavigation.opensBrowserWindow(index, NOVEL_TAB_COUNT)) {
+                    onOpenBrowser(null)
+                } else {
+                    tab = HomeTabNavigation.listTab(index, NOVEL_TAB_COUNT)
+                }
+            },
             counts = listOf(vm.recent.size, library.size),
             compact = true
         )
@@ -216,7 +223,7 @@ fun NovelHome(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            Crossfade(targetState = tab, animationSpec = tween(200), label = "novelTab") { current ->
+            Crossfade(targetState = listTab, animationSpec = tween(200), label = "novelTab") { current ->
                 when (current) {
                     0 -> NovelRecentList(
                         items = vm.recent,
@@ -252,13 +259,7 @@ fun NovelHome(
                         onCancelBatch = vm::cancelBatch
                     )
 
-                    else -> BrowserTab(
-                        state = browser,
-                        strings = strings,
-                        notice = browserNotice,
-                        onOpenInReader = onOpenComicFromBrowser,
-                        onOpenInNovel = onOpenNovel
-                    )
+                    else -> Unit
                 }
             }
         }
