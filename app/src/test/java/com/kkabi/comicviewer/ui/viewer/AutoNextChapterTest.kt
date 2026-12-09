@@ -110,6 +110,46 @@ class AutoNextChapterTest {
     }
 
     @Test
+    fun `반반 보기는 일본 만화 순서로 넘겨도 좌우 탭 방향을 뒤집지 않는다`() {
+        // 반반 보기(SPLIT)는 반쪽 페이지가 이미 읽는 순서대로 늘어서 있다(RIGHT → LEFT).
+        // 좌우 탭까지 뒤집으면 넘김이 거꾸로 느껴지므로 한국 만화와 같이 둔다.
+        assertFalse(AutoNextChapter.tapReversed(ReaderMode.SPLIT, reversed = true))
+        assertFalse(AutoNextChapter.tapReversed(ReaderMode.SPLIT, reversed = false))
+        // 2장 보기·1장 보기는 일본 만화 방향을 그대로 따른다.
+        assertTrue(AutoNextChapter.tapReversed(ReaderMode.DOUBLE, reversed = true))
+        assertTrue(AutoNextChapter.tapReversed(ReaderMode.SINGLE, reversed = true))
+        assertFalse(AutoNextChapter.tapReversed(ReaderMode.DOUBLE, reversed = false))
+        assertFalse(AutoNextChapter.tapReversed(ReaderMode.SINGLE, reversed = false))
+    }
+
+    @Test
+    fun `반반 보기 일본 만화 순서에서도 오른쪽 탭이 다음 페이지다`() {
+        val reversed = AutoNextChapter.tapReversed(ReaderMode.SPLIT, reversed = true)
+        // 폭 300 → 세 구역 0~100 / 100~200 / 200~300, 오른쪽=다음 · 왼쪽=이전 · 가운데=바 토글
+        assertEquals(2, AutoNextChapter.tapTarget(x = 250f, page = 1, third = 100f, reversed = reversed))
+        assertEquals(0, AutoNextChapter.tapTarget(x = 50f, page = 1, third = 100f, reversed = reversed))
+        assertEquals(null, AutoNextChapter.tapTarget(x = 150f, page = 1, third = 100f, reversed = reversed))
+        // 마지막 페이지에서 오른쪽을 계속 탭하면 다음 화로 넘어간다(넘기는 방식도 그대로).
+        assertEquals(
+            AutoNextChapter.TapAction.OPEN_NEXT,
+            AutoNextChapter.tapAction(
+                AutoNextChapter.tapTarget(x = 250f, page = 4, third = 100f, reversed = reversed),
+                pageCount = 5,
+                hasNext = true
+            )
+        )
+        // 첫 페이지에서 왼쪽 탭은 아무 일도 하지 않는다.
+        assertEquals(
+            AutoNextChapter.TapAction.NONE,
+            AutoNextChapter.tapAction(
+                AutoNextChapter.tapTarget(x = 50f, page = 0, third = 100f, reversed = reversed),
+                pageCount = 5,
+                hasNext = true
+            )
+        )
+    }
+
+    @Test
     fun `마지막 페이지를 넘어서면 다음 화로 가고 없으면 마지막 화를 알린다`() {
         val pageCount = 5
         val last = pageCount - 1

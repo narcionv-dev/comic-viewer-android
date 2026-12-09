@@ -38,7 +38,8 @@ private val PullThreshold = 48.dp
  * 페이지를 한 장씩 넘기는 모드(가로 1장·2장·반반).
  *
  * - 한 번 탭: 화면 가운데는 상·하단 바 토글, 좌우 가장자리는 이전/다음 페이지.
- *   일본 만화 방향([reversed])이면 좌우 탭의 방향도 뒤집힌다.
+ *   일본 만화 방향([reversed])이면 좌우 탭의 방향도 뒤집힌다. 다만 반반 보기([ReaderMode.SPLIT])는
+ *   반쪽이 이미 읽는 순서로 늘어서 있어 탭 방향을 뒤집지 않는다([AutoNextChapter.tapReversed]).
  * - 더블탭·핀치: 확대. 확대한 동안에는 한 손가락 끌기가 화면 이동을 맡는다.
  * - 마지막 페이지에서 다음 방향을 탭하거나 한 번 더 밀면 다음 화로 넘어간다.
  *   다음 화가 없으면 [onLastPage]로 "마지막 화" 안내만 한다.
@@ -68,6 +69,8 @@ fun PagedReader(
         val width = constraints.maxWidth.toFloat()
         val third = width / 3f
         val pageCount = pagerState.pageCount
+        // 반반 보기는 반쪽 순서가 읽는 순서를 이미 정하므로 좌우 탭은 뒤집지 않는다.
+        val tapReversed = AutoNextChapter.tapReversed(mode, reversed)
 
         // 다음 화를 여는 중이면 중복 호출하지 않는다(화당 1회는 화면 쪽 가드가 함께 맡는다).
         fun openNext() {
@@ -119,7 +122,7 @@ fun PagedReader(
                         x = position.x,
                         page = page,
                         third = third,
-                        reversed = reversed
+                        reversed = tapReversed
                     )
                     when (AutoNextChapter.tapAction(target, pageCount, hasNextChapter)) {
                         AutoNextChapter.TapAction.PAGE -> if (target != null) {
