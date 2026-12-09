@@ -71,6 +71,8 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
      *
      * - [html]이 비었거나 너무 크면 [NovelExtractException].
      * - [url]이 잘못됐으면 [NovelExtractException](`normalizeUrl`이 던진다).
+     * - 사이트 전용 소스가 있는 호스트(마루마루)면 [SITE_HAS_OWN_SOURCE_MESSAGE]로 실패한다.
+     *   그런 사이트는 [NovelRepository.loadChapter]가 전용 소스로 열어 이전/다음 화·작품명까지 맞춘다.
      * - 본문을 찾지 못하거나 글자가 [MIN_BODY_CHARS]자보다 적으면 [NovelExtractException].
      *
      * 던지는 `message`는 사용자에게 그대로 보여 줄 수 있는 문장이다. 부르는 쪽(ui)은 이 실패를
@@ -82,7 +84,12 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
         if (source.length > MAX_RENDERED_HTML_CHARS) {
             throw NovelExtractException("페이지가 너무 커서 열지 못했어요.")
         }
-        val chapter = parsePage(source, normalizeUrl(url))
+        val target = normalizeUrl(url)
+        // 사이트 전용 소스가 있는 곳은 그 소스로 열어야 이전/다음 화·작품명이 맞는다(화면 DOM보다 정확하다).
+        if (MarumaruUrls.isMarumaruHost(target.toHttpUrlOrNull()?.host.orEmpty())) {
+            throw NovelExtractException(SITE_HAS_OWN_SOURCE_MESSAGE)
+        }
+        val chapter = parsePage(source, target)
         if (chapter.charCount < MIN_BODY_CHARS) throw NovelExtractException(RENDERED_TOO_SHORT_MESSAGE)
         return chapter
     }
@@ -399,6 +406,9 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
 
         /** 브라우저가 그린 DOM에서도 본문을 충분히 찾지 못했을 때의 안내 문장. */
         const val RENDERED_TOO_SHORT_MESSAGE = "이 화면에서 본문을 충분히 읽지 못했어요."
+
+        /** 사이트 전용 소스가 있는 호스트를 브라우저 DOM으로 열려고 할 때의 안내 문장. */
+        const val SITE_HAS_OWN_SOURCE_MESSAGE = "이 사이트는 앱의 전용 소스로 열어요."
 
         // ------------------------------------------------------------ 본문 고르기
 

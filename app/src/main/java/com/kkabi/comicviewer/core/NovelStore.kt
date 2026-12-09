@@ -23,10 +23,14 @@ import java.util.UUID
  * ```
  * novels/
  *   novelpia.com_novel_1234/          ← 작품별 폴더(seriesKey)
- *     _series.json                    ← 작품명·최근 저장 시각
+ *     _series.json                    ← 작품명·최근 저장 시각(+ 회차 목록 캐시)
  *     3f2a91c0d47b8e15.json           ← 화 하나(제목·이전/다음 화·본문 문단)
  *     a1b2c3d4e5f60718.json
  * ```
+ *
+ * `_series.json`에는 사이트가 회차 목록을 따로 주는 경우(마루마루처럼 100건씩 페이지로 받는 곳) 그 목록을
+ * `episodes`(회차 번호 → 사이트 회차 id)로 함께 남긴다. 다음 실행에서 목록을 다시 받지 않으려는 것이다
+ * ([saveEpisodeIndex]·[episodeIndex]). 화 파일마다 같은 목록을 되풀이하지 않으려고 작품 정보에만 둔다.
  *
  * `seriesKey`는 화 주소의 정규화된 접두(호스트 + 작품을 가리키는 경로 조각, 필요하면 작품 번호 쿼리)를
  * 파일 이름으로 쓸 수 있게 바꾼 값이다. 같은 작품의 화들은 주소가 달라도 같은 폴더에 모인다.
@@ -123,6 +127,49 @@ class NovelStore(private val rootDir: File) {
         }
     }
 
+    // ---------------------------------------------------------------- 회차 목록 캐시
+
+    /**
+     * 작품 정보(`_series.json`)에 남긴 회차 목록(회차 번호 → 사이트 회차 id). 없으면 빈 맵.
+     *
+     * 사이트가 회차 목록을 따로 주는 곳(마루마루)에서 다음 화를 알기 위해 매번 목록을 받지 않게 쓴다.
+     */
+    suspend fun episodeIndex(seriesKey: String): Map<Int, String> = withContext(Dispatchers.IO) {
+        readSeriesEpisodes(File(File(rootDir, safeFolder(seriesKey)), SERIES_META_NAME))
+    }
+
+    /**
+     * 회차 목록을 작품 정보(`_series.json`)에 남긴다. 이미 있는 항목은 덮어쓰고, 없던 항목은 더한다.
+     *
+     * 같은 목록이 이미 있으면 파일을 쓰지 않는다(묶음 저장에서 화마다 다시 쓰지 않게).
+     * 작품 폴더가 아직 없으면 만든다(화를 저장하기 전에 열기만 해도 목록은 남겨 둔다).
+     *
+     * @return 실제로 바뀐 것이 있어 썼으면 true.
+     */
+    suspend fun saveEpisodeIndex(seriesKey: String, episodes: Map<Int, String>): Boolean =
+        withContext(Dispatchers.IO) {
+            writeLock.withLock {
+                if (episodes.isEmpty()) return@withLock false
+                val dir = File(rootDir, safeFolder(seriesKey))
+                val file = File(dir, SERIES_META_NAME)
+                val existing = readSeriesEpisodes(file)
+                val merged = java.util.TreeMap<Int, String>(existing)
+                var changed = false
+                for ((number, id) in episodes) {
+                    val value = id.trim()
+                    if (number <= 0 || value.isEmpty()) continue
+                    if (merged.put(number, value) != value) changed = true
+                }
+                if (!changed && file.isFile) return@withLock false
+                if (merged.isEmpty()) return@withLock false
+                if (!dir.isDirectory && !dir.mkdirs()) return@withLock false
+                val previous = readSeriesMeta(file)
+                val savedAt = (previous?.get("savedAtMillis") as? Number)?.toLong() ?: System.currentTimeMillis()
+                writeSeriesMeta(file, seriesKey, readSeriesTitle(file), savedAt, merged)
+                true
+            }
+        }
+
     // ---------------------------------------------------------------- .txt 본문
 
     /**
@@ -193,20 +240,38 @@ class NovelStore(private val rootDir: File) {
         }
 
         val metaFile = File(dir, SERIES_META_NAME)
-        val existingTitle = readSeriesTitle(metaFile)
+        val previousMeta = readSeriesMeta(metaFile)
+        val existingTitle = (previousMeta?.get("title") as? String)?.trim()?.takeIf { it.isNotEmpty() }
         val newTitle = chapter.seriesTitle?.trim()?.takeIf { it.isNotEmpty() }
         val title = newTitle ?: existingTitle ?: novelSeriesTitle(chapter.title, url, chapter.seriesTitle)
         if (title.isNotBlank() && (title != existingTitle || !metaFile.isFile)) {
-            writeSeriesMeta(metaFile, seriesKey, title, savedAt)
+            writeSeriesMeta(metaFile, seriesKey, title, savedAt, readSeriesEpisodes(metaFile))
         }
     }
 
-    private fun writeSeriesMeta(file: File, key: String, title: String, savedAt: Long) {
+    /**
+     * 작품 정보 파일을 쓴다. [title]이 null이면 작품명 줄을 넣지 않는다(회차 목록만 먼저 남길 때).
+     * [episodes]가 비어 있으면 `episodes` 키 자체를 쓰지 않는다(예전 형식 그대로).
+     */
+    private fun writeSeriesMeta(
+        file: File,
+        key: String,
+        title: String?,
+        savedAt: Long,
+        episodes: Map<Int, String>
+    ) {
         val json = buildString {
             append("{\n")
             append("  \"version\": ").append(SERIES_META_VERSION).append(",\n")
             append("  \"key\": ").append(NovelJson.quote(key)).append(",\n")
-            append("  \"title\": ").append(NovelJson.quote(title)).append(",\n")
+            if (!title.isNullOrBlank()) {
+                append("  \"title\": ").append(NovelJson.quote(title)).append(",\n")
+            }
+            if (episodes.isNotEmpty()) {
+                val entries = episodes.entries.sortedBy { it.key }
+                    .joinToString(", ") { "${NovelJson.quote(it.key.toString())}: ${NovelJson.quote(it.value)}" }
+                append("  \"episodes\": {").append(entries).append("},\n")
+            }
             append("  \"savedAtMillis\": ").append(savedAt).append("\n")
             append("}\n")
         }
@@ -271,12 +336,27 @@ class NovelStore(private val rootDir: File) {
             .mapNotNull { readStored(it) }
     }
 
-    private fun readSeriesTitle(file: File): String? {
+    /** 작품 정보 파일을 읽는다. 없거나 깨졌으면 null. */
+    private fun readSeriesMeta(file: File): Map<*, *>? {
         if (!file.isFile) return null
-        return runCatching {
-            val root = NovelJson.parse(file.readText(Charsets.UTF_8)) as? Map<*, *>
-            (root?.get("title") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
+        return runCatching { NovelJson.parse(file.readText(Charsets.UTF_8)) as? Map<*, *> }.getOrNull()
+    }
+
+    private fun readSeriesTitle(file: File): String? =
+        (readSeriesMeta(file)?.get("title") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** 작품 정보의 `episodes`(회차 번호 → 회차 id). 없거나 깨진 항목은 건너뛴다. */
+    private fun readSeriesEpisodes(file: File): Map<Int, String> {
+        val root = readSeriesMeta(file) ?: return emptyMap()
+        val raw = root["episodes"] as? Map<*, *> ?: return emptyMap()
+        val episodes = java.util.TreeMap<Int, String>()
+        for ((key, value) in raw) {
+            val number = (key as? String)?.trim()?.toIntOrNull() ?: (key as? Number)?.toInt() ?: continue
+            val id = (value as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            if (number <= 0) continue
+            episodes[number] = id
+        }
+        return episodes
     }
 
     /** 디스크를 다시 훑어 [library]를 채운다. */

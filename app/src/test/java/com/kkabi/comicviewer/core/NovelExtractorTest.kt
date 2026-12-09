@@ -349,11 +349,11 @@ class NovelExtractorTest {
             </body></html>
         """.trimIndent()
 
-        val chapter = NovelExtractor().parseHtml(html, "https://marumaru114.com/novel/48744/2381803")
+        val chapter = NovelExtractor().parseHtml(html, "https://spa-site.test/novel/48744/2381803")
 
         assertEquals("12화 귀환", chapter.title)
         assertEquals("검은 바다", chapter.seriesTitle)
-        assertEquals("https://marumaru114.com/novel/48744/2381803", chapter.url)
+        assertEquals("https://spa-site.test/novel/48744/2381803", chapter.url)
         assertEquals(
             listOf(
                 "바람이 거세게 불었다. 그는 코트 깃을 세우고 골목을 걸었다.",
@@ -367,8 +367,8 @@ class NovelExtractorTest {
             "스크립트·댓글이 섞이면 안 돼요: ${chapter.paragraphs}",
             chapter.paragraphs.none { it.contains("스크립트 안의 글자") || it.contains("재밌어요") }
         )
-        assertEquals("https://marumaru114.com/novel/48744/2381802", chapter.prevUrl)
-        assertEquals("https://marumaru114.com/novel/48744/2381804", chapter.nextUrl)
+        assertEquals("https://spa-site.test/novel/48744/2381802", chapter.prevUrl)
+        assertEquals("https://spa-site.test/novel/48744/2381804", chapter.nextUrl)
     }
 
     @Test
@@ -431,7 +431,7 @@ class NovelExtractorTest {
         """.trimIndent()
 
         val error = assertThrows(NovelExtractException::class.java) {
-            NovelExtractor().parseHtml(html, "https://marumaru114.com/novel/48744/2381803")
+            NovelExtractor().parseHtml(html, "https://spa-site.test/novel/48744/2381803")
         }
         assertEquals(NovelExtractor.SCRIPT_ONLY_MESSAGE, error.message)
     }
