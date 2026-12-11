@@ -286,7 +286,8 @@ class CoreNovelService(context: Context) : NovelService {
             failedTitles = progress.failedTitles,
             running = progress.running,
             preparing = progress.running && progress.phase == NovelBatchDownloader.Phase.Preparing,
-            stoppedReason = progress.stoppedReason
+            stoppedReason = progress.stoppedReason,
+            remaining = progress.remaining
         )
 
     private fun chapterView(chapter: NovelChapter): NovelChapterView = NovelChapterView(

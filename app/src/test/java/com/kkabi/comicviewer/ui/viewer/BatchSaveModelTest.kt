@@ -30,7 +30,9 @@ class BatchSaveModelTest {
         failedTitles: List<String> = emptyList(),
         running: Boolean = true,
         phase: ChapterBatchDownloader.Phase = ChapterBatchDownloader.Phase.Downloading,
-        stoppedReason: String? = null
+        stoppedReason: String? = null,
+        currentImagesDone: Int = 0,
+        currentImagesTotal: Int = 0
     ) = ChapterBatchDownloader.BatchProgress(
         total = total,
         done = done,
@@ -39,7 +41,9 @@ class BatchSaveModelTest {
         running = running,
         failedTitles = failedTitles,
         phase = phase,
-        stoppedReason = stoppedReason
+        stoppedReason = stoppedReason,
+        currentImagesDone = currentImagesDone,
+        currentImagesTotal = currentImagesTotal
     )
 
     @Test
@@ -149,6 +153,70 @@ class BatchSaveModelTest {
     }
 
     @Test
+    fun `받는 중에는 지금 화의 이미지 진행과 남은 화를 함께 보여 준다`() {
+        val view = batchSaveView(
+            progress(
+                total = 5,
+                done = 2,
+                currentTitle = "원피스 12화",
+                currentImagesDone = 41,
+                currentImagesTotal = 98
+            ),
+            strings
+        )
+        assertTrue(view.running)
+        assertEquals("2/5화 · 원피스 12화", view.progressText)
+        // 지금 화 안에서 98장 중 41장 — 수와 작은 막대를 함께 그린다.
+        assertEquals("41/98장", view.imagesText)
+        assertEquals(41, view.imagePercent)
+        assertEquals("3화 남음", view.remainingText)
+        // 100장짜리 화를 받는 중에도 막대가 0%에 멈추지 않는다: (2 + 0.41) / 5 = 48%.
+        assertEquals(48, view.percent)
+    }
+
+    @Test
+    fun `이미지 장 수를 모르면 장 표기를 숨기고 남은 화만 보여 준다`() {
+        val view = batchSaveView(
+            progress(total = 5, done = 2, currentTitle = "원피스 12화", currentImagesTotal = 0),
+            strings
+        )
+        assertNull(view.imagesText)
+        assertNull(view.imagePercent)
+        assertEquals("3화 남음", view.remainingText)
+        // 장 수를 몰라도 화 단위 진행률은 그대로 나온다.
+        assertEquals(40, view.percent)
+    }
+
+    @Test
+    fun `준비 중에는 아직 모르는 장·남은 화 표기를 하지 않는다`() {
+        val view = batchSaveView(
+            progress(
+                total = 5,
+                done = 0,
+                phase = ChapterBatchDownloader.Phase.Preparing,
+                currentImagesDone = 0,
+                currentImagesTotal = 0
+            ),
+            strings
+        )
+        assertTrue(view.preparing)
+        assertNull(view.imagesText)
+        assertNull(view.remainingText)
+    }
+
+    @Test
+    fun `끝난 뒤에는 남은 화 표기 없이 결과 문장만 남긴다`() {
+        val view = batchSaveView(
+            progress(total = 5, done = 3, failedCount = 2, running = false, phase = ChapterBatchDownloader.Phase.Finished),
+            strings
+        )
+        assertNull(view.remainingText)
+        assertNull(view.imagesText)
+        assertNull(view.imagePercent)
+        assertEquals("5화 중 3화 저장 · 2화 실패", view.resultText)
+    }
+
+    @Test
     fun `화 수 버튼은 5·10·20·50·100화 다섯 개다`() {
         val counts = batchSaveCounts(strings)
         assertEquals(listOf(5, 10, 20, 50, 100), counts.options.map { it.count })
@@ -180,5 +248,14 @@ class BatchSaveModelTest {
         assertEquals(KoreanStrings.batchNote, ChineseStrings.batchNote)
         assertEquals(KoreanStrings.browserCannotOpen, EnglishStrings.browserCannotOpen)
         assertEquals(KoreanStrings.autoDeleteHint, ChineseStrings.autoDeleteHint)
+
+        // 보관함 비우기·진행량 문구도 한국어 기본값만 넣고 다른 언어는 그대로 쓴다(외국어 키트는 늘리지 않는다).
+        assertEquals("보관함 비우기", KoreanStrings.libraryClear)
+        assertEquals("작품 12개", KoreanStrings.libraryItems.format(12))
+        assertEquals("2화 남음", KoreanStrings.batchRemaining.format(2))
+        assertEquals("41/98장", KoreanStrings.batchImages.format(41, 98))
+        assertEquals(KoreanStrings.libraryClear, EnglishStrings.libraryClear)
+        assertEquals(KoreanStrings.batchRemaining, ChineseStrings.batchRemaining)
+        assertTrue(KoreanStrings.libraryClearBody.format(3).contains("3개"))
     }
 }

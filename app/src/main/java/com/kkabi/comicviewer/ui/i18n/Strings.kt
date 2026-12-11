@@ -164,6 +164,21 @@ data class UiStrings(
     val batchNote: String = "앱을 다시 켜면 이어받지 않아요. 받은 화는 그대로 남아요.",
     val batchDismiss: String = "닫기",
 
+    // 묶음 저장 진행량 (2026-12-11 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    /** 지금 받는 화의 이미지 진행("41/98장"). 받는 중이 아니거나 장 수를 모르면 보이지 않는다. */
+    val batchImages: String = "%1\$d/%2\$d장",
+    /** 아직 받지 않은 화 수("2화 남음"). */
+    val batchRemaining: String = "%d화 남음",
+
+    // 보관함 비우기 (2026-12-11 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val libraryClear: String = "보관함 비우기",
+    /** 보관함 탭 맨 위에 담긴 작품 수("작품 12개"). */
+    val libraryItems: String = "작품 %d개",
+    val libraryClearTitle: String = "보관함을 비울까요?",
+    val libraryClearBody: String = "보관함에 담긴 %d개 작품과 최근 기록을 비워요.\n즐겨찾기·저장된 화·보던 자리는 그대로 남아요.",
+    val libraryClearConfirm: String = "비우기",
+    val libraryCleared: String = "보관함을 비웠어요",
+
     // 작품별 폴더 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
     val folderChapterCount: String = "%d화 저장",
     val folderTotalSize: String = "총 %s",

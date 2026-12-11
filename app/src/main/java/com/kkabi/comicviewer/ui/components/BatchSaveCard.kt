@@ -38,7 +38,7 @@ import com.kkabi.comicviewer.ui.viewer.BatchSaveView
  * 회차 묶음 저장(5·10·20·50·100화) 카드.
  *
  * - 아무 것도 받지 않을 때: "5화"·"10화"·"20화"·"50화"·"100화" 버튼(세 개씩 두 줄)
- * - 받는 중: "준비 중" 또는 "3/5화 · 원피스 12화" + 진행률 + 취소
+ * - 받는 중: "준비 중" 또는 "3/5화 · 원피스 12화" + 진행률 + `41/98장`·`2화 남음` + 취소
  * - 끝났을 때: "5화 중 3화 저장 · 2화 실패" + 실패 목록 + 다시 받기·닫기
  *
  * 만화 뷰어 하단 바와 소설 리더 하단 바가 같은 카드를 쓴다. 두 화면 모두 어두운 HUD 위에 얹으므로
@@ -100,6 +100,46 @@ fun BatchSaveCard(
                             color = Coral400,
                             trackColor = Color.White.copy(alpha = 0.18f)
                         )
+                    }
+                    // 지금 화의 이미지 진행("41/98장")과 남은 화 수("2화 남음").
+                    // 작은 막대는 지금 화 안에서만 얼마나 받았는지 보여 준다(전체 막대와 따로).
+                    if (view.imagesText != null || view.remainingText != null) {
+                        Spacer(Modifier.height(5.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val imagesText = view.imagesText
+                            if (imagesText != null) {
+                                Text(
+                                    text = imagesText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1
+                                )
+                                view.imagePercent?.let { imagePercent ->
+                                    Spacer(Modifier.width(6.dp))
+                                    LinearProgressIndicator(
+                                        progress = { imagePercent.coerceIn(0, 100) / 100f },
+                                        modifier = Modifier
+                                            .width(46.dp)
+                                            .height(3.dp)
+                                            .clip(CircleShape),
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        trackColor = Color.White.copy(alpha = 0.18f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            view.remainingText?.let { remaining ->
+                                Text(
+                                    text = remaining,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                     view.stoppedReason?.let { reason ->
                         Spacer(Modifier.height(6.dp))

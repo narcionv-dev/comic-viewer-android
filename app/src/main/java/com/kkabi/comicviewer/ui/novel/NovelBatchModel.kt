@@ -74,7 +74,8 @@ fun novelBatchView(progress: NovelBatchProgress?, strings: UiStrings): BatchSave
             showCancel = true,
             showRetry = false,
             showDismiss = false,
-            note = note
+            note = note,
+            remainingText = if (preparing) null else remainingText(progress, strings)
         )
     }
 
@@ -110,4 +111,14 @@ private fun percentOf(progress: NovelBatchProgress): Int? {
     if (total <= 0) return null
     val done = progress.done.coerceIn(0, total)
     return (done * 100 / total)
+}
+
+/**
+ * 아직 저장하지 않은 화 수 표기("2화 남음"). 받는 중이고 남은 화가 있을 때만 보여 준다.
+ * 끝난 뒤에는 결과 문장([BatchSaveView.resultText])이 저장·실패 수를 이미 알려 준다.
+ */
+private fun remainingText(progress: NovelBatchProgress, strings: UiStrings): String? {
+    if (!progress.running) return null
+    val remaining = progress.remaining
+    return if (remaining > 0) strings.batchRemaining.format(remaining) else null
 }

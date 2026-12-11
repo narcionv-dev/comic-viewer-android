@@ -83,7 +83,12 @@ data class NovelBatchProgress(
     val failedTitles: List<String> = emptyList(),
     val running: Boolean = false,
     val preparing: Boolean = false,
-    val stoppedReason: String? = null
+    val stoppedReason: String? = null,
+    /**
+     * 아직 저장하지 않은 화 수(처리 중인 화 포함). 화면의 "2화 남음" 표기에 쓴다.
+     * core `NovelBatchDownloader.BatchProgress.remaining`을 그대로 옮겨 온다.
+     */
+    val remaining: Int = (total - done).coerceAtLeast(0)
 )
 
 /** 소설 회차를 열지 못한 이유. */

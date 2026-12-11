@@ -355,6 +355,10 @@ fun HomeScreen(
                                 onRemove = { url ->
                                     vm.removeFromLibrary(url)
                                     notify(strings.removed)
+                                },
+                                onClear = {
+                                    vm.clearLibrary()
+                                    notify(strings.libraryCleared)
                                 }
                             )
 
@@ -580,9 +584,12 @@ private fun FavoriteList(
 private fun LibraryList(
     items: List<FavoritesStore.LibraryEntry>,
     onOpen: (String) -> Unit,
-    onRemove: (String) -> Unit
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit
 ) {
     val strings = LocalStrings.current
+    // "보관함 비우기"는 되돌릴 수 없으므로 확인 창을 거친다(즐겨찾기·저장본은 지우지 않는다는 것도 함께 알린다).
+    var pendingClear by remember { mutableStateOf(false) }
     if (items.isEmpty()) {
         EmptyState(
             icon = Icons.Filled.Home,
@@ -596,6 +603,9 @@ private fun LibraryList(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
+        item(key = "library-clear") {
+            LibraryClearRow(count = items.size, onClick = { pendingClear = true })
+        }
         items(items = items, key = { it.url }) { item ->
             val badge = if (item.finished) strings.finished else strings.reading
             val time = if (item.lastReadAt > 0L) relativeTime(item.lastReadAt, strings) else ""
@@ -609,6 +619,70 @@ private fun LibraryList(
                 onRemove = { onRemove(item.url) }
             )
         }
+    }
+
+    if (pendingClear) {
+        AlertDialog(
+            onDismissRequest = { pendingClear = false },
+            title = { Text(strings.libraryClearTitle) },
+            text = { Text(strings.libraryClearBody.format(items.size)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingClear = false
+                        onClear()
+                    }
+                ) {
+                    Text(strings.libraryClearConfirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClear = false }) {
+                    Text(strings.close)
+                }
+            }
+        )
+    }
+}
+
+/**
+ * 보관함 탭 맨 위의 "보관함 비우기" 줄. 담긴 작품 수를 먼저 보여 주고 오른쪽에 버튼을 둔다.
+ * 한 번에 지우는 줄이라 다른 삭제 줄([FolderDeleteRow])과 같은 오류 색을 쓴다.
+ */
+@Composable
+private fun LibraryClearRow(count: Int, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val strings = LocalStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = strings.libraryItems.format(count),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(Modifier.weight(1f))
+        Icon(
+            imageVector = Icons.Filled.Close,
+            contentDescription = null,
+            tint = colors.error.copy(alpha = 0.85f),
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = strings.libraryClear,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.error,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 

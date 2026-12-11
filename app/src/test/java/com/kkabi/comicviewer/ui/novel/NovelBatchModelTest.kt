@@ -56,6 +56,35 @@ class NovelBatchModelTest {
     }
 
     @Test
+    fun `받는 중에는 남은 화 수를 함께 보여 준다`() {
+        val view = novelBatchView(
+            NovelBatchProgress(total = 5, done = 2, currentTitle = "12화", running = true),
+            strings
+        )
+        assertEquals("2/5화 · 12화", view.progressText)
+        assertEquals("3화 남음", view.remainingText)
+    }
+
+    @Test
+    fun `준비 중에는 남은 화 수를 아직 보여 주지 않는다`() {
+        val view = novelBatchView(
+            NovelBatchProgress(total = 5, done = 0, running = true, preparing = true),
+            strings
+        )
+        assertNull(view.remainingText)
+    }
+
+    @Test
+    fun `끝나면 남은 화 표기 없이 결과만 남긴다`() {
+        val view = novelBatchView(
+            NovelBatchProgress(total = 5, done = 3, running = false, failedCount = 2),
+            strings
+        )
+        assertNull(view.remainingText)
+        assertEquals("5화 중 3화 저장 · 2화 실패", view.resultText)
+    }
+
+    @Test
     fun `끝나면 저장 결과와 실패 목록을 보여 준다`() {
         val view = novelBatchView(
             NovelBatchProgress(
