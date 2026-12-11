@@ -928,11 +928,25 @@ private fun DownloadChip(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (state) {
-                    is DownloadState.Downloading -> CircularProgressIndicator(
-                        modifier = Modifier.size(11.dp),
-                        strokeWidth = 1.5.dp,
-                        color = contentColor
-                    )
+                    is DownloadState.Downloading -> {
+                        // 장 단위 진행([DownloadChipModel.progress])을 알아오면 그만큼 링을 채운다.
+                        val progress = model.progress
+                        if (progress != null) {
+                            CircularProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.5.dp,
+                                color = contentColor,
+                                trackColor = contentColor.copy(alpha = 0.28f)
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.5.dp,
+                                color = contentColor
+                            )
+                        }
+                    }
 
                     is DownloadState.Completed -> Icon(
                         imageVector = Icons.Filled.Check,

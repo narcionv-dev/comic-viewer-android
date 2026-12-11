@@ -238,6 +238,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { runCatching { favoritesStore.removeFromLibrary(url) } }
     }
 
+    /**
+     * 보관함을 통째로 비운다. **즐겨찾기와 오프라인 저장 화는 지우지 않는다.**
+     *
+     * [alsoClearRecent]가 true면 최근 기록(최근 탭)도 함께 비운다. 이어보기 위치(`pos_*`)는 코어가
+     * 남겨 두므로, 비운 뒤 그 화를 다시 열면 보던 자리에서 이어진다. 비운 뒤 새로 읽는 작품만
+     * 다시 보관함에 쌓인다(코어 `touchLibrary`).
+     */
+    fun clearLibrary(alsoClearRecent: Boolean = true) {
+        viewModelScope.launch {
+            runCatching { favoritesStore.clearLibrary() }
+            if (alsoClearRecent) {
+                runCatching { positionStore.clearRecent() }
+                refreshRecent()
+            }
+        }
+    }
+
     fun setFinished(url: String, title: String, finished: Boolean, onResult: () -> Unit = {}) {
         if (url.isBlank()) return
         viewModelScope.launch {

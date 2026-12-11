@@ -17,6 +17,9 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
  * @param failedTitles 저장하지 못한 화 제목들
  * @param showProgress 진행률 막대를 그릴지
  * @param percent 진행률(0~100). 알 수 없으면 null(불확정 막대)
+ * @param imagesText 지금 받는 화의 이미지 진행("41/98장"). 모르면 null
+ * @param imagePercent 지금 화 안에서의 이미지 진행(0~100). 모르면 null(작은 막대를 그리지 않는다)
+ * @param remainingText 아직 받지 않은 화 수("2화 남음"). 결과 카드에서는 null
  */
 data class BatchSaveView(
     val idle: Boolean,
@@ -31,7 +34,10 @@ data class BatchSaveView(
     val showCancel: Boolean,
     val showRetry: Boolean,
     val showDismiss: Boolean,
-    val note: String
+    val note: String,
+    val imagesText: String? = null,
+    val imagePercent: Int? = null,
+    val remainingText: String? = null
 )
 
 /** 묶음 저장 화 수 버튼 하나 — 누르면 [count]화를 한 번에 저장한다. */
@@ -104,6 +110,15 @@ fun batchSaveView(
 
             else -> strings.batchProgressNoTitle.format(progress.done, progress.total)
         }
+        // 지금 화의 이미지 진행("41/98장")은 코어가 장 수를 알려 줬을 때만 쓴다.
+        val imagesText = if (!preparing && progress.hasCurrentImages) {
+            strings.batchImages.format(
+                progress.currentImagesDone.coerceIn(0, progress.currentImagesTotal),
+                progress.currentImagesTotal
+            )
+        } else {
+            null
+        }
         return BatchSaveView(
             idle = false,
             preparing = preparing,
@@ -117,7 +132,10 @@ fun batchSaveView(
             showCancel = true,
             showRetry = false,
             showDismiss = false,
-            note = note
+            note = note,
+            imagesText = imagesText,
+            imagePercent = if (imagesText != null) progress.currentImagePercent else null,
+            remainingText = if (preparing) null else remainingText(progress, strings)
         )
     }
 
@@ -145,4 +163,17 @@ fun batchSaveView(
         showDismiss = true,
         note = note
     )
+}
+
+/**
+ * 아직 받지 않은 화 수 표기("2화 남음"). 받는 중이고 남은 화가 있을 때만 보여 준다.
+ * 끝난 뒤에는 결과 문장([BatchSaveView.resultText])이 저장·실패 수를 이미 알려 준다.
+ */
+private fun remainingText(
+    progress: ChapterBatchDownloader.BatchProgress,
+    strings: UiStrings
+): String? {
+    if (!progress.running) return null
+    val remaining = progress.remaining
+    return if (remaining > 0) strings.batchRemaining.format(remaining) else null
 }
