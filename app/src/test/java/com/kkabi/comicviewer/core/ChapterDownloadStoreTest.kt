@@ -357,4 +357,42 @@ class ChapterDownloadStoreTest {
         assertTrue("성공해야 해요: ${result.exceptionOrNull()}", result.isSuccess)
         assertTrue(result.getOrThrow().images.all { it.url.startsWith("http") })
     }
+
+    // ---------------------------------------------------------------- 이미지 진행 알림
+
+    @Test
+    fun `이미지 진행 콜백은 한 장마다 받은 장수와 전체 장수를 알려 준다`() = runBlocking {
+        val store = store(temp.newFolder("store"))
+        val chapter = chapter(pageCount = 3)
+        val seen = ArrayList<Pair<Int, Int>>()
+
+        val saved = store.downloadChapterAndWait(chapter) { done, total ->
+            synchronized(seen) { seen.add(done to total) }
+        }
+
+        assertTrue(saved)
+        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), synchronized(seen) { seen.toList() })
+    }
+
+    @Test
+    fun `이미지 진행 콜백은 실패하는 화에서도 받은 만큼만 알리고 끝난다`() = runBlocking {
+        val store = store(temp.newFolder("store"))
+        // 두 번째 이미지가 404라서 1장 받고 실패한다.
+        val broken = chapter(pageCount = 3).copy(
+            images = listOf(
+                ComicImage("${server.baseUrl}/img/1.jpg", "${server.baseUrl}/comic/1"),
+                ComicImage("${server.baseUrl}/missing", "${server.baseUrl}/comic/1"),
+                ComicImage("${server.baseUrl}/img/3.jpg", "${server.baseUrl}/comic/1")
+            )
+        )
+        val seen = ArrayList<Int>()
+
+        val saved = store.downloadChapterAndWait(broken) { done, _ ->
+            synchronized(seen) { seen.add(done) }
+        }
+
+        assertFalse(saved)
+        assertEquals("실패한 화는 저장되지 않아요", false, store.isDownloaded(broken.url))
+        assertEquals(listOf(1), synchronized(seen) { seen.toList() })
+    }
 }

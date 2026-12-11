@@ -1,5 +1,9 @@
 package com.kkabi.comicviewer.core
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -12,6 +16,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 
 /**
@@ -291,5 +296,32 @@ class NovelBatchDownloaderTest {
         val progress = awaitBatchFinished()
         assertEquals(3, progress.done)
         assertEquals(1, server.requestsTo("/novel/1234/2").size)
+    }
+
+    @Test
+    fun `남은 화 수는 받는 동안 줄고 끝나면 0이 된다`() {
+        server.pageDelayMs = 120L
+        val chapters = publishChapters(3)
+        // 진행 상황을 한 번도 놓치지 않도록 흘러가는 값을 모은다(저장이 워낙 빨라서 폴링은 놓친다).
+        val seen = Collections.synchronizedList(ArrayList<NovelBatchDownloader.BatchProgress>())
+        val collector = CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            batch.progress.collect { progress -> if (progress != null) seen.add(progress) }
+        }
+
+        try {
+            batch.start(chapters[0], 3)
+            awaitBatchFinished()
+        } finally {
+            collector.cancel()
+        }
+
+        val all = synchronized(seen) { seen.toList() }
+        assertTrue("진행 상황이 하나도 없어요", all.isNotEmpty())
+        assertTrue(
+            "남은 수는 언제나 전체 - 끝난 화여야 해요: $all",
+            all.all { it.remaining == (it.total - it.done).coerceAtLeast(0) }
+        )
+        assertTrue("받는 중에 남은 화 수가 보여야 해요: $all", all.any { it.running && it.remaining in 1..2 })
+        assertEquals(0, all.last().remaining)
     }
 }

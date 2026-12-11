@@ -36,6 +36,14 @@ data class DownloadedChapterSummary(
     fun series(): SeriesRef = SeriesInfo.resolve(title, url, seriesTitle, seriesKey)
 }
 
+/**
+ * 화 하나를 받는 동안 이미지 진행을 알리는 콜백. `(지금까지 받은 장수, 이 화의 전체 장수)`.
+ *
+ * [ChapterDownloadStore.downloadChapterAndWait]·[ChapterBatchDownloader]가 "이 화에서 몇 장 중 몇 장"을
+ * 화면에 보여 주는 데 쓴다. 받기 시작할 때 0장부터 시작해 한 장을 저장할 때마다 1씩 늘어난다.
+ */
+typealias ImageProgressListener = (done: Int, total: Int) -> Unit
+
 /** 화 하나의 다운로드 진행 상태. */
 sealed interface DownloadState {
     /** 받는 중이 아니고 저장된 것도 없는 상태. */
@@ -113,9 +121,16 @@ class ChapterDownloadStore(
      *
      * 이미 받는 중인 화면 아무 것도 하지 않는다(같은 화를 두 번 눌러도 한 번만 받는다).
      * 받기는 [Dispatchers.IO]에서 돌고, 이 함수는 바로 돌아온다. 진행 상황은 [states]로 본다.
+     *
+     * [onImageProgress]를 넘기면 이미지 한 장을 저장할 때마다 `(받은 장수, 전체 장수)`로 불린다.
+     * 여러 화를 이어서 받을 때([ChapterBatchDownloader]) "이 화에서 몇 장 중 몇 장"을 보여 주는 데 쓴다.
+     * 같은 화를 이미 받는 중이라 새 작업을 걸지 않았으면 이 콜백은 불리지 않는다(먼저 건 작업의 콜백만 산다).
      */
-    fun downloadChapter(chapter: ComicChapter) {
-        startDownload(chapter)
+    fun downloadChapter(
+        chapter: ComicChapter,
+        onImageProgress: ImageProgressListener? = null
+    ) {
+        startDownload(chapter, onImageProgress)
     }
 
     /**
@@ -127,11 +142,17 @@ class ChapterDownloadStore(
      * 이 함수만 저장이 끝날 때까지 돌아오지 않는다. 부른 코루틴이 취소되면 기다리기를 멈추지만,
      * 저장 작업 자체는 [cancelDownload]로 멈춰야 한다.
      *
+     * [onImageProgress]를 넘기면 이미지 한 장을 저장할 때마다 `(받은 장수, 전체 장수)`로 불린다.
+     * 화 단위 진행만으로는 알 수 없는 "이 화에서 몇 장 남았는지"를 화면에 보여 주는 데 쓴다.
+     *
      * @return 저장이 끝나 저장본이 있으면 true, 실패했거나 취소됐으면 false.
      */
-    suspend fun downloadChapterAndWait(chapter: ComicChapter): Boolean {
+    suspend fun downloadChapterAndWait(
+        chapter: ComicChapter,
+        onImageProgress: ImageProgressListener? = null
+    ): Boolean {
         val key = chapter.url.trim()
-        val job = startDownload(chapter) ?: return isDownloaded(key)
+        val job = startDownload(chapter, onImageProgress) ?: return isDownloaded(key)
         job.join()
         return isDownloaded(key)
     }
@@ -139,8 +160,9 @@ class ChapterDownloadStore(
     /**
      * [chapter]의 저장 작업을 걸고 그 작업을 돌려준다(이미 받는 중이면 그 작업).
      * 걸 수 없으면(주소가 비었거나 이미지가 없으면) null.
+     * [onImageProgress]는 새 작업을 걸었을 때만 그 작업에 붙는다(이미 받는 중이면 무시된다).
      */
-    private fun startDownload(chapter: ComicChapter): Job? {
+    private fun startDownload(chapter: ComicChapter, onImageProgress: ImageProgressListener?): Job? {
         val url = chapter.url.trim()
         if (url.isEmpty()) return null
         if (chapter.images.isEmpty()) {
@@ -152,7 +174,7 @@ class ChapterDownloadStore(
             val running = jobs[url]
             if (running != null && running.isActive) return running
             setState(url, DownloadState.Downloading(0, chapter.images.size))
-            val job = scope.launch { runDownload(chapter, url) }
+            val job = scope.launch { runDownload(chapter, url, onImageProgress) }
             jobs[url] = job
             return job
         }
@@ -248,7 +270,11 @@ class ChapterDownloadStore(
 
     // ---------------------------------------------------------------- 내부
 
-    private suspend fun runDownload(chapter: ComicChapter, url: String) {
+    private suspend fun runDownload(
+        chapter: ComicChapter,
+        url: String,
+        onImageProgress: ImageProgressListener? = null
+    ) {
         // 이 작업이 어떤 코루틴인지 기억해 둔다. 취소된 옛 작업이 늦게 끝나면서
         // 같은 화의 새 작업 상태·등록을 건드리지 않게 하려면 필요하다.
         val self = coroutineContext[Job]
@@ -273,6 +299,7 @@ class ChapterDownloadStore(
                 File(tempDir, name).writeBytes(bytes)
                 metaImages.add(MetaImage(name, image.referer))
                 setStateFrom(url, self, DownloadState.Downloading(index + 1, images.size))
+                notifyImages(url, self, onImageProgress, index + 1, images.size)
             }
 
             coroutineContext.ensureActive()
@@ -363,6 +390,29 @@ class ChapterDownloadStore(
 
     private fun setState(url: String, state: DownloadState) {
         synchronized(lock) { applyStateLocked(url, state) }
+    }
+
+    /**
+     * 이미지 진행을 [listener]에게 알린다.
+     *
+     * 지금 이 화의 작업이 [self]일 때만 부르고, 취소된 옛 작업이 늦게 끝나면서 새 작업의 진행을
+     * 엉뚱한 숫자로 덮어쓰지 않게 한다. 리스너에서 난 오류는 저장을 망치지 않도록 삼킨다.
+     * 리스너는 저장 쪽 잠금을 잡지 않은 채로 부른다(리스너가 다른 잠금을 잡아도 막히지 않게).
+     */
+    private fun notifyImages(
+        url: String,
+        self: Job?,
+        listener: ImageProgressListener?,
+        done: Int,
+        total: Int
+    ) {
+        if (listener == null || self == null) return
+        val superseded = synchronized(lock) {
+            val running = jobs[url]
+            running != null && running !== self
+        }
+        if (superseded) return
+        runCatching { listener(done, total) }
     }
 
     /**

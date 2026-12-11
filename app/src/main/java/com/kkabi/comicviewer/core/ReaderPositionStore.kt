@@ -22,7 +22,10 @@ private val Context.readerPositions: DataStore<Preferences> by preferencesDataSt
  *
  * DataStore는 앱을 지우기 전까지 남으므로 앱을 껐다 켜도 이어보기가 유지된다.
  */
-class ReaderPositionStore(private val context: Context) {
+class ReaderPositionStore private constructor(private val dataStore: DataStore<Preferences>) {
+
+    /** 앱에서 쓰는 기본 생성자. `reader_positions` DataStore 하나를 함께 쓴다. */
+    constructor(context: Context) : this(context.readerPositions)
 
     data class Position(val index: Int, val total: Int, val updatedAt: Long)
 
@@ -37,13 +40,13 @@ class ReaderPositionStore(private val context: Context) {
     /** 읽던 위치를 저장한다. [index]는 화면 맨 위에 보이는 이미지 번호(0부터). */
     suspend fun save(chapterUrl: String, index: Int, total: Int) {
         val now = System.currentTimeMillis()
-        context.readerPositions.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[positionKey(chapterUrl)] = "$index|$total|$now"
         }
     }
 
     suspend fun load(chapterUrl: String): Position? {
-        val raw = context.readerPositions.data.first()[positionKey(chapterUrl)] ?: return null
+        val raw = dataStore.data.first()[positionKey(chapterUrl)] ?: return null
         val parts = raw.split("|")
         if (parts.size < 3) return null
         val index = parts[0].toIntOrNull() ?: return null
@@ -55,7 +58,7 @@ class ReaderPositionStore(private val context: Context) {
     /** 최근 기록 목록에 이 화를 맨 앞으로 올린다. 같은 화는 중복해서 쌓지 않는다. */
     suspend fun remember(chapterUrl: String, title: String, index: Int, total: Int) {
         val now = System.currentTimeMillis()
-        context.readerPositions.edit { prefs ->
+        dataStore.edit { prefs ->
             val list = parseRecent(prefs[RECENT_KEY])
                 .filterNot { it.url == chapterUrl }
                 .toMutableList()
@@ -75,13 +78,13 @@ class ReaderPositionStore(private val context: Context) {
     }
 
     suspend fun recent(limit: Int = RECENT_LIMIT): List<RecentChapter> {
-        val raw = context.readerPositions.data.first()[RECENT_KEY] ?: return emptyList()
+        val raw = dataStore.data.first()[RECENT_KEY] ?: return emptyList()
         return parseRecent(raw).take(limit)
     }
 
     /** 이 화의 위치와 최근 기록을 지운다. */
     suspend fun forget(chapterUrl: String) {
-        context.readerPositions.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(positionKey(chapterUrl))
             val list = parseRecent(prefs[RECENT_KEY]).filterNot { it.url == chapterUrl }
             prefs[RECENT_KEY] = toJson(list)
@@ -90,7 +93,18 @@ class ReaderPositionStore(private val context: Context) {
 
     /** 즐겨찾기처럼 화 목록과 무관하게 위치만 지울 때. */
     suspend fun clear(chapterUrl: String) {
-        context.readerPositions.edit { prefs -> prefs.remove(positionKey(chapterUrl)) }
+        dataStore.edit { prefs -> prefs.remove(positionKey(chapterUrl)) }
+    }
+
+    /**
+     * 최근 기록을 모두 비운다. **이어보기 위치(`pos_*`)는 그대로 둔다.**
+     *
+     * 보관함 비우기에서 [FavoritesStore.clearLibrary]와 잔에 부르는 메서드다. 목록만 비워도
+     * 다시 그 화를 열면 이어보기 위치로 돌아간다. 영속 저장소에서 `recent_json` 키를 지우므로
+     * 앱을 꺼도 빈 상태가 남는다. 이미 비어 있어도 안전하다.
+     */
+    suspend fun clearRecent() {
+        dataStore.edit { prefs -> prefs.remove(RECENT_KEY) }
     }
 
     private fun positionKey(chapterUrl: String) =
@@ -141,6 +155,11 @@ class ReaderPositionStore(private val context: Context) {
 
     companion object {
         const val RECENT_LIMIT = 30
-        private val RECENT_KEY = stringPreferencesKey("recent_json")
+
+        /** 단위 테스트용 생성. 앱에서는 Context를 받는 생성자를 쓴다. */
+        internal fun forTest(dataStore: DataStore<Preferences>): ReaderPositionStore =
+            ReaderPositionStore(dataStore)
+
+        internal val RECENT_KEY = stringPreferencesKey("recent_json")
     }
 }

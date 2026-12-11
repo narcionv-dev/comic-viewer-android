@@ -79,6 +79,12 @@ class NovelBatchDownloader(
         /** 묶음이 끝났는지(완료·실패·취소 모두). */
         val isFinished: Boolean get() = !running
 
+        /**
+         * 아직 저장하지 않은 화 수(처리 중인 화 포함). 끝난 뒤 실패가 있으면 실패한 화 수와 같다.
+         * 화면의 "2화 남음" 표기에 이 값을 쓴다.
+         */
+        val remaining: Int get() = (total - done).coerceAtLeast(0)
+
         /** 진행률 0~100. [total]이 0이면 0. */
         val percent: Int get() = if (total <= 0) 0 else (done * 100 / total).coerceIn(0, 100)
     }

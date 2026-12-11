@@ -68,6 +68,8 @@ class ChapterBatchDownloader(
      * @param failedTitles 저장하지 못한 화 제목(실패한 순서대로). 실패가 없으면 빈 목록.
      * @param phase 진행 단계.
      * @param stoppedReason 다음 화를 열지 못해 요청한 화 수보다 일찍 멈췄을 때의 안내 문장. 아니면 null.
+     * @param currentImagesDone 지금 받는 화에서 이미 저장한 이미지 수. 받는 중이 아니면 0.
+     * @param currentImagesTotal 지금 받는 화의 전체 이미지 수. 모르면(받는 중이 아니면) 0.
      */
     data class BatchProgress(
         val total: Int,
@@ -77,13 +79,44 @@ class ChapterBatchDownloader(
         val running: Boolean,
         val failedTitles: List<String> = emptyList(),
         val phase: Phase = if (running) Phase.Downloading else Phase.Finished,
-        val stoppedReason: String? = null
+        val stoppedReason: String? = null,
+        val currentImagesDone: Int = 0,
+        val currentImagesTotal: Int = 0
     ) {
         /** 묶음이 끝났는지(완료·실패·취소 모두). */
         val isFinished: Boolean get() = !running
 
-        /** 진행률 0~100. [total]이 0이면 0. */
-        val percent: Int get() = if (total <= 0) 0 else (done * 100 / total).coerceIn(0, 100)
+        /**
+         * 아직 다 받지 않은 화 수(지금 받는 화 포함). 끝난 뒤 실패가 있으면 실패한 화 수와 같다.
+         * 화면의 "3화 남음" 표기에 이 값을 쓴다.
+         */
+        val remaining: Int get() = (total - done).coerceAtLeast(0)
+
+        /** 지금 화에서 이미지 몇 장을 받았는지. 받는 중이 아니면 0. */
+        val hasCurrentImages: Boolean get() = currentImagesTotal > 0
+
+        /**
+         * 지금 화 안에서의 이미지 진행률 0~100. 전체 장수를 모르면 0.
+         * 화면의 "24/98장" 옆에 작은 막대를 그릴 때 쓴다.
+         */
+        val currentImagePercent: Int
+            get() = if (currentImagesTotal <= 0) 0
+            else (currentImagesDone.coerceIn(0, currentImagesTotal) * 100 / currentImagesTotal)
+
+        /**
+         * 진행률 0~100. [total]이 0이면 0.
+         *
+         * 화 단위([done])에 지금 화의 이미지 진행([currentImagePercent])을 더해 계산한다.
+         * 그래서 100장짜리 화 하나를 받는 동안에도 막대가 0%에 멈춰 있지 않고 조금씩 찬다.
+         */
+        val percent: Int
+            get() {
+                if (total <= 0) return 0
+                val finished = done.coerceIn(0, total)
+                if (finished >= total) return 100
+                val fraction = currentImagePercent.toDouble() / 100.0
+                return ((finished + fraction) * 100.0 / total).toInt().coerceIn(0, 100)
+            }
     }
 
     private val lock = Any()
@@ -202,10 +235,17 @@ class ChapterBatchDownloader(
                     continue
                 }
 
+                val pages = chapter.images.size
                 synchronized(lock) { if (token === self) activeUrl = chapter.url }
-                publish(self, total, done, title, failed, stoppedReason, Phase.Downloading)
+                publish(self, total, done, title, failed, stoppedReason, Phase.Downloading, 0, pages)
 
-                val saved = store.downloadChapterAndWait(chapter)
+                // 이미지 한 장을 저장할 때마다 지금 화의 진행(몇 장 중 몇 장)을 알린다.
+                val saved = store.downloadChapterAndWait(chapter) { imagesDone, imagesTotal ->
+                    publish(
+                        self, total, done, title, failed, stoppedReason, Phase.Downloading,
+                        imagesDone, imagesTotal
+                    )
+                }
                 synchronized(lock) { if (token === self) activeUrl = null }
                 if (saved) done++
                 val stopped = synchronized(lock) { cancelRequested || token !== self }
@@ -281,7 +321,9 @@ class ChapterBatchDownloader(
         currentTitle: String?,
         failed: List<String>,
         stoppedReason: String?,
-        phase: Phase
+        phase: Phase,
+        currentImagesDone: Int = 0,
+        currentImagesTotal: Int = 0
     ) {
         synchronized(lock) {
             if (token !== self) return
@@ -293,7 +335,9 @@ class ChapterBatchDownloader(
                 running = true,
                 failedTitles = failed.toList(),
                 phase = phase,
-                stoppedReason = stoppedReason
+                stoppedReason = stoppedReason,
+                currentImagesDone = if (currentTitle == null) 0 else currentImagesDone,
+                currentImagesTotal = if (currentTitle == null) 0 else currentImagesTotal
             )
         }
     }

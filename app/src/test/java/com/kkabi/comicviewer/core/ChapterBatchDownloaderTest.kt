@@ -312,4 +312,82 @@ class ChapterBatchDownloaderTest {
         assertNull(batch.progress.value)
         assertFalse(store.isDownloaded(chapters[0].url))
     }
+
+    // ---------------------------------------------------------------- 남은 화·이미지 진행
+
+    @Test
+    fun `남은 화 수와 퍼센트는 지금 화의 이미지 진행을 반영한다`() {
+        val progress = ChapterBatchDownloader.BatchProgress(
+            total = 5,
+            done = 2,
+            currentTitle = "3화",
+            failedCount = 0,
+            running = true,
+            currentImagesDone = 1,
+            currentImagesTotal = 4
+        )
+
+        assertEquals(3, progress.remaining)
+        assertEquals(25, progress.currentImagePercent)
+        assertTrue("2화 + 1-4장 = (2.25/5) = 45%", progress.percent in 44..45)
+        assertTrue(progress.hasCurrentImages)
+
+        // 이미지 장수를 모르면 화 단위 진행만 센다(예전 값과 같다).
+        val unknown = progress.copy(currentImagesDone = 0, currentImagesTotal = 0)
+        assertEquals(0, unknown.currentImagePercent)
+        assertEquals(40, unknown.percent)
+        assertFalse(unknown.hasCurrentImages)
+
+        // 다 받은 화보다 많이 셈돼도 남은 수는 음수가 되지 않는다.
+        val over = progress.copy(done = 9)
+        assertEquals(0, over.remaining)
+        assertEquals(100, over.percent)
+
+        val empty = progress.copy(total = 0, done = 0)
+        assertEquals(0, empty.remaining)
+        assertEquals(0, empty.percent)
+    }
+
+    @Test
+    fun `받는 동안 남은 화 수와 지금 화의 이미지 장수를 알려 준다`() {
+        server.imageDelayMs = 120L
+        val chapters = publishChapters(3, pages = 3)
+
+        batch.start(chapters[0], 3)
+
+        // 1화를 마치고 2화를 받는 중: 지금 2/3화, 남은 화 2, 이 화 이미지 1-3장.
+        val mid = awaitBatch {
+            it.running && it.done == 1 && it.currentTitle == "2화" && it.currentImagesDone >= 1
+        }
+        assertEquals(3, mid.total)
+        assertEquals(2, mid.remaining)
+        assertEquals(3, mid.currentImagesTotal)
+        assertTrue("받은 장수는 1~3장이어야 해요: ${mid.currentImagesDone}", mid.currentImagesDone in 1..3)
+        assertEquals(mid.currentImagesDone * 100 / 3, mid.currentImagePercent)
+        assertTrue("이미지 진행이 막대에 반영돼야 해요: ${mid.percent}", mid.percent >= 44)
+
+        val finished = awaitBatchFinished()
+        assertEquals(3, finished.done)
+        assertEquals(0, finished.remaining)
+        assertEquals(0, finished.currentImagesTotal)
+        assertEquals(0, finished.currentImagesDone)
+        assertEquals(100, finished.percent)
+    }
+
+    @Test
+    fun `화 하나가 실패해도 남은 수는 다음 화부터 다시 맞는다`() {
+        val chapters = publishChapters(3, pages = 1)
+        val broken = chapters[1].copy(
+            images = listOf(ComicImage("${server.baseUrl}/missing", chapters[1].url))
+        )
+        server.pageHtmlByPath["/comic/2"] = html(broken)
+
+        batch.start(chapters[0], 3)
+        val finished = awaitBatchFinished()
+
+        assertEquals(2, finished.done)
+        assertEquals(1, finished.failedCount)
+        // 끝난 뒤 남은 수는 "받지 못한 화 수"(실패한 화)와 같다.
+        assertEquals(1, finished.remaining)
+    }
 }

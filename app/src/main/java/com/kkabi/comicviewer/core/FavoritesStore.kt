@@ -30,7 +30,10 @@ private val Context.favoritePreferences: DataStore<Preferences> by preferencesDa
  * ui에서는 `val favorites = FavoritesStore(context)`처럼 하나 만들어 쓰고,
  * 목록 화면은 [favoritesFlow]·[libraryFlow]를 구독하면 바뀔 때마다 자동으로 갱신된다.
  */
-class FavoritesStore(private val context: Context) {
+class FavoritesStore private constructor(private val dataStore: DataStore<Preferences>) {
+
+    /** 앱에서 쓰는 기본 생성자. `comic_favorites` DataStore 하나를 함께 쓴다. */
+    constructor(context: Context) : this(context.favoritePreferences)
 
     /** 즐겨찾기 한 항목. [addedAt]은 처음 담은 시각(밀리초). */
     data class Favorite(
@@ -49,7 +52,7 @@ class FavoritesStore(private val context: Context) {
     )
 
     // 저장 파일이 깨져도 앱이 죽지 않도록 읽기 오류는 빈 값으로 넘긴다.
-    private val preferences: Flow<Preferences> = context.favoritePreferences.data
+    private val preferences: Flow<Preferences> = dataStore.data
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
 
     /** 즐겨찾기 목록(최근에 담은 것부터). 화면에서 구독한다. */
@@ -78,7 +81,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun addFavorite(url: String, title: String = ""): Favorite {
         val key = requireUrl(url)
         var saved = newFavorite(key, title)
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseFavorites(prefs[FAVORITES_KEY])
             val existing = current.firstOrNull { it.url == key }
             val entry = when {
@@ -98,7 +101,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun removeFavorite(url: String): Boolean {
         val key = keyOf(url) ?: return false
         var removed = false
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseFavorites(prefs[FAVORITES_KEY])
             val next = current.filterNot { it.url == key }
             removed = next.size != current.size
@@ -114,7 +117,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun toggleFavorite(url: String, title: String = ""): Boolean {
         val key = requireUrl(url)
         var favorite = false
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseFavorites(prefs[FAVORITES_KEY])
             favorite = current.none { it.url == key }
             val next = if (favorite) {
@@ -133,7 +136,7 @@ class FavoritesStore(private val context: Context) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return false
         var renamed = false
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseFavorites(prefs[FAVORITES_KEY])
             renamed = current.any { it.url == key }
             if (renamed) {
@@ -147,7 +150,7 @@ class FavoritesStore(private val context: Context) {
 
     /** 즐겨찾기를 모두 비운다. */
     suspend fun clearFavorites() {
-        context.favoritePreferences.edit { prefs -> prefs.remove(FAVORITES_KEY) }
+        dataStore.edit { prefs -> prefs.remove(FAVORITES_KEY) }
     }
 
     // ---------------------------------------------------------------- 보관함
@@ -174,7 +177,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun saveToLibrary(url: String, title: String = "", finished: Boolean = false): LibraryEntry {
         val key = requireUrl(url)
         var saved = newLibraryEntry(key, title, finished)
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseLibrary(prefs[LIBRARY_KEY])
             val existing = current.firstOrNull { it.url == key }
             val entry = existing?.let { old ->
@@ -196,7 +199,7 @@ class FavoritesStore(private val context: Context) {
         val key = requireUrl(url)
         val now = System.currentTimeMillis()
         var saved = newLibraryEntry(key, title, finished = false)
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseLibrary(prefs[LIBRARY_KEY])
             val existing = current.firstOrNull { it.url == key }
             val entry = if (existing == null) {
@@ -219,7 +222,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun setFinished(url: String, finished: Boolean, title: String = ""): LibraryEntry {
         val key = requireUrl(url)
         var saved = newLibraryEntry(key, title, finished = finished)
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseLibrary(prefs[LIBRARY_KEY])
             val existing = current.firstOrNull { it.url == key }
             val entry = existing?.let { old ->
@@ -241,7 +244,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun toggleFinished(url: String, title: String = ""): Boolean {
         val key = requireUrl(url)
         var finished = false
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseLibrary(prefs[LIBRARY_KEY])
             val existing = current.firstOrNull { it.url == key }
             finished = existing?.finished != true
@@ -263,7 +266,7 @@ class FavoritesStore(private val context: Context) {
     suspend fun removeFromLibrary(url: String): Boolean {
         val key = keyOf(url) ?: return false
         var removed = false
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = parseLibrary(prefs[LIBRARY_KEY])
             val next = current.filterNot { it.url == key }
             removed = next.size != current.size
@@ -272,9 +275,15 @@ class FavoritesStore(private val context: Context) {
         return removed
     }
 
-    /** 보관함을 모두 비운다. */
+    /**
+     * 보관함을 모두 비운다. **즐겨찾기와 오프라인 저장 화 파일은 그대로 둔다.**
+     *
+     * 영속 저장소(DataStore의 `library_json`)에서 보관함 키를 지우므로 앱을 꺼도 비운 상태가 남는다.
+     * 이미 비어 있어도 안전하다. 화면의 "보관함 비우기"는 이 메서드 하나만 부르면 되고,
+     * 최근 기록(`ReaderPositionStore`)까지 함께 비우려면 [ReaderPositionStore.clearRecent]를 잔에 부른다.
+     */
     suspend fun clearLibrary() {
-        context.favoritePreferences.edit { prefs -> prefs.remove(LIBRARY_KEY) }
+        dataStore.edit { prefs -> prefs.remove(LIBRARY_KEY) }
     }
 
     // ---------------------------------------------------------------- 공통
@@ -287,7 +296,7 @@ class FavoritesStore(private val context: Context) {
 
     /** 저장된 즐겨찾기·보관함을 모두 지운다. */
     suspend fun clearAll() {
-        context.favoritePreferences.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(FAVORITES_KEY)
             prefs.remove(LIBRARY_KEY)
         }
@@ -412,7 +421,11 @@ class FavoritesStore(private val context: Context) {
         /** 보관함 최대 개수. */
         const val LIBRARY_LIMIT = 200
 
-        private val FAVORITES_KEY = stringPreferencesKey("favorites_json")
-        private val LIBRARY_KEY = stringPreferencesKey("library_json")
+        /** 단위 테스트용 생성. 앱에서는 Context를 받는 생성자를 쓴다. */
+        internal fun forTest(dataStore: DataStore<Preferences>): FavoritesStore =
+            FavoritesStore(dataStore)
+
+        internal val FAVORITES_KEY = stringPreferencesKey("favorites_json")
+        internal val LIBRARY_KEY = stringPreferencesKey("library_json")
     }
 }
