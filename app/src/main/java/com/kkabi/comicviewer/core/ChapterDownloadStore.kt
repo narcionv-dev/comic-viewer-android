@@ -460,7 +460,8 @@ class ChapterDownloadStore(
                     DownloadRequest(
                         url = image.url,
                         referer = image.referer.ifBlank { chapter.url },
-                        headers = siteRequest.headers,
+                        // 소스가 만든 헤더에 이 장의 Referer를 확정해 넣는다(추출 당시 페이지 주소).
+                        headers = siteRequest.headers + ("Referer" to image.referer.ifBlank { chapter.url }),
                         hostConcurrency = hostConcurrency,
                         minIntervalMillis = sourceInterval,
                         challengeMarkers = requirement.challengeMarkers,

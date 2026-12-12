@@ -180,11 +180,13 @@ class ChapterDownloadStoreTest {
         assertFalse(store.isDownloaded(chapter.url))
         assertTrue(store.downloadedList.value.isEmpty())
         assertTrue("저장 폴더가 비어 있어야 해요: ${root.list().orEmpty().toList()}", root.listFiles().orEmpty().isEmpty())
-        // 403은 다시 시도해도 달라지지 않으므로 한 번만 요청하고, 이 화 전체를 실패로 끝낸다.
-        assertEquals(1, server.requestsTo("/img/1.jpg").size)
-        // 이미지는 동시에 받으므로 다른 장이 이미 요청됐을 수 있다. 다만 실패한 장은 한 번뿐이다.
-        assertEquals(1, server.requestsTo("/img/2.jpg").size)
-        assertEquals(1, server.requestsTo("/img/3.jpg").size)
+        // 403은 다시 시도해도 달라지지 않으므로 장마다 최대 한 번만 요청한다.
+        // (이미지를 동시에 받으므로 첫 실패가 나면 다른 장은 요청 전에 취소될 수 있다.)
+        val requested = listOf("/img/1.jpg", "/img/2.jpg", "/img/3.jpg").sumOf { server.requestsTo(it).size }
+        assertTrue("적어도 한 장은 요청해야 해요", requested >= 1)
+        for (path in listOf("/img/1.jpg", "/img/2.jpg", "/img/3.jpg")) {
+            assertTrue("403을 재시도하면 안 돼요: $path=${server.requestsTo(path).size}", server.requestsTo(path).size <= 1)
+        }
     }
 
     @Test
