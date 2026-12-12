@@ -71,8 +71,11 @@
 
 ## Final Result
 
-- 커밋/CI: 아래 "까바 연동 명세"의 기준 커밋 `e54cf46` 위에 코어 P0를 커밋·푸시. `Build APK` 결과와 커밋 해시는 전달 보고에 기록.
-- APK 전달: 까바 `ui/`(NeedsBrowser 카드·설정 UI·CookieBridge 연결) 합류 뒤 `main` 병합본 한 번 전달하는 기존 규칙(2번 방식) 유지.
+- **커밋**: `ee9fbc8`(코어 P0 본체) → `75fa5c0`(이미지 Referer 확정·403 테스트 정리). 기준 `e54cf46`(v1.0.59) 위.
+- **CI `Build APK`**: 두 커밋 모두 성공 — `ee9fbc8` run `49038178341`, `75fa5c0` run `49038484829`.
+  단계별 `Unit test core`(453건) · `Build debug APK` · `Verify APK signing certificate`(고정 지문 `203f025e…02fc9` 일치) 모두 success.
+- **APK 전달**: 까바 `ui/`(NeedsBrowser 카드·설정 UI·CookieBridge 연결) 합류 뒤 `main` 병합본 한 번 전달하는 기존 규칙(2번 방식) 유지.
+- **까바에 전달할 것**: 이 문서의 「까바(ui) 연동 명세」 — 기준 커밋 `e54cf46` + 위 두 커밋, 메서드 시그니처·설정 키·범위 표.
 
 ---
 

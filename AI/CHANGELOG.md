@@ -31,7 +31,8 @@
   `AI/CURRENT_TASK.md`, `AI/TECHNICAL.md`
 - **변경 이유**: 같은 화 저장 시간 단축(동시 4장), 실패율 감소(재시도·검증), 차단 사이트에서 사람이 통과한 세션 재사용,
   사이트 규칙을 `ui/` 수정 없이 추가 — `work/hitomi_analysis/REPORT.md` + ChatGPT 검토 P0
-- **테스트 결과**: `gradle --offline testDebugUnitTest` **453건 통과(실패 0)**, `assembleDebug` 성공, CI `Build APK`는 푸시 뒤 기록
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **453건 통과(실패 0)**, `assembleDebug` 성공,
+  CI `Build APK` 성공 — `ee9fbc8` run 49038178341 · `75fa5c0` run 49038484829(고정 서명 지문 일치)
 - **주의사항**: `ui/`는 무수정(하위 호환). `DownloadState` 서브타입 추가 없음. 캡차 자동 우회 없음(사용자가 통과한 세션 재사용까지).
   설정 변경은 다음 요청부터 적용. 까바 연동 명세는 `AI/CURRENT_TASK.md`의 「까바(ui) 연동 명세」
 
