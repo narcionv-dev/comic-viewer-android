@@ -26,7 +26,9 @@ private val Context.uiSettings: DataStore<Preferences> by preferencesDataStore(n
  *
  * - [themeMode]: 시스템/라이트/다크
  * - [language]: 한국어/English/中文 (앱 안에서 즉시 바뀐다)
- * - [defaultMode]: 뷰어를 열 때의 기본 읽기 모드
+ * - [defaultMode]: 뷰어를 열 때의 기본 읽기 모드(홈 설정에서 고른 값)
+ * - [lastMode]: 뷰어에서 마지막으로 고른 읽기 모드. 다음 화·다음 실행에서 이 모드로 시작한다.
+ *   null이면 아직 뷰어에서 고른 적이 없다는 뜻이고, 그때는 [defaultMode]를 쓴다.
  * - [splitOrder]: 반반 모드의 기본 방향(LR=좌→우 한국 만화, RL=우→좌 일본 만화)
  * - [rotation]: 본문 회전 각도(0/90/180/270). 화를 넘겨도 그대로 유지한다.
  * - [hideSmallImages]: 110px 미만 아이콘·배너를 목록에서 감출지
@@ -38,6 +40,8 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.KO,
     val defaultMode: ReaderMode = ReaderMode.WEBTOON,
+    /** 뷰어에서 마지막으로 고른 읽기 모드(없으면 null). 다음 화·다음 실행은 이 모드로 시작한다. */
+    val lastMode: ReaderMode? = null,
     val splitOrder: HalfOrder = HalfOrder.LR,
     val rotation: Int = 0,
     val hideSmallImages: Boolean = true,
@@ -49,10 +53,16 @@ data class AppSettings(
  * 설정을 DataStore에 저장하고 [settingsFlow]로 알려 준다.
  *
  * 저장 파일이 깨져도 앱이 죽지 않도록 읽기 오류는 기본값으로 넘긴다.
+ *
+ * 테스트에는 [FakePreferencesDataStore][com.kkabi.comicviewer.core.FakePreferencesDataStore] 같은
+ * 가짜 [DataStore]를 넘겨 안드로이드 `Context` 없이 영속 저장을 확인한다.
  */
-class SettingsStore(private val context: Context) {
+class SettingsStore(private val dataStore: DataStore<Preferences>) {
 
-    private val preferences: Flow<Preferences> = context.uiSettings.data
+    /** 앱 설정 파일(`ui_settings`)을 쓰는 기본 생성자. */
+    constructor(context: Context) : this(context.uiSettings)
+
+    private val preferences: Flow<Preferences> = dataStore.data
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
 
     val settingsFlow: Flow<AppSettings> = preferences.map { prefs ->
@@ -60,6 +70,7 @@ class SettingsStore(private val context: Context) {
             themeMode = parseThemeMode(prefs[THEME_KEY]),
             language = parseLanguage(prefs[LANGUAGE_KEY]),
             defaultMode = parseReaderMode(prefs[MODE_KEY]),
+            lastMode = parseReaderModeOrNull(prefs[LAST_MODE_KEY]),
             splitOrder = parseHalfOrder(prefs[ORDER_KEY]),
             rotation = parseRotation(prefs[ROTATION_KEY]),
             hideSmallImages = prefs[HIDE_SMALL_KEY] ?: true,
@@ -69,35 +80,40 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.uiSettings.edit { it[THEME_KEY] = mode.name }
+        dataStore.edit { it[THEME_KEY] = mode.name }
     }
 
     suspend fun setLanguage(language: AppLanguage) {
-        context.uiSettings.edit { it[LANGUAGE_KEY] = language.name }
+        dataStore.edit { it[LANGUAGE_KEY] = language.name }
     }
 
     suspend fun setDefaultMode(mode: ReaderMode) {
-        context.uiSettings.edit { it[MODE_KEY] = mode.name }
+        dataStore.edit { it[MODE_KEY] = mode.name }
+    }
+
+    /** 뷰어에서 마지막으로 고른 읽기 모드를 바로 저장한다(다음 화·다음 실행에 쓰인다). */
+    suspend fun setLastReaderMode(mode: ReaderMode) {
+        dataStore.edit { it[LAST_MODE_KEY] = mode.name }
     }
 
     suspend fun setSplitOrder(order: HalfOrder) {
-        context.uiSettings.edit { it[ORDER_KEY] = order.name }
+        dataStore.edit { it[ORDER_KEY] = order.name }
     }
 
     suspend fun setRotation(degrees: Int) {
-        context.uiSettings.edit { it[ROTATION_KEY] = parseRotation(degrees) }
+        dataStore.edit { it[ROTATION_KEY] = parseRotation(degrees) }
     }
 
     suspend fun setHideSmallImages(hide: Boolean) {
-        context.uiSettings.edit { it[HIDE_SMALL_KEY] = hide }
+        dataStore.edit { it[HIDE_SMALL_KEY] = hide }
     }
 
     suspend fun setKeepScreenOn(keep: Boolean) {
-        context.uiSettings.edit { it[KEEP_AWAKE_KEY] = keep }
+        dataStore.edit { it[KEEP_AWAKE_KEY] = keep }
     }
 
     suspend fun setTapZoneGuide(show: Boolean) {
-        context.uiSettings.edit { it[TAP_GUIDE_KEY] = show }
+        dataStore.edit { it[TAP_GUIDE_KEY] = show }
     }
 
     private fun parseThemeMode(raw: String?): ThemeMode =
@@ -108,6 +124,10 @@ class SettingsStore(private val context: Context) {
 
     private fun parseReaderMode(raw: String?): ReaderMode =
         ReaderMode.entries.firstOrNull { it.name == raw } ?: ReaderMode.WEBTOON
+
+    /** 저장된 "마지막 읽기 모드"는 없을 수 있다(null = 아직 고른 적 없음). */
+    private fun parseReaderModeOrNull(raw: String?): ReaderMode? =
+        ReaderMode.entries.firstOrNull { it.name == raw }
 
     private fun parseHalfOrder(raw: String?): HalfOrder =
         HalfOrder.entries.firstOrNull { it.name == raw } ?: HalfOrder.LR
@@ -121,6 +141,9 @@ class SettingsStore(private val context: Context) {
         private val THEME_KEY = stringPreferencesKey("theme_mode")
         private val LANGUAGE_KEY = stringPreferencesKey("language")
         private val MODE_KEY = stringPreferencesKey("default_mode")
+
+        /** 뷰어에서 마지막으로 고른 읽기 모드(다음 화·다음 실행에 쓰인다). */
+        private val LAST_MODE_KEY = stringPreferencesKey("last_reader_mode")
         private val ORDER_KEY = stringPreferencesKey("split_order")
         private val ROTATION_KEY = intPreferencesKey("rotation_degrees")
         private val HIDE_SMALL_KEY = booleanPreferencesKey("hide_small_images")

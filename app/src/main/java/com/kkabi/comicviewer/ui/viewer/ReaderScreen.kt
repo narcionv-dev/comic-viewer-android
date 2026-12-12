@@ -145,15 +145,21 @@ fun ReaderScreen(
         return
     }
 
-    var modeName by rememberSaveable(chapter.url) {
-        mutableStateOf((vm.sessionMode ?: vm.settings.defaultMode).name)
-    }
-    val mode = ReaderMode.entries.firstOrNull { it.name == modeName } ?: ReaderMode.WEBTOON
-    var orderName by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.splitOrder.name) }
-    val order = HalfOrder.entries.firstOrNull { it.name == orderName } ?: HalfOrder.LR
+    // 읽기 모드·반반 방향·회전은 **화(회차)가 아니라 사용자 설정**이다. 그래서 chapter.url을 키로 잡지 않는다.
+    // (키를 잡으면 다음 화로 넘어갈 때마다 기본값으로 되돌아간다.)
+    // 화면에서 고른 값이 있으면 그것을, 없으면 저장된 설정(마지막 모드·방향·회전)을 그대로 쓴다.
+    var modeName by rememberSaveable { mutableStateOf<String?>(null) }
+    val mode = modeName
+        ?.let { name -> ReaderMode.entries.firstOrNull { it.name == name } }
+        ?: ReaderModePreference.resolve(vm.sessionMode, vm.settings.lastMode, vm.settings.defaultMode)
+    var orderName by rememberSaveable { mutableStateOf<String?>(null) }
+    val order = orderName
+        ?.let { name -> HalfOrder.entries.firstOrNull { it.name == name } }
+        ?: vm.settings.splitOrder
 
-    var rotationDegrees by rememberSaveable(chapter.url) { mutableIntStateOf(vm.settings.rotation) }
-    val rotation = Rotation.ofDegrees(rotationDegrees)
+    // 회전도 같은 이유로 화 키를 쓰지 않는다. 저장된 각도가 늦게 도착해도 화면이 바로 따라간다.
+    var rotationDegrees by rememberSaveable { mutableStateOf<Int?>(null) }
+    val rotation = Rotation.ofDegrees(rotationDegrees ?: vm.settings.rotation)
 
     var barsVisible by remember { mutableStateOf(true) }
     var imageIndex by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
@@ -418,7 +424,8 @@ fun ReaderScreen(
         if (next == mode) return
         imageIndex = currentImageIndex
         modeName = next.name
-        // 홈 설정의 "기본 읽기 모드"는 건드리지 않고, 이번 실행에서만 이 모드로 이어 간다.
+        // 홈 설정의 "기본 읽기 모드"는 건드리지 않고, 마지막으로 쓴 모드만 저장한다.
+        // 다음 화·새 화·앱 재실행에서도 같은 모드로 이어진다.
         vm.chooseModeForSession(next)
     }
 

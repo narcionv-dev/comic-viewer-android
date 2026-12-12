@@ -8,9 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kkabi.comicviewer.core.ChapterBatchDownloader
-import com.kkabi.comicviewer.core.ChapterDownloadStore
 import com.kkabi.comicviewer.core.ComicChapter
-import com.kkabi.comicviewer.core.ComicRepository
 import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.DownloadedChapterSummary
 import com.kkabi.comicviewer.core.FavoritesStore
@@ -19,6 +17,7 @@ import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.core.NextChapterPreloader
 import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.ReaderPositionStore
+import com.kkabi.comicviewer.download.DownloadCenter
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
@@ -39,18 +38,27 @@ import kotlinx.coroutines.withContext
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
+     * 앱 전체가 함께 쓰는 저장 창구. 화면이 사라져도(홈으로 가거나 백그라운드로 가도) 받던 화가
+     * 이어지도록, 저장소·묶음 저장기를 프로세스 하나에 하나씩만 둔다([DownloadCenter]).
+     */
+    private val downloads = DownloadCenter.get(application)
+
+    /**
      * 화 하나를 앱 내부 저장소에 받아 두는 저장소(오프라인 보관함).
      * [ComicRepository]에 넘겨서, 저장해 둔 화는 네트워크 없이 바로 열린다.
      */
-    private val downloadStore = ChapterDownloadStore(application)
-    private val repository = ComicRepository(downloadStore = downloadStore)
+    private val downloadStore = downloads.chapterStore
+    private val repository = downloads.comicRepository
     private val positionStore = ReaderPositionStore(application)
     private val preloader = NextChapterPreloader(application, repository)
     private val favoritesStore = FavoritesStore(application)
     private val settingsStore = SettingsStore(application)
 
-    /** 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 진행 상태는 메모리에만 있다. */
-    private val batchDownloader = ChapterBatchDownloader(repository, downloadStore)
+    /**
+     * 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 앱 전체가 함께 쓰는 하나이고,
+     * 백그라운드에서도 이어지도록 포그라운드 서비스가 함께 깨어난다.
+     */
+    private val batchDownloader = downloads.comicBatch
 
     /** 다 본 저장 회차를 자동으로 지우는 코어. 남길 화는 즐겨찾기로 알려 준다. */
     private val purge = ReadPurgeController(
@@ -93,8 +101,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * 이번 실행에서 마지막으로 고른 읽기 모드. 뷰어에서 모드를 바꾸면 다음 화도 이 모드로 연다.
-     * 저장하지는 않는다 — 앱을 다시 켜면 저장된 [AppSettings.defaultMode]로 시작하고,
-     * 홈 설정의 "기본 읽기 모드"를 뷰어 조작이 조용히 덮어쓰지 않게 하기 위해서다.
+     * 이 값은 [settingsStore]에 **바로 저장**되어([AppSettings.lastMode]) 앱을 다시 켜거나 뷰어를
+     * 나갔다 와도 같은 모드로 시작한다. 홈 설정의 "기본 읽기 모드"([AppSettings.defaultMode])는
+     * 따로 남아 있어, 뷰어에서 고른 모드가 그 값을 조용히 덮어쓰지 않는다.
      */
     var sessionMode by mutableStateOf<ReaderMode?>(null)
         private set
@@ -288,15 +297,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * 다음에 열 화의 기본 읽기 모드로 저장한다(홈 설정에서만 바꾼다).
-     * 뷰어 안에서 고른 모드는 [sessionMode]에만 남아 이번 실행 동안 이어진다.
+     * 마지막으로 쓴 모드([AppSettings.lastMode])도 함께 바꿔, 홈에서 고른 기본 모드가
+     * 바로 다음에 여는 화부터 적용되게 한다.
      */
     fun setDefaultMode(mode: ReaderMode) {
-        viewModelScope.launch { settingsStore.setDefaultMode(mode) }
+        viewModelScope.launch {
+            settingsStore.setDefaultMode(mode)
+            settingsStore.setLastReaderMode(mode)
+        }
     }
 
-    /** 뷰어에서 고른 읽기 모드. 새 화를 열 때 이 모드로 시작한다(저장은 하지 않는다). */
+    /**
+     * 뷰어에서 고른 읽기 모드. 새 화·다음 화·앱을 다시 켠 뒤에도 이 모드로 시작하도록
+     * 메모리([sessionMode])와 저장소([AppSettings.lastMode])에 함께 남긴다.
+     */
     fun chooseModeForSession(mode: ReaderMode) {
         sessionMode = mode
+        viewModelScope.launch { settingsStore.setLastReaderMode(mode) }
     }
 
     fun setSplitOrder(order: HalfOrder) {
@@ -344,14 +361,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     // ------------------------------------------------------------ 화 저장(오프라인)
 
-    /** 지금 화를 앱 안에 저장한다. 이미 받는 중이면 코어가 무시한다. */
+    /**
+     * 지금 화를 앱 안에 저장한다. 이미 받는 중이면 코어가 무시한다.
+     * 백그라운드에서도 이어지도록 저장 창구가 포그라운드 서비스를 함께 깨운다.
+     */
     fun downloadChapter(chapter: ComicChapter) {
-        downloadStore.downloadChapter(chapter)
+        downloads.downloadChapter(chapter)
     }
 
     /** 받는 중인 화를 멈춘다(반쯤 받은 임시 파일은 코어가 지운다). */
     fun cancelDownload(url: String) {
-        downloadStore.cancelDownload(url)
+        downloads.cancelChapterDownload(url)
     }
 
     /** 저장해 둔 화를 지운다. */
@@ -375,12 +395,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * 이미 같은 화·같은 화 수로 받고 있으면 코어가 무시하고, 다른 화 수면 앞 묶음을 멈추고 새로 시작한다.
      */
     fun startBatchDownload(chapter: ComicChapter, count: Int) {
-        batchDownloader.start(chapter, count)
+        downloads.startComicBatch(chapter, count)
     }
 
     /** 받던 묶음을 멈춘다(이미 받은 화는 남는다). */
     fun cancelBatchDownload() {
-        batchDownloader.cancel()
+        downloads.cancelComicBatch()
     }
 
     // ------------------------------------------------------------ 다 본 저장 회차 자동 삭제

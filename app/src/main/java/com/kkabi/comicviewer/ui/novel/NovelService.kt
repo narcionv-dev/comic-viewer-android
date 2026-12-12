@@ -5,10 +5,10 @@ import android.net.Uri
 import com.kkabi.comicviewer.core.NovelBatchDownloader
 import com.kkabi.comicviewer.core.NovelChapter
 import com.kkabi.comicviewer.core.NovelExtractor
-import com.kkabi.comicviewer.core.NovelRepository
 import com.kkabi.comicviewer.core.NovelSeries
 import com.kkabi.comicviewer.core.NovelStore
 import com.kkabi.comicviewer.core.TxtExporter
+import com.kkabi.comicviewer.download.DownloadCenter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,10 +122,13 @@ class CoreNovelService(context: Context) : NovelService {
 
     private val appContext: Context = context.applicationContext
 
-    private val store = NovelStore(appContext)
+    /** 소설 저장소·묶음 저장기도 앱 전체가 함께 쓰는 하나([DownloadCenter])를 쓴다. */
+    private val downloads = DownloadCenter.get(appContext)
+
+    private val store = downloads.novelStore
     private val extractor = NovelExtractor()
-    private val repository = NovelRepository(extractor = extractor, store = store)
-    private val batches = NovelBatchDownloader(repository, store)
+    private val repository = downloads.novelRepository
+    private val batches = downloads.novelBatch
 
     /** core 흐름을 ui 값으로 매핑해 두는 스코프(앱 프로세스 범위). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -207,14 +210,15 @@ class CoreNovelService(context: Context) : NovelService {
         pendingStart?.cancel()
         pendingStart = scope.launch {
             val start = resolveBatchStart(from) ?: return@launch
-            batches.start(start, count)
+            // 묶음 저장은 앱 전체가 함께 쓰는 하나를 쓴다(백그라운드에서도 이어지게 서비스가 깨어난다).
+            downloads.startNovelBatch(start, count)
         }
     }
 
     override fun cancelBatch() {
         pendingStart?.cancel()
         pendingStart = null
-        batches.cancel()
+        downloads.cancelNovelBatch()
     }
 
     override val batchRunning: Boolean

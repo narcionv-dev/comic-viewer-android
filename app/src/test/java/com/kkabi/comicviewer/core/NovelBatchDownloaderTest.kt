@@ -300,7 +300,9 @@ class NovelBatchDownloaderTest {
 
     @Test
     fun `남은 화 수는 받는 동안 줄고 끝나면 0이 된다`() {
-        server.pageDelayMs = 120L
+        // 진행 상황을 한 번도 놓치지 않도록 흘러가는 값을 모은다(저장이 워낙 빨라서 폴링은 놓친다).
+        // 페이지 지연을 넉넉히 두어 StateFlow가 중간 값을 합치지(conflate) 않고 차례로 흘러오게 한다.
+        server.pageDelayMs = 260L
         val chapters = publishChapters(3)
         // 진행 상황을 한 번도 놓치지 않도록 흘러가는 값을 모은다(저장이 워낙 빨라서 폴링은 놓친다).
         val seen = Collections.synchronizedList(ArrayList<NovelBatchDownloader.BatchProgress>())

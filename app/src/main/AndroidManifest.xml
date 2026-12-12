@@ -5,6 +5,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- 앱을 백그라운드로 내리거나 화면을 꺼도 회차 저장이 이어지게 하는 포그라운드 서비스.
+         Android 14(API 34)부터는 데이터 동기화 타입과 그 권한을 함께 선언해야 한다. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- 저장 진행률 알림(Android 13+에서는 사용자 허용이 필요하다. 없어도 저장은 그대로 된다). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -25,6 +33,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 회차(만화·소설) 저장이 화면을 떠나도 이어지게 하는 포그라운드 서비스. -->
+        <service
+            android:name=".download.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

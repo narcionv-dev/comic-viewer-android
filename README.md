@@ -51,6 +51,11 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── NovelBatchDownloader.kt  여러 화 묶음 추출·저장(5·10·20·50·100화) 조율
 │   ├── NovelJson.kt             저장 파일용 최소 JSON 읽기·쓰기
 │   └── TxtExporter.kt           `.txt` 파일 이름 제안 · SAF uri에 UTF-8(CRLF) 쓰기
+├── download/
+│   ├── DownloadCenter.kt        앱 하나에 하나인 저장 창구(저장소·묶음 저장기·상태 합치기)
+│   ├── DownloadService.kt       포그라운드 서비스(dataSync) — 화면을 떠나도 저장이 이어지게
+│   ├── DownloadNotifications.kt 진행률 알림·취소 버튼·알림 권한
+│   ├── DownloadSnapshot.kt      알림 하나로 요약한 진행 값(순수 계산·단위 테스트)
 └── ui/
     ├── ReaderUiState.kt         화면이 그릴 상태
     ├── ReaderViewModel.kt       상태·동작 (열기/이전화/다음화/위치 저장)
@@ -201,6 +206,31 @@ batches.cancel()                    // 저장하던 화를 멈춘다(저장한 �
 - **즐겨찾기·보관함** `FavoritesStore` — 이어보기(`ReaderPositionStore`)와 별도 DataStore(`comic_favorites`)에
   즐겨찾기(주소·제목·담은 시각)와 보관함(마지막 읽은 시각·완독 여부)을 저장한다. 같은 작품은 중복으로 쌓이지 않고,
   각각 200개까지 남긴다. 화면은 `favoritesFlow` / `libraryFlow`를 구독하면 된다.
+
+## 백그라운드 저장 (포그라운드 서비스)
+
+회차 저장(화 하나·만화 묶음·소설 묶음)은 **화면을 떠나도 이어집니다.**
+
+- 저장 창구는 앱 하나에 하나입니다(`download/DownloadCenter`). 화면(ViewModel)이 아니라 앱(applicationContext)에 붙어 있어,
+  홈으로 가거나 앱을 백그라운드로 내리거나 화면을 꺼도 받던 화가 계속됩니다.
+- 받는 동안은 `download/DownloadService`(포그라운드 서비스·`dataSync`)가 진행률 알림을 띄웁니다 —
+  진행률 바, 지금 화 제목, `3/10화 · 24/98장` 표기, **취소** 버튼, 누르면 앱 열기.
+- 도는 작업이 없어지면 알림을 지우고 서비스가 스스로 끝납니다. 상태는 메모리에만 있으므로 프로세스가 강제로 죽으면 이어받지 않습니다(이미 받은 화는 남습니다).
+- 앱이 포그라운드로 돌아오면 화면은 같은 저장소·진행 흐름(`ChapterDownloadStore.states`·`BatchProgress`)을 그대로 구독하기 때문에
+  진행률과 「저장됨」 목록이 저절로 맞습니다.
+- Android 13+ 알림 권한(`POST_NOTIFICATIONS`)은 앱을 열 때 한 번 요청합니다. **거절해도 저장은 그대로 되고 알림만 안 보입니다**(크래시 없음).
+- 매니페스트 선언: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`,
+  `<service android:name=".download.DownloadService" android:foregroundServiceType="dataSync" />`
+
+## 뷰어 설정은 화를 넘겨도 그대로
+
+읽기 모드·반반 방향·회전은 **화가 아니라 사용자 설정**이라서, 화면 상태를 `chapter.url`로 키잡지 않습니다.
+
+- 뷰어에서 모드를 바꾸면 즉시 `ui_settings` DataStore에 저장합니다(`last_reader_mode`).
+  다음 화·새 화·앱 재실행에서도 같은 모드로 시작합니다(`ReaderModePreference`: 세션 → 마지막 모드 → 기본 모드 순).
+- 홈 설정의 "기본 읽기 모드"(`default_mode`)는 따로 남습니다. 뷰어에서 고른 모드가 그 값을 조용히 덮어쓰지 않습니다.
+- 반반 방향(`split_order`)·회전(`rotation_degrees`)·화면 꺼짐 방지·탭 존 안내·작은 이미지 숨김도 바꾸는 즉시 저장됩니다.
+- 소설 리더의 글자 크기·줄 간격·여백·배경·스크롤/페이지 방식은 `SharedPreferences("novel_reader")`에 저장되어 같은 방식으로 유지됩니다.
 
 ## 로컬 빌드
 
