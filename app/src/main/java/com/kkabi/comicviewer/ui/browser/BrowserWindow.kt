@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +95,12 @@ fun BrowserWindow(
     // 웹페이지가 뒤로 갈 수 있으면 웹 뒤로, 아니면 이 창을 닫아 홈의 직전 탭으로 돌아간다.
     BackHandler {
         if (state.canGoBack) state.goBack() else onClose()
+    }
+
+    // 페이지를 다 그릴 때마다 브라우저 쿠키를 디스크로 확정한다. 차단 페이지를 통과한 직후
+    // 다운로드가 같은 세션을 보게 하려면 창을 닫을 때만 기다릴 수 없다.
+    LaunchedEffect(state.currentUrl, state.loading) {
+        if (!state.loading && state.currentUrl != null) DownloadSession.flush()
     }
 
     fun openInReader() {

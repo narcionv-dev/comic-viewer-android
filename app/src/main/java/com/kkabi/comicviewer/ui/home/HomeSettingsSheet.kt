@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.ModeGlyph
+import com.kkabi.comicviewer.ui.components.DownloadSettingsSection
 import com.kkabi.comicviewer.ui.components.PillChoiceGrid
 import com.kkabi.comicviewer.ui.components.SectionLabel
 import com.kkabi.comicviewer.ui.components.SheetHeader
@@ -58,6 +60,9 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     val strings = LocalStrings.current
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // 시트를 열 때마다 저장된 저장 속도를 다시 읽어, 다른 곳에서 바뀐 값도 그대로 보여 준다.
+    LaunchedEffect(Unit) { vm.refreshDownloadConfig() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -186,6 +191,20 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 hint = strings.autoDeleteHint,
                 checked = vm.autoDeleteOn,
                 onCheckedChange = vm::setAutoDeleteChapters
+            )
+
+            // 저장 속도(동시성·초당 요청). 코어의 kkabi_download에 저장되고 다음 저장부터 적용된다.
+            DownloadSettingsSection(
+                config = vm.downloadConfig,
+                onGlobalConcurrencyChange = { value ->
+                    vm.updateDownloadConfig(globalConcurrency = value)
+                },
+                onHostConcurrencyChange = { value ->
+                    vm.updateDownloadConfig(hostConcurrency = value)
+                },
+                onHostRequestsPerSecondChange = { rate ->
+                    vm.updateDownloadConfig(hostRequestsPerSecond = rate)
+                }
             )
 
             Text(

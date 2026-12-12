@@ -72,6 +72,7 @@ import com.kkabi.comicviewer.core.SeriesFolders
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
 import com.kkabi.comicviewer.ui.browser.BrowserWindow
+import com.kkabi.comicviewer.ui.browser.DownloadSession
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.ChapterCard
 import com.kkabi.comicviewer.ui.components.EmptyState
@@ -191,6 +192,14 @@ fun HomeScreen(
         browserNotice = null
         if (!url.isNullOrBlank()) browser.open(url, strings)
         browserOpen = true
+    }
+
+    // 뷰어에서 저장이 브라우저 확인에 막혀 「브라우저로 열기」를 누르면, 그 주소가 뷰모델에 담겨
+    // 홈으로 돌아온다. 만화 구역으로 옮겨 큰 브라우저 창으로 그 주소를 연다(사용자가 직접 통과하게).
+    LaunchedEffect(vm.browserRequest) {
+        val url = vm.consumeBrowserRequest() ?: return@LaunchedEffect
+        sectionName = HomeSection.COMIC.name
+        openBrowserWindow(url)
     }
 
     // 소설 열기. 브라우저에서 눌러도 소설 구역으로 옮겨 가며 연다(오류 문구도 그 구역에 보인다).
@@ -415,6 +424,10 @@ fun HomeScreen(
                     browserOpen = false
                     browserNotice = null
                     tab = HomeTabNavigation.tabAfterClose(tab, COMIC_TAB_COUNT)
+                    // 브라우저에서 통과한 쿠키를 디스크로 확정한 뒤,
+                    // 차단됐던 화가 있으면 그 세션으로 한 번 다시 저장한다.
+                    DownloadSession.flush()
+                    if (vm.retryDownloadAfterBrowser() != null) notify(strings.needsBrowserReturned)
                 },
                 onOpenInReader = { url ->
                     // 뷰어가 실제로 열릴 때까지 창은 열어 둔다(추출 중 로딩을 보여 주고,
