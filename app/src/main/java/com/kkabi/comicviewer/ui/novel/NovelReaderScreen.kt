@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.RoundIconButton
+import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.HudOutline
@@ -108,6 +109,9 @@ fun NovelReaderScreen(
     val settings = vm.settings
     val palette = settings.theme.palette()
     val pageMode = settings.readMode == NovelReadMode.PAGE
+
+    /** 저장을 시작할 때 알림 권한(Android 13+)이 없으면 그 자리에서 한 번 물어본다. */
+    val requestNotificationPermission = rememberDownloadNotificationPermission()
 
     var barsVisible by remember { mutableStateOf(settings.readMode.barsVisibleOnEnter) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -249,6 +253,7 @@ fun NovelReaderScreen(
     fun startBatch(count: Int) {
         lastBatchCount = count
         batchClosed = false
+        requestNotificationPermission()
         vm.saveBatch(chapter, count)
     }
 

@@ -66,6 +66,7 @@ import com.kkabi.comicviewer.ui.components.Thumbnail
 import com.kkabi.comicviewer.ui.components.UrlChip
 import com.kkabi.comicviewer.ui.components.UrlOpenCard
 import com.kkabi.comicviewer.ui.components.hostOf
+import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.relativeTime
@@ -95,6 +96,9 @@ fun NovelHome(
 ) {
     val strings = LocalStrings.current
     val clipboard = LocalClipboardManager.current
+
+    /** 저장을 시작할 때 알림 권한(Android 13+)이 없으면 그 자리에서 한 번 물어본다. */
+    val requestNotificationPermission = rememberDownloadNotificationPermission()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // 목록 탭으로 쓸 수 있는 값(브라우저 칸·범위 밖 값이면 마지막 목록 탭).
@@ -245,6 +249,7 @@ fun NovelHome(
                             if (from == null) {
                                 notify(strings.emptyNovelSavedTitle)
                             } else {
+                                requestNotificationPermission()
                                 vm.saveBatch(from, count)
                             }
                         },

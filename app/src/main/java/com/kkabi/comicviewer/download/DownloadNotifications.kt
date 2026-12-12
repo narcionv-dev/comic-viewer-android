@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -114,10 +115,19 @@ object DownloadNotifications {
     /**
      * 알림 권한을 아직 받지 않았으면 한 번 요청한다.
      * 두 번 거절되면 시스템이 조용히 무시하므로, 이 함수는 계속 불려도 크래시 없이 지나간다.
+     * [context]는 Activity가 아니여도 된다(내부에서 Activity를 찾아 권한 창을 띄운다).
      */
-    fun requestPermissionIfNeeded(activity: Activity, launcher: ActivityResultLauncher<String>) {
-        if (!needsPermission(activity)) return
+    fun requestPermissionIfNeeded(context: Context, launcher: ActivityResultLauncher<String>) {
+        if (!needsPermission(context)) return
+        if (context.findActivity() == null) return
         runCatching { launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    }
+
+    /** Compose의 `LocalContext`가 Activity를 감싼 경우가 있어 벗겨서 찾는다. */
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 
     private const val REQUEST_OPEN = 41

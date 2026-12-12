@@ -104,6 +104,7 @@ import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.RoundIconButton
+import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.home.modeShortLabel
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
@@ -181,6 +182,9 @@ fun ReaderScreen(
     var refreshNonce by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
 
     val scope = rememberCoroutineScope()
+
+    /** 저장을 시작할 때 알림 권한(Android 13+)이 없으면 그 자리에서 한 번 물어본다. */
+    val requestNotificationPermission = rememberDownloadNotificationPermission()
 
     /**
      * 마지막 페이지까지 왔고 사용자가 실제로 손을 댔을 때만 "다 봤다"로 남긴다.
@@ -350,6 +354,7 @@ fun ReaderScreen(
     val onDownloadClick: () -> Unit = {
         when (downloadChipModel(downloadState, strings).action) {
             DownloadChipAction.DOWNLOAD, DownloadChipAction.RETRY -> {
+                requestNotificationPermission()
                 vm.downloadChapter(chapter)
                 notify(strings.downloadStarted)
             }
@@ -417,6 +422,7 @@ fun ReaderScreen(
     fun startBatch(count: Int) {
         lastBatchCount = count
         batchClosed = false
+        requestNotificationPermission()
         vm.startBatchDownload(chapter, count)
     }
 
