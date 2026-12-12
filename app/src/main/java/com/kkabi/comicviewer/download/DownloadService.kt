@@ -92,6 +92,9 @@ class DownloadService : Service() {
             foreground = true
         }.onFailure { error ->
             Log.w(TAG, "포그라운드 알림을 올리지 못했어요 — 알림 없이 저장만 계속합니다.", error)
+            // 한 번도 포그라운드로 못 올라갔다면, 서비스 계약(startForegroundService → startForeground)을
+            // 어긴 채 계속 떠 있지 않도록 서비스만 끝낸다. 저장 자체는 DownloadCenter가 계속한다.
+            if (!foreground) stopSelf()
         }
     }
 
