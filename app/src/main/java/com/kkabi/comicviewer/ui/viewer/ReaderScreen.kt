@@ -103,6 +103,7 @@ import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
+import com.kkabi.comicviewer.ui.components.NeedsBrowserCard
 import com.kkabi.comicviewer.ui.components.RoundIconButton
 import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.displayText
@@ -136,6 +137,7 @@ private val ReaderBackdrop = Color(0xFF05050A)
 fun ReaderScreen(
     vm: ReaderViewModel,
     onBack: () -> Unit,
+    onOpenInBrowser: (String) -> Unit,
     notify: (String) -> Unit
 ) {
     val strings = LocalStrings.current
@@ -314,6 +316,14 @@ fun ReaderScreen(
     val downloadStates by vm.downloadStates.collectAsState()
     val downloadState = downloadStates[chapter.url]
     var deleteDownloadOpen by remember(chapter.url) { mutableStateOf(false) }
+
+    // 저장이 브라우저 확인(차단) 때문에 막혔는지. 코어가 남긴 issues를 그대로 보고 안내 카드를 띄운다.
+    // 지금 화의 문제를 먼저 보여 주고, 없으면 다른 화의 차단 안내를 하나 보여 준다(사용자는 알아야 한다).
+    val downloadIssues by vm.downloadIssues.collectAsState()
+    val browserHint = needsBrowserHint(downloadIssues, chapter.url)
+    // 안내를 닫으면 같은 문제(token)로는 다시 띄우지 않는다. 새 문제가 생기면 토큰이 달라 다시 보인다.
+    var dismissedHint by remember(chapter.url) { mutableStateOf<String?>(null) }
+    val shownHint = browserHint?.takeIf { it.token != dismissedHint }
 
     // 회차 묶음 저장(5·10·20·50·100화) 진행 상황. 코어가 마지막 결과를 들고 있어 끝난 뒤에도 보여 줄 수 있다.
     val batchProgress by vm.batchProgress.collectAsState()
@@ -632,6 +642,44 @@ fun ReaderScreen(
                 },
                 onClose = { readerError = null }
             )
+        }
+
+        // 저장이 차단 페이지에 막혔을 때: 브라우저로 열어 직접 통과하고, 돌아와 이어서 저장한다.
+        // (캡차를 자동으로 풀지 않는다. 사용자가 브라우저에서 통과한 세션만 다시 쓴다.)
+        AnimatedVisibility(
+            visible = shownHint != null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp)
+                .padding(bottom = if (barsVisible) 186.dp else 20.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 }
+        ) {
+            val hint = shownHint
+            if (hint != null) {
+                NeedsBrowserCard(
+                    hint = hint,
+                    onOpenBrowser = {
+                        dismissedHint = hint.token
+                        notify(strings.needsBrowserOpened)
+                        // 홈이 이 주소를 큰 브라우저 창으로 연다. 차단된 화가 지금 화일 때만
+                        // 돌아온 뒤 다시 저장할 대상으로 기억한다(다른 화면 그 화를 열어 저장해야 한다).
+                        vm.requestBrowserForDownload(
+                            chapter = if (hint.canRetryHere) chapter else null,
+                            url = hint.openUrl
+                        )
+                        onOpenInBrowser(hint.openUrl)
+                    },
+                    onRetry = {
+                        dismissedHint = hint.token
+                        requestNotificationPermission()
+                        vm.retryDownload(chapter)
+                        notify(strings.downloadStarted)
+                    },
+                    onDismiss = { dismissedHint = hint.token }
+                )
+            }
         }
 
         AnimatedVisibility(

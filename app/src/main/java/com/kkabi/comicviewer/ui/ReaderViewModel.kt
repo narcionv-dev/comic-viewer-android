@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kkabi.comicviewer.core.ChapterBatchDownloader
 import com.kkabi.comicviewer.core.ComicChapter
+import com.kkabi.comicviewer.core.DownloadIssue
 import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.DownloadedChapterSummary
 import com.kkabi.comicviewer.core.FavoritesStore
@@ -17,6 +18,7 @@ import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.core.NextChapterPreloader
 import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.ReaderPositionStore
+import com.kkabi.comicviewer.core.download.DownloadConfig
 import com.kkabi.comicviewer.download.DownloadCenter
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
@@ -94,6 +96,36 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 지금 묶음(또는 마지막으로 끝난 묶음)의 진행 상황. 아직 시작하지 않았으면 null. */
     val batchProgress: StateFlow<ChapterBatchDownloader.BatchProgress?> = batchDownloader.progress
+
+    /**
+     * 화 주소별로 마지막 저장이 왜 실패했는지(브라우저 확인이 필요하면 그 안내도 함께).
+     *
+     * 코어의 [com.kkabi.comicviewer.core.ChapterDownloadStore.issues]를 그대로 구독한다.
+     * 뷰어는 여기서 [`browser`][DownloadIssue.browser]를 보고 「브라우저로 열기」 카드를 띄운다.
+     */
+    val downloadIssues: StateFlow<Map<String, DownloadIssue>> = downloadStore.issues
+
+    /**
+     * 앱이 지금 쓰는 저장 속도 설정(전역·호스트 동시성, 호스트 초당 요청).
+     *
+     * 설정 시트가 [updateDownloadConfig]로 바꾸면 코어가 `kkabi_download`에 저장하고,
+     * 다음 요청부터 적용된다(진행 중인 저장은 그대로 끝난다).
+     */
+    var downloadConfig by mutableStateOf(downloads.downloadConfig.current())
+        private set
+
+    /**
+     * 뷰어에서 「브라우저로 열기」를 눌러 홈에 넘긴 주소. 홈이 한 번 읽고 [consumeBrowserRequest]로 지운다.
+     * (소설 리더의 [com.kkabi.comicviewer.ui.novel.NovelViewModel.browserRequest]와 같은 방식)
+     */
+    var browserRequest by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * 브라우저에서 통과한 뒤 다시 저장할 화. 「브라우저로 열기」를 누를 때 기억해 두고,
+     * 브라우저 창을 닫으면 [retryDownloadAfterBrowser]가 한 번 써먹는다.
+     */
+    private var browserRetryChapter: ComicChapter? = null
 
     /** 다 본 저장 회차 자동 삭제 스위치. 바꾸면 바로 저장된다(기본값은 켜짐). */
     var autoDeleteOn by mutableStateOf(purge.autoDeleteEnabled)
@@ -372,6 +404,76 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** 받는 중인 화를 멈춘다(반쯤 받은 임시 파일은 코어가 지운다). */
     fun cancelDownload(url: String) {
         downloads.cancelChapterDownload(url)
+    }
+
+    /**
+     * 차단(브라우저 확인) 때문에 실패한 화를 **지금 다시** 저장한다.
+     *
+     * 실패 기록을 먼저 지우고(코어 `clearIssue`) 저장을 걸어, 안내 카드가 같은 문제로 다시 뜨지 않게 한다.
+     * 사용자가 브라우저에서 이미 통과했으면 코어가 쿠키 브리지로 그 세션을 실어 보낸다.
+     */
+    fun retryDownload(chapter: ComicChapter) {
+        val url = chapter.url.trim()
+        if (url.isEmpty()) return
+        downloadStore.clearIssue(url)
+        downloads.downloadChapter(chapter)
+    }
+
+    /**
+     * 뷰어의 「브라우저로 열기」. 그 주소를 홈의 브라우저 창으로 넘기고, 이 화를 다시 저장할 대상으로 기억한다.
+     *
+     * 캡차를 자동으로 풀지 않는다 — 사용자가 브라우저에서 **직접** 통과한 세션을 다시 쓰는 흐름이다.
+     * [chapter]가 null이면 브라우저만 연다(다른 화의 차단 안내라 다시 저장할 화를 들고 있지 않을 때).
+     */
+    fun requestBrowserForDownload(chapter: ComicChapter?, url: String) {
+        val target = url.trim().takeIf { it.isNotEmpty() } ?: chapter?.url?.trim().orEmpty()
+        if (target.isEmpty()) return
+        browserRetryChapter = chapter
+        browserRequest = target
+    }
+
+    /** 홈이 브라우저 열기 요청을 한 번 처리하고 지운다. */
+    fun consumeBrowserRequest(): String? {
+        val url = browserRequest
+        browserRequest = null
+        return url
+    }
+
+    /**
+     * 브라우저 창을 닫았을 때, 차단됐던 화가 있으면 세션을 새로 쓰게 한 번 다시 저장한다.
+     *
+     * @return 실제로 다시 저장을 걸었으면 그 화(안내 문구를 띄우는 데 쓴다), 아니면 null.
+     */
+    fun retryDownloadAfterBrowser(): ComicChapter? {
+        val chapter = browserRetryChapter ?: return null
+        browserRetryChapter = null
+        downloadStore.clearIssue(chapter.url)
+        downloads.downloadChapter(chapter)
+        return chapter
+    }
+
+    /**
+     * 저장 속도를 바꾼다(코어가 범위를 잘라 내고 `kkabi_download`에 저장한다).
+     * 넘기지 않은 값은 그대로 둔다.
+     */
+    fun updateDownloadConfig(
+        globalConcurrency: Int? = null,
+        hostConcurrency: Int? = null,
+        hostRequestsPerSecond: Double? = null
+    ) {
+        val current = downloads.downloadConfig.current()
+        downloadConfig = downloads.updateDownloadSettings(
+            current.copy(
+                globalConcurrency = globalConcurrency ?: current.globalConcurrency,
+                hostConcurrency = hostConcurrency ?: current.hostConcurrency,
+                hostRequestsPerSecond = hostRequestsPerSecond ?: current.hostRequestsPerSecond
+            )
+        )
+    }
+
+    /** 설정 시트를 열 때처럼, 저장된 값을 다시 읽어 화면을 맞춘다. */
+    fun refreshDownloadConfig() {
+        downloadConfig = downloads.downloadConfig.current()
     }
 
     /** 저장해 둔 화를 지운다. */

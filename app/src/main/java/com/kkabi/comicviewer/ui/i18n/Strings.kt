@@ -266,7 +266,35 @@ data class UiStrings(
     // 브라우저 렌더링 본문 (2026-12-09 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
     val browserCaptureBody: String = "본문 가져오는 중",
     val novelBrowserNeeded: String = "이 사이트는 브라우저에서 그린 화면만 읽을 수 있어요.",
-    val novelBrowserNeededHint: String = "브라우저로 열어 「소설로 열기」를 누르면 이어서 읽을 수 있어요."
+    val novelBrowserNeededHint: String = "브라우저로 열어 「소설로 열기」를 누르면 이어서 읽을 수 있어요.",
+
+    // 저장 속도 설정 (2026-12-13 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    /** 설정 시트의 구역 제목. */
+    val downloadSpeed: String = "저장 속도",
+    /** 전역 동시성 슬라이더의 제목. */
+    val globalConcurrency: String = "한 번에 받을 이미지",
+    val globalConcurrencyHint: String = "여러 장을 동시에 받아 저장이 빨라져요. 너무 높으면 사이트가 막을 수 있어요.",
+    /** 호스트 동시성 슬라이더의 제목. */
+    val hostConcurrency: String = "사이트 하나에서 한 번에",
+    val hostConcurrencyHint: String = "같은 사이트에 동시에 보내는 요청 수예요.",
+    /** 초당 요청 제한 칩 줄의 제목. */
+    val hostRequestRate: String = "사이트별 초당 요청",
+    val hostRequestRateHint: String = "제한 없음이면 사이트가 정한 만큼 보내요",
+    val rateNone: String = "제한 없음",
+    val ratePerSecond: String = "초당 %d회",
+    val concurrencyValue: String = "%d장",
+    /** 설정 시트 위쪽 요약("동시 8장 · 사이트 4장 · 제한 없음"). */
+    val downloadSummary: String = "동시 %1\$d장 · 사이트 %2\$d장 · %3\$s",
+    val downloadSpeedNote: String = "바꾼 값은 다음 저장부터 적용돼요",
+
+    // 브라우저 확인(차단) 안내 (2026-12-13 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    val needsBrowserTitle: String = "브라우저로 한 번 열어 주세요",
+    /** 사이트 이름을 넣어 보여 준다. */
+    val needsBrowserBody: String = "%s 사이트가 자동 저장을 막았어요. 브라우저로 열어 확인을 통과한 뒤 다시 저장하면 이어서 받아요.",
+    val needsBrowserOpen: String = "브라우저로 열기",
+    val needsBrowserRetry: String = "다시 저장",
+    val needsBrowserOpened: String = "브라우저로 열었어요. 확인을 통과한 뒤 닫으면 이어서 저장할게요",
+    val needsBrowserReturned: String = "브라우저 세션으로 다시 저장을 시작했어요"
 )
 
 val KoreanStrings = UiStrings(

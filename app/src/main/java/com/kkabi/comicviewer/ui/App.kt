@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
+import com.kkabi.comicviewer.ui.browser.DownloadSession
 import com.kkabi.comicviewer.ui.browser.createBrowserState
 import com.kkabi.comicviewer.ui.home.HomeScreen
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
@@ -55,7 +56,12 @@ fun ComicViewerApp(
 
     // 만화 이미지 로더(넉넉한 타임아웃·자동 재시도·80MB 디스크 캐시)를 앱 전체 이미지 로더로 한 번만 꽂는다.
     // 컴포지션 중에 remember로 설치하지 않고, 컴포지션이 끝난 뒤 부수효과 블록에서 한 번만 실행한다.
-    LaunchedEffect(context) { ComicImages.install(context) }
+    // 같은 자리에서 브라우저 세션(쿠키·User-Agent)을 다운로드 엔진에 연결한다 — 차단 페이지를
+    // 브라우저에서 직접 통과한 뒤 그 세션으로 다시 저장할 수 있게(applicationContext만 쓴다).
+    LaunchedEffect(context) {
+        ComicImages.install(context)
+        DownloadSession.install(context)
+    }
 
     ComicViewerTheme(themeMode = settings.themeMode) {
         val strings = stringsFor(settings.language)
@@ -117,6 +123,9 @@ fun ComicViewerApp(
                     Screen.READER -> ReaderScreen(
                         vm = vm,
                         onBack = leaveReader,
+                        // 차단 페이지를 연 주소는 이미 뷰모델(browserRequest)에 담겨 있다.
+                        // 홈으로 돌아가면 홈이 그 주소를 큰 브라우저 창으로 연다.
+                        onOpenInBrowser = { screen = Screen.HOME },
                         notify = notify
                     )
 
