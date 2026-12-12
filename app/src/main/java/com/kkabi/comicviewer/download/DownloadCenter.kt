@@ -4,8 +4,15 @@ import android.content.Context
 import com.kkabi.comicviewer.core.ChapterBatchDownloader
 import com.kkabi.comicviewer.core.ChapterDownloadStore
 import com.kkabi.comicviewer.core.ComicChapter
+import com.kkabi.comicviewer.core.ComicExtractor
 import com.kkabi.comicviewer.core.ComicRepository
 import com.kkabi.comicviewer.core.DownloadState
+import com.kkabi.comicviewer.core.download.CookieBridge
+import com.kkabi.comicviewer.core.download.DownloadConfig
+import com.kkabi.comicviewer.core.download.DownloadEngine
+import com.kkabi.comicviewer.core.download.DownloadSettingsStore
+import com.kkabi.comicviewer.core.download.MutableCookieBridge
+import com.kkabi.comicviewer.core.download.MutableDownloadConfig
 import com.kkabi.comicviewer.core.NovelBatchDownloader
 import com.kkabi.comicviewer.core.NovelChapter
 import com.kkabi.comicviewer.core.NovelExtractor
@@ -18,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import java.io.File
 
 /**
  * 앱 전체가 함께 쓰는 저장(다운로드) 창구.
@@ -40,11 +48,41 @@ class DownloadCenter private constructor(context: Context) {
     /** 묶음 저장용 프로세스 스코프. 앱이 끝날 때까지 살아 있다. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** 오프라인 회차 저장소(만화). */
-    val chapterStore = ChapterDownloadStore(appContext)
+    /** 다운로드 동시성·속도 설정 저장소(`SharedPreferences kkabi_download`). */
+    private val settingsStore = DownloadSettingsStore.get(appContext)
 
-    /** 저장본을 먼저 보는 만화 통로. */
-    val comicRepository = ComicRepository(downloadStore = chapterStore)
+    /** 지금 적용 중인 다운로드 설정. 화면(까바)이 읽어 설정 시트의 초기값으로 쓴다. */
+    val downloadConfig = MutableDownloadConfig(settingsStore.current()) { settingsStore.save(it) }
+
+    /**
+     * 브라우저(WebView)가 이미 통과한 세션을 다운로드에 넘기는 통로.
+     *
+     * 까바는 앱 시작(또는 브라우저 창을 닫을 때) 한 번만 연결하면 된다.
+     * ```kotlin
+     * val cookies = CookieManager.getInstance()
+     * DownloadCenter.get(context).cookieBridge.set(object : CookieBridge {
+     *     override fun cookieFor(host: String) = cookies.getCookie("https://$host")
+     *     override fun userAgentFor(host: String) = WebSettings.getDefaultUserAgent(context)
+     * })
+     * ```
+     * 연결하지 않으면 지금처럼 익명 요청이다.
+     */
+    val cookieBridge = MutableCookieBridge()
+
+    /** 이미지 한 장을 받는 엔진(전역·호스트 동시성, 재시도, 응답 검증, 추적 로그). */
+    private val engine = DownloadEngine(cookieBridge = cookieBridge, configProvider = downloadConfig)
+
+    /** 오프라인 회차 저장소(만화). */
+    val chapterStore = ChapterDownloadStore(
+        File(appContext.filesDir, ChapterDownloadStore.DIR_NAME),
+        engine = engine
+    )
+
+    /** 저장본을 먼저 보는 만화 통로(페이지 요청에도 브라우저 세션을 쓴다). */
+    val comicRepository = ComicRepository(
+        extractor = ComicExtractor(cookieBridge = cookieBridge),
+        downloadStore = chapterStore
+    )
 
     /** 만화 묶음 저장(5·10·20·50·100화). */
     val comicBatch = ChapterBatchDownloader(comicRepository, chapterStore, scope)
@@ -123,6 +161,16 @@ class DownloadCenter private constructor(context: Context) {
     fun cancelNovelBatch() {
         novelBatch.cancel()
     }
+
+    // ---------------------------------------------------------------- 설정
+
+    /**
+     * 다운로드 설정을 바꾼다(범위를 벗어난 값은 코어가 잘라 낸다).
+     *
+     * 저장된 값은 다음 실행에도 남고, 진행 중인 저장은 그대로 끝난다(다음 요청부터 적용).
+     * 범위: 전역 동시성 1~8(기본 8), 호스트 동시성 1~4(기본 4), 호스트 초당 요청 0~20(0=사이트 기본값).
+     */
+    fun updateDownloadSettings(config: DownloadConfig): DownloadConfig = downloadConfig.update(config)
 
     // ---------------------------------------------------------------- 알림의 취소 버튼
 

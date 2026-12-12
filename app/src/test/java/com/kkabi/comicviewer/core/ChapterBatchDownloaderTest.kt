@@ -350,7 +350,10 @@ class ChapterBatchDownloaderTest {
 
     @Test
     fun `받는 동안 남은 화 수와 지금 화의 이미지 장수를 알려 준다`() {
-        server.imageDelayMs = 120L
+        // 이미지는 동시에 받으므로, 2화의 장마다 끝나는 시각을 다르게 해 이미지 진행을 관찰할 수 있게 한다.
+        server.imageDelayByPath["/img/2-1.jpg"] = 150L
+        server.imageDelayByPath["/img/2-2.jpg"] = 500L
+        server.imageDelayByPath["/img/2-3.jpg"] = 900L
         val chapters = publishChapters(3, pages = 3)
 
         batch.start(chapters[0], 3)

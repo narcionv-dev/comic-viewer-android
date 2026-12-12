@@ -1,11 +1,12 @@
 package com.kkabi.comicviewer.core
 
+import com.kkabi.comicviewer.core.download.CookieBridge
+import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
 import java.io.IOException
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
@@ -33,7 +34,13 @@ data class ParsedPage(
  * - 스크립트에 이미지 목록을 심어 두는 뷰어(`const urls = "...", folder, folder2, parentId, id`)
  * 두 가지 방식을 모두 처리한다.
  */
-class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
+class ComicExtractor(
+    private val client: OkHttpClient = defaultClient(),
+    /** 사이트별 추출 규칙. 주소에 맞는 소스가 없으면 범용 소스가 맡는다. */
+    private val registry: ComicSiteSourceRegistry = ComicSiteSourceRegistry.default(),
+    /** 브라우저가 이미 통과한 세션(없으면 익명 요청). */
+    private val cookieBridge: CookieBridge = CookieBridge.None
+) {
 
     /**
      * [rawUrl]을 열어 [ComicChapter]를 만든다. 네트워크 작업이므로 IO 스레드에서 호출한다.
@@ -62,13 +69,20 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
     }
 
     /** [extract]의 한 번의 시도. 다시 해 볼 만한 실패는 [TransientFailure]로 알린다. */
-    private fun extractOnce(url: String): ComicChapter {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", UA)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
-            .build()
+    private fun extractOnce(rawUrl: String): ComicChapter {
+        val url = registry.resolve(rawUrl)
+        val source = registry.forUrl(url)
+        val builder = Request.Builder().url(url)
+        // 소스가 아는 헤더(UA·언어)를 먼저 싣고, 페이지 요청에 맞게 Accept만 HTML로 바꾼다.
+        for ((name, value) in source.buildRequest(url).headers) {
+            if (name.equals("Referer", true) || name.equals("Accept", true)) continue
+            if (value.isNotBlank()) builder.header(name, value)
+        }
+        builder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        cookieBridge.cookieFor(url.toHttpUrlOrNull()?.host.orEmpty())
+            ?.takeIf { it.isNotBlank() }
+            ?.let { builder.header("Cookie", it) }
+        val request = builder.build()
 
         val response = try {
             client.newCall(request).execute()
@@ -106,7 +120,7 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
 
             val html = decode(bytes, body.contentType())
             val dns = if (scriptUrlList(html) != null) resolveViewerDns(finalUrl) else DEFAULT_DNS1 to DEFAULT_DNS2
-            val parsed = parsePage(html, finalUrl, dns.first, dns.second)
+            val parsed = parsePage(html, finalUrl, dns.first, dns.second, registry)
 
             if (parsed.images.isEmpty()) {
                 throw ComicExtractException("이 페이지에서 불러올 수 있는 이미지를 찾지 못했어요.")
@@ -151,8 +165,6 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
                 "banner|adserver|doubleclick|googlesyndication|1x1|pixel|blank\\.gif|spacer|\\.svg(\\?|$))",
             RegexOption.IGNORE_CASE
         )
-
-        private val IMG_ATTRS = listOf("data-original", "data-lazy-src", "data-src", "data-url", "src")
 
         private val URLS_RE = Regex("""\bconst\s+urls\s*=\s*["']([^"']+)["']""")
         private val META_CHARSET = Regex("""charset\s*=\s*["']?([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
@@ -230,7 +242,8 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
             html: String,
             finalUrl: String,
             dns1: String = DEFAULT_DNS1,
-            dns2: String = DEFAULT_DNS2
+            dns2: String = DEFAULT_DNS2,
+            registry: ComicSiteSourceRegistry = ComicSiteSourceRegistry.default()
         ): ParsedPage {
             val doc = Jsoup.parse(html, finalUrl)
             var title = doc.title().replace(WHITESPACE, " ").trim().ifEmpty { finalUrl }
@@ -271,12 +284,12 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
                 }
             }
 
-            // 2) 일반 <img> 태그 (지연 로딩 속성을 먼저 본다)
-            for (el in doc.select("img")) {
+            // 2) 사이트 소스의 파이프라인 — 난독 data-* → 지연 로딩 속성 → srcset → src,
+            //    숨김·자리표시자 제외, 상대 주소 절대화, 중복 제거. 전용 소스가 없으면 범용 소스가 맡는다.
+            val extracted = registry.extractPages(html, finalUrl)
+            for (image in extracted.images) {
                 if (candidates.size >= MAX_IMAGES) break
-                val src = firstImageUrl(el) ?: continue
-                val abs = absoluteUrl(finalUrl, src) ?: continue
-                addAbsolute(abs)
+                addAbsolute(image.url)
             }
 
             // 3) 이미지가 하나도 없으면 og:image / twitter:image로 한 번 더 시도
@@ -404,16 +417,6 @@ class ComicExtractor(private val client: OkHttpClient = defaultClient()) {
         private fun detailId(first: Regex, second: Regex, html: String): String? {
             val value = (first.find(html) ?: second.find(html))?.groupValues?.get(1)?.trim() ?: return null
             return value.ifEmpty { null }
-        }
-
-        private fun firstImageUrl(el: Element): String? {
-            for (name in IMG_ATTRS) {
-                val raw = el.attr(name)
-                if (raw.isBlank() || raw.startsWith("data:", true)) continue
-                val abs = el.absUrl(name)
-                return if (abs.isNotEmpty()) abs else raw
-            }
-            return null
         }
 
         private fun decode(bytes: ByteArray, mediaType: MediaType?): String {

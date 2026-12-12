@@ -20,7 +20,9 @@ app/src/main/java/com/kkabi/comicviewer/
 ├── MainActivity.kt                 앱 진입점
 ├── core/                           화면과 무관한 엔진 (22개 파일)
 │   ├── ComicModels.kt              ComicImage, ComicChapter
-│   ├── ComicExtractor.kt           HTML → 제목·이미지·이전/다음 화 (사이트 규칙 + 휴리스틱)
+│   ├── ComicExtractor.kt           HTML → 제목·이미지·이전/다음 화 (소스 레지스트리 + 휴리스틱)
+│   ├── download/                   DownloadEngine·DownloadResult·ImageValidation·DownloadConfig·CookieBridge·DownloadLog
+│   ├── source/                     ComicSiteSource·Generic/Manatoki 소스·ComicSiteSourceRegistry·ComicUrls
 │   ├── ComicRepository.kt          ui가 코어를 부르는 통로 (suspend, Result)
 │   ├── ChapterDownloadStore.kt     회차 하나 오프라인 저장
 │   ├── ChapterBatchDownloader.kt   묶음 저장(5·10·20·50·100화, 최대 100)
@@ -66,12 +68,26 @@ app/src/main/java/com/kkabi/comicviewer/
 
 ## 4. 추출 정책
 
-- **만화**: `<img>`의 `data-original > data-lazy-src > data-src > data-url > src` 순, 상대/프로토콜 상대 주소 해석, 중복 제거, `SKIP_PATTERNS`(로고·아이콘·광고·1x1) 제외, 스크립트에 심는 이미지 목록과 `/js/config.js` 서버 주소, `og:image`, EUC-KR 등 charset 디코딩.
+- **만화**: `ComicSiteSourceRegistry`가 주소에 맞는 전용 소스(현재 `ManatokiComicSiteSource`)를 먼저 쓰고, 없거나 못 찾으면 `GenericComicSiteSource`가 맡는다. 범용 파이프라인은 **난독 `data-*`(값이 이미지 주소처럼 생기면 채택) → `data-original`/`data-lazy-src`/`data-lazy`/`data-echo`/`data-src`/`data-url`/`data-original-src` → `data-srcset`/`srcset` 첫 후보 → `src`** 순이고, `display:none`/`hidden`/1~2px·자리표시자(`blank.gif`·`/img/cang`)·아이콘·로고·광고를 제외한 뒤 상대 주소를 절대화하고 캐시 쿼리를 뺀 키로 중복을 제거한다. 스크립트에 심는 이미지 목록과 `/js/config.js` 서버 주소, `og:image`, EUC-KR 등 charset 디코딩은 그대로다.
 - **소설**: `NovelExtractor.SITE_RULES`(문피아·네이버 시리즈·카카오페이지·노벨피아·조아라·카카오웹툰·리디·네이버 블로그/카페) 우선, 실패 시 휴리스틱(`<p>`/`<br>` 비율·링크 글자 비율). 문단 정규화로 광고·구독·댓글 문구 제거.
-- **재시도**: 연결 오류·502/503/504는 2번 재시도, 4xx는 즉시 실패(만화·소설 같은 정책).
+- **재시도( 페이지 HTML )**: 연결 오류·502/503/504는 2번 재시도, 4xx는 즉시 실패(소설 같은 정책).
+- **재시도( 이미지 )**: `DownloadEngine`이 시간 초과·연결 끊김·429(`Retry-After` 우선)·일부 5xx를 300ms→800ms→2s→4s→8s(+지터, 최대 6회)로 다시 시도하고, 400·401·403·404·410·잘못된 주소는 즉시 영구 실패한다. 차단 페이지(Cloudflare·캡차)는 자동으로 풀지 않고 `DownloadResult.NeedsBrowser`로 알린다.
 - **한계**: 자바스크립트 SPA(문피아·조아라)·API로 본문을 그리는 뷰어(노벨피아)는 실패 안내. 로그인·쿠키·유료 화는 범위 밖이다. 사이트 개편으로 선택자가 깨질 수 있어 규칙 실패 시 휴리스틱으로 폴백한다.
 
 ---
+
+## 4-1. 다운로드 정책 (2026-12-13 코어 P0)
+
+| 항목 | 값·동작 |
+| --- | --- |
+| 동시성 | 전역 8 · 호스트 4(설정 가능). 재시도도 같은 세마포어를 통과한다. 소스가 더 작은 값을 요구하면 그 값(`Manatoki` 4) |
+| 속도 제한 | 호스트별 최소 간격(설정값, 기본 0=사이트 소스 값) |
+| 검증 | HTTP 상태 → `Content-Type` 힌트 → 매직바이트(JPEG/PNG/GIF/WEBP/BMP/AVIF/HEIC/TIFF/ICO) → 최소 128B → HTML 오류 페이지 차단 |
+| 저장 | 파일이면 `target`으로 스트리밍(메모리 적재 없음), 메모리면 64MiB 상한. 실패하면 부분 파일 삭제 |
+| 추적 | 요청마다 `dl-…` traceId, 쿠키·토큰 값은 `***`로 마스킹 |
+| 브라우저 세션 | `CookieBridge`(호스트별 쿠키·UA). 엔진은 WebView·Activity를 소유하지 않는다 |
+| 설정 키 | `SharedPreferences("kkabi_download")`: `download_global_concurrency`(1~8, 기본 8) · `download_host_concurrency`(1~4, 기본 4) · `download_host_per_second`(0~20, 기본 0) |
+| 화면 노출 | `ChapterDownloadStore.issues`(실패 이유·`BrowserChallenge`), `DownloadCenter.cookieBridge`·`downloadConfig`·`updateDownloadSettings` |
 
 ## 5. 빌드 · CI · 서명
 
@@ -81,7 +97,7 @@ app/src/main/java/com/kkabi/comicviewer/
 - 워크플로 env `EXPECTED_SIGNING_SHA256`과 실제 인증서 SHA-256이 다르면 빌드 실패. 키를 바꾸면 이 값도 함께 바꾼다.
 - `versionCode = GITHUB_RUN_NUMBER`, `versionName = 1.0.<run>[.<attempt>]`. 로컬 빌드는 1.
 - `gradle-wrapper.jar`는 저장소에 없다. 로컬은 Gradle 8.9 또는 Android Studio의 Gradle을 쓰고, CI는 `gradle/actions/setup-gradle`로 8.9를 받는다.
-- 단위 테스트: `app/src/test` 아래 42개 테스트 파일(코어 추출·저장·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기 등).
+- 단위 테스트: `app/src/test` 아래 50개 테스트 파일 · **453건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기 등).
 - APK 산출물·`local.properties`·keystore는 커밋하지 않는다(`.gitignore`).
 
 ---

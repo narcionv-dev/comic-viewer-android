@@ -92,7 +92,8 @@ class ChapterDownloadStoreTest {
         val state = awaitFinished(store, chapter.url)
         assertTrue("완료 상태여야 해요: $state", state is DownloadState.Completed)
 
-        val expectedBytes = (1..3).sumOf { "image:/img/$it.jpg".length }.toLong()
+        // 서버가 돌려주는 이미지 한 장은 256바이트(JPEG 매직바이트 + 경로 표식)다.
+        val expectedBytes = 3L * 256L
         assertEquals(expectedBytes, (state as DownloadState.Completed).totalBytes)
         assertTrue(store.isDownloaded(chapter.url))
 
@@ -109,7 +110,12 @@ class ChapterDownloadStoreTest {
             assertTrue("file URI여야 해요: ${image.url}", image.url.startsWith("file:"))
             val file = File(URI(image.url))
             assertTrue("파일이 있어야 해요: ${image.url}", file.isFile)
-            assertEquals("image:/img/${index + 1}.jpg", file.readText())
+            val saved = file.readBytes()
+            assertTrue("JPEG로 저장돼야 해요", saved.size >= 3 && saved[0] == 0xFF.toByte() && saved[1] == 0xD8.toByte())
+            assertTrue(
+                "이미지 내용이 남아야 해요: ${String(saved)}",
+                String(saved, Charsets.ISO_8859_1).contains("image:/img/${index + 1}.jpg")
+            )
             assertEquals(chapter.url, image.referer)
         }
 
@@ -174,9 +180,11 @@ class ChapterDownloadStoreTest {
         assertFalse(store.isDownloaded(chapter.url))
         assertTrue(store.downloadedList.value.isEmpty())
         assertTrue("저장 폴더가 비어 있어야 해요: ${root.list().orEmpty().toList()}", root.listFiles().orEmpty().isEmpty())
-        // 403도 재시도는 하되, 첫 장에서 멈춘다(이미지 3장을 모두 시도하지 않는다).
-        assertEquals(3, server.requestsTo("/img/1.jpg").size)
-        assertTrue(server.requestsTo("/img/2.jpg").isEmpty())
+        // 403은 다시 시도해도 달라지지 않으므로 한 번만 요청하고, 이 화 전체를 실패로 끝낸다.
+        assertEquals(1, server.requestsTo("/img/1.jpg").size)
+        // 이미지는 동시에 받으므로 다른 장이 이미 요청됐을 수 있다. 다만 실패한 장은 한 번뿐이다.
+        assertEquals(1, server.requestsTo("/img/2.jpg").size)
+        assertEquals(1, server.requestsTo("/img/3.jpg").size)
     }
 
     @Test
@@ -252,7 +260,9 @@ class ChapterDownloadStoreTest {
         val chapter = chapter(pageCount = 3)
 
         store.downloadChapter(chapter)
-        awaitState(store, chapter.url) { it is DownloadState.Downloading && it.completed >= 1 }
+        awaitState(store, chapter.url) { it is DownloadState.Downloading }
+        // 이미지는 동시에 받으므로 "1장 완료"를 기다리면 늦다. 요청이 진행 중일 때 취소한다.
+        Thread.sleep(120)
 
         // 취소된 옛 작업은 아직 이미지를 받는 중이다(취소는 협조적이라 요청이 끝나야 멈춘다).
         store.cancelDownload(chapter.url)
@@ -371,7 +381,8 @@ class ChapterDownloadStoreTest {
         }
 
         assertTrue(saved)
-        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), synchronized(seen) { seen.toList() })
+        // 이미지는 동시에 받으므로 완료 알림의 순서는 정해져 있지 않다. 값은 1..3이 한 번씩.
+        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), synchronized(seen) { seen.toList() }.sortedBy { it.first })
     }
 
     @Test
@@ -393,6 +404,11 @@ class ChapterDownloadStoreTest {
 
         assertFalse(saved)
         assertEquals("실패한 화는 저장되지 않아요", false, store.isDownloaded(broken.url))
-        assertEquals(listOf(1), synchronized(seen) { seen.toList() })
+        // 받은 장만큼만 알린다(실패한 2번째 장은 세지 않는다). 동시 저장이라 성공 장수는 1~2장이다.
+        val reported = synchronized(seen) { seen.toList() }
+        // 404가 먼저 나면 다른 장도 같이 취소되어 받은 장이 없을 수 있다. 중요한 것은
+        // "실패한 장을 세지 않고, 받은 만큼만 1부터 차례로" 알린다는 점이다.
+        assertEquals((1..reported.size).toList(), reported.sorted())
+        assertTrue("받은 장수는 성공한 장수(2장)를 넘지 않아야 해요: $reported", reported.size <= 2)
     }
 }

@@ -21,7 +21,8 @@ import kotlin.coroutines.coroutineContext
  *    [ComicRepository.loadChapter]로 다음 화를 읽어 최대 [start]의 `count`화까지 목록을 만든다.
  *    이미 저장해 둔 화는 페이지를 다시 받지 않고 저장 당시의 정보(제목·다음 화)를 쓴다.
  * 2. **차례로 저장**: 목록을 앞에서부터 하나씩 [ChapterDownloadStore.downloadChapterAndWait]로 저장한다.
- *    화 단위로는 한 번에 하나만 받으므로 동시 다운로드는 1개다(요청한 상한 2개 이내).
+ *    화 단위로는 한 번에 하나만 받지만, 한 화 안의 이미지는 [com.kkabi.comicviewer.core.download.DownloadEngine]이
+ *    전역 8장·호스트 4장(설정값) 안에서 동시에 받는다.
  *    이미 저장된 화는 다시 받지 않고 완료로 센다.
  *
  * 진행 상황은 [progress] 하나로 본다. 묶음이 끝난 뒤에도 마지막 결과가 남아 있어서

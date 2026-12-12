@@ -12,6 +12,29 @@
 
 ---
 
+## 2026-12-13 (코어 P0 — 다운로드 엔진 · 사이트 소스 레지스트리)
+- **날짜**: 2026-12-13
+- **작업 내용**:
+  - `DownloadEngine` 신규 — 전역 8·호스트 4(설정 가능) 세마포어, 재시도도 같은 세마포어 통과,
+    Timeout/Reset/429(`Retry-After` 우선)/일부 5xx 지수 백오프, 400·404·잘못된 URL 즉시 영구 실패,
+    계층형 응답 검증(상태 → Content-Type → 매직바이트 → 128B → HTML 차단), `traceId` 추적 로그(쿠키·토큰 마스킹),
+    취소 시 OkHttp 호출 중단·세마포어 반납
+  - `DownloadResult` 상태 모델(Success·RetryableError·PermanentError·NeedsBrowser·Cancelled)과 `ImageValidation`
+  - `ComicSiteSource` 레지스트리 — `GenericComicSiteSource`(난독 `data-*` → 지연 로딩 → srcset → src, 숨김·자리표시자 제외, 중복 제거)와
+    `ManatokiComicSiteSource`(data_attribute 해시·`/img/cang`·게시판 주소 정규화)
+  - `CookieBridge`(WebView·Activity 미소유, 호스트별 쿠키·UA 주입)와 `MutableCookieBridge`
+  - `DownloadConfig`·`DownloadSettingsStore` — 동시성(전역 1~8, 호스트 1~4)·호스트 초당 요청(0~20) 키
+  - `ChapterDownloadStore`가 엔진으로 이미지를 **병렬** 저장, 실패 이유·브라우저 필요(`issues`) 노출
+  - `DownloadCenter`가 엔진·설정·쿠키 브리지를 프로세스 하나로 공유
+- **변경 파일**: `core/download/*`(신규 6), `core/source/*`(신규 4), `core/ComicExtractor.kt`, `core/ChapterDownloadStore.kt`,
+  `core/ChapterBatchDownloader.kt`(주석), `download/DownloadCenter.kt`, 테스트 6종(신규 5 + `LocalHttpServer`·기존 저장/묶음 테스트 조정),
+  `AI/CURRENT_TASK.md`, `AI/TECHNICAL.md`
+- **변경 이유**: 같은 화 저장 시간 단축(동시 4장), 실패율 감소(재시도·검증), 차단 사이트에서 사람이 통과한 세션 재사용,
+  사이트 규칙을 `ui/` 수정 없이 추가 — `work/hitomi_analysis/REPORT.md` + ChatGPT 검토 P0
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **453건 통과(실패 0)**, `assembleDebug` 성공, CI `Build APK`는 푸시 뒤 기록
+- **주의사항**: `ui/`는 무수정(하위 호환). `DownloadState` 서브타입 추가 없음. 캡차 자동 우회 없음(사용자가 통과한 세션 재사용까지).
+  설정 변경은 다음 요청부터 적용. 까바 연동 명세는 `AI/CURRENT_TASK.md`의 「까바(ui) 연동 명세」
+
 ## 2026-12-13 (AI 협업 문서 구축)
 - **날짜**: 2026-12-13
 - **작업 내용**: `AI/` 협업 문서 6종 신설 — 저장소의 실제 README·코드·워크플로를 근거로 작성

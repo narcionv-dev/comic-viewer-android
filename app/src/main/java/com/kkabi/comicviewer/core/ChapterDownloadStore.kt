@@ -1,6 +1,13 @@
 package com.kkabi.comicviewer.core
 
 import android.content.Context
+import com.kkabi.comicviewer.core.download.BrowserChallenge
+import com.kkabi.comicviewer.core.download.DownloadEngine
+import com.kkabi.comicviewer.core.download.DownloadFailureReason
+import com.kkabi.comicviewer.core.download.DownloadMessages
+import com.kkabi.comicviewer.core.download.DownloadRequest
+import com.kkabi.comicviewer.core.download.DownloadResult
+import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +17,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,7 +27,8 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLongArray
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.coroutines.coroutineContext
 
 /** 저장해 둔 화 하나의 요약. 보관함 화면에서 목록으로 보여 준다. */
@@ -43,6 +54,31 @@ data class DownloadedChapterSummary(
  * 화면에 보여 주는 데 쓴다. 받기 시작할 때 0장부터 시작해 한 장을 저장할 때마다 1씩 늘어난다.
  */
 typealias ImageProgressListener = (done: Int, total: Int) -> Unit
+
+/**
+ * 화 하나의 저장이 실패한 이유와, 브라우저가 필요하면 그 안내 정보.
+ *
+ * [browser]가 있으면 화면(까바)이 「브라우저로 열기」 버튼을 띄우고, 사용자가 브라우저에서 통과한 뒤
+ * 같은 화를 다시 저장하면 된다(엔진이 [com.kkabi.comicviewer.core.download.CookieBridge]로 세션을 쓴다).
+ */
+data class DownloadIssue(
+    /** 화 주소. */
+    val url: String,
+    /** 사용자에게 그대로 보여 줄 문장. */
+    val message: String,
+    /** 실패 분류. */
+    val reason: DownloadFailureReason,
+    /** HTTP 상태(없으면 null). */
+    val statusCode: Int? = null,
+    /** 브라우저 흐름이 필요할 때만 채워진다. */
+    val browser: BrowserChallenge? = null
+) {
+    /** 브라우저로 열어야 받을 수 있는 상태인지. */
+    val needsBrowser: Boolean get() = browser != null
+}
+
+/** 화 저장이 실패했을 때 던진다. [message]는 사용자에게 그대로 보여 줄 수 있는 문장이다. */
+private class DownloadFailed(message: String) : Exception(message)
 
 /** 화 하나의 다운로드 진행 상태. */
 sealed interface DownloadState {
@@ -80,6 +116,10 @@ sealed interface DownloadState {
  * 이미지 요청에는 [ComicImage.referer]와 [ComicExtractor.UA]를 반드시 함께 보낸다.
  * 대부분의 만화 사이트가 Referer가 없으면 이미지를 403으로 막기 때문이다.
  *
+ * 이미지 한 장은 [engine]([DownloadEngine])이 받는다. 그래서 한 화의 이미지를 **동시에**(전역 8장·호스트 4장)
+ * 받고, 일시적 실패는 지수 백오프로 다시 시도하며, HTML 오류 페이지·128바이트 미만 응답은 저장하지 않는다.
+ * 차단 페이지(Cloudflare·캡차)를 만나면 화면이 「브라우저로 열기」를 띄울 수 있게 [issues]에 남긴다.
+ *
  * 진행 상태는 [states], 저장된 화 목록은 [downloadedList]로 구독한다.
  * 둘 다 StateFlow라 Compose에서는 `collectAsState()`로 그대로 쓸 수 있다.
  *
@@ -91,11 +131,21 @@ sealed interface DownloadState {
 class ChapterDownloadStore(
     private val rootDir: File,
     private val client: OkHttpClient = defaultClient(),
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    /** 사이트별 추출 규칙(Referer·동시성·동시 요청 간격). */
+    private val registry: ComicSiteSourceRegistry = ComicSiteSourceRegistry.default(),
+    engine: DownloadEngine? = null
 ) {
+
+    /** 이미지 한 장을 받는 엔진(전역·호스트 동시성, 재시도, 응답 검증, 취소). */
+    val engine: DownloadEngine = engine ?: DownloadEngine(httpClient = client)
 
     /** 앱 내부 저장소(`filesDir/downloaded_chapters`)를 쓰는 기본 생성자. */
     constructor(context: Context) : this(File(context.filesDir, DIR_NAME))
+
+    /** 미리 만든 엔진을 쓰는 생성자(앱 전체 세마포어·쿠키 브리지를 공유할 때). */
+    constructor(context: Context, engine: DownloadEngine) :
+        this(File(context.filesDir, DIR_NAME), engine = engine)
 
     private val lock = Any()
     private val jobs = HashMap<String, Job>()
@@ -109,6 +159,25 @@ class ChapterDownloadStore(
 
     /** 저장해 둔 화 목록(최근에 받은 것부터). 앱을 다시 켜도 디스크에서 다시 읽어 채운다. */
     val downloadedList: StateFlow<List<DownloadedChapterSummary>> = _downloadedList.asStateFlow()
+
+    private val _issues = MutableStateFlow<Map<String, DownloadIssue>>(emptyMap())
+
+    /**
+     * 화 주소별로 마지막 저장이 왜 실패했는지. 성공하면 지워진다.
+     *
+     * 화면(까바)은 여기서 [DownloadIssue.browser]를 보고 「브라우저로 열기」를 띄운다.
+     * ([DownloadState.Failed]의 문장만으로는 브라우저가 필요한지 알 수 없어 따로 둔다.)
+     */
+    val issues: StateFlow<Map<String, DownloadIssue>> = _issues.asStateFlow()
+
+    /** [url]의 실패 기록을 지운다(다시 시도하기 전·사용자가 안내를 닫을 때). */
+    fun clearIssue(url: String) {
+        val key = url.trim()
+        if (key.isEmpty()) return
+        synchronized(lock) {
+            if (_issues.value.containsKey(key)) _issues.value = _issues.value - key
+        }
+    }
 
     init {
         refreshDownloadedList()
@@ -173,6 +242,7 @@ class ChapterDownloadStore(
         synchronized(lock) {
             val running = jobs[url]
             if (running != null && running.isActive) return running
+            if (_issues.value.containsKey(url)) _issues.value = _issues.value - url
             setState(url, DownloadState.Downloading(0, chapter.images.size))
             val job = scope.launch { runDownload(chapter, url, onImageProgress) }
             jobs[url] = job
@@ -286,21 +356,9 @@ class ChapterDownloadStore(
                 throw IOException("저장 폴더를 만들지 못했어요.")
             }
 
-            val images = chapter.images
-            val metaImages = ArrayList<MetaImage>(images.size)
-            var totalBytes = 0L
-
-            for ((index, image) in images.withIndex()) {
-                coroutineContext.ensureActive()
-                throwIfSuperseded(url, self)
-                val bytes = fetchImage(image)
-                totalBytes += bytes.size
-                val name = imageFileName(index, image.url)
-                File(tempDir, name).writeBytes(bytes)
-                metaImages.add(MetaImage(name, image.referer))
-                setStateFrom(url, self, DownloadState.Downloading(index + 1, images.size))
-                notifyImages(url, self, onImageProgress, index + 1, images.size)
-            }
+            // 이미지는 엔진이 동시에(전역·호스트 상한 안에서) 받는다. 파일은 임시 폴더에 바로 쓰고,
+            // 한 장이 실패하면 이 화 전체를 실패로 끝낸다(반쯤 받은 화를 저장본으로 남기지 않는다).
+            val (metaImages, totalBytes) = downloadImages(chapter, tempDir, url, self, onImageProgress)
 
             coroutineContext.ensureActive()
 
@@ -360,31 +418,134 @@ class ChapterDownloadStore(
         if (superseded) throw CancellationException("같은 화를 다시 저장해 이 작업은 버렸어요.")
     }
 
-    /** 이미지 한 장을 받는다. 일시적인 실패는 최대 [MAX_RETRIES]번 다시 시도한다. */
-    private fun fetchImage(image: ComicImage): ByteArray {
-        var attempt = 0
-        while (true) {
-            try {
-                val request = Request.Builder()
-                    .url(image.url)
-                    .header("Referer", image.referer)
-                    .header("User-Agent", ComicExtractor.UA)
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("이미지를 받지 못했어요 (HTTP ${response.code}).")
-                    val body = response.body ?: throw IOException("이미지 내용을 읽지 못했어요.")
-                    return body.bytes()
-                }
-            } catch (error: IOException) {
-                if (attempt >= MAX_RETRIES) throw error
-                attempt++
-                try {
-                    Thread.sleep(RETRY_DELAY_MS)
-                } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw error
+    /**
+     * 이 화의 이미지를 [DownloadEngine]으로 내려받아 임시 폴더에 쓰고, meta.json에 적을 목록과 전체 바이트를 돌려준다.
+     *
+     * 엔진이 전역 8장·호스트 4장(설정값) 안에서 동시에 받으므로 순차 저장보다 3~4배 빠르다.
+     * 사이트별 동시성·초당 요청 수는 [registry]가 고른 소스의 값을 쓴다.
+     * 한 장이라도 영구 실패하면 [DownloadFailed]로 이 화 전체를 실패시킨다(다른 장은 취소된다).
+     */
+    private suspend fun downloadImages(
+        chapter: ComicChapter,
+        tempDir: File,
+        url: String,
+        self: Job?,
+        onImageProgress: ImageProgressListener?
+    ): Pair<List<MetaImage>, Long> = coroutineScope {
+        val images = chapter.images
+        if (images.isEmpty()) throw DownloadFailed("저장할 이미지가 없어요.")
+
+        val source = registry.forUrl(chapter.url)
+        val siteRequest = source.buildRequest(chapter.url)
+        val requirement = source.browserRequirement()
+        val hostConcurrency = source.maxConcurrent
+        val sourceInterval = if (source.maxPerSecond > 0.0) {
+            (1000.0 / source.maxPerSecond).toLong().coerceAtLeast(0L)
+        } else {
+            0L
+        }
+
+        val meta = AtomicReferenceArray<MetaImage?>(images.size)
+        val sizes = AtomicLongArray(images.size)
+        val progressLock = Any()
+        var completed = 0
+
+        val tasks = images.mapIndexed { index, image ->
+            async {
+                coroutineContext.ensureActive()
+                throwIfSuperseded(url, self)
+                val name = imageFileName(index, image.url)
+                val target = File(tempDir, name)
+                val result = engine.download(
+                    DownloadRequest(
+                        url = image.url,
+                        referer = image.referer.ifBlank { chapter.url },
+                        headers = siteRequest.headers,
+                        hostConcurrency = hostConcurrency,
+                        minIntervalMillis = sourceInterval,
+                        challengeMarkers = requirement.challengeMarkers,
+                        target = target,
+                        label = chapter.title
+                    )
+                )
+                when (result) {
+                    is DownloadResult.Success -> {
+                        meta.set(index, MetaImage(name, image.referer))
+                        sizes.set(index, result.size)
+                        val done = synchronized(progressLock) {
+                            completed += 1
+                            completed
+                        }
+                        setStateFrom(url, self, DownloadState.Downloading(done, images.size))
+                        notifyImages(url, self, onImageProgress, done, images.size)
+                    }
+
+                    is DownloadResult.Cancelled -> throw CancellationException("이미지 저장이 취소됐어요.")
+
+                    is DownloadResult.NeedsBrowser -> {
+                        recordIssue(url, self, result, chapter.url)
+                        throw DownloadFailed(DownloadMessages.of(result) ?: "브라우저로 한 번 열어 주세요.")
+                    }
+
+                    else -> {
+                        recordIssue(url, self, result, chapter.url)
+                        throw DownloadFailed(DownloadMessages.of(result) ?: "이미지를 받지 못했어요.")
+                    }
                 }
             }
+        }
+        tasks.awaitAll()
+
+        val ordered = ArrayList<MetaImage>(images.size)
+        var totalBytes = 0L
+        for (index in images.indices) {
+            val item = meta.get(index) ?: throw DownloadFailed("이미지를 모두 받지 못했어요.")
+            ordered.add(item)
+            totalBytes += sizes.get(index)
+        }
+        ordered to totalBytes
+    }
+
+    /**
+     * 실패 이유를 [issues]에 남긴다. 취소된 옛 작업이 늦게 끝나면서 새 작업의 기록을 덮어쓰지 않게
+     * [self]가 아직 이 화의 현재 작업일 때만 쓴다.
+     */
+    private fun recordIssue(
+        url: String,
+        self: Job?,
+        result: DownloadResult,
+        chapterUrl: String
+    ) {
+        synchronized(lock) {
+            val current = jobs[url]
+            if (self != null && current != null && current !== self) return
+            val browser = (result as? DownloadResult.NeedsBrowser)?.let { challenge ->
+                BrowserChallenge(
+                    chapterUrl = chapterUrl,
+                    imageUrl = challenge.originalUrl,
+                    host = challenge.host,
+                    reason = challenge.reason,
+                    retryToken = challenge.retryToken
+                )
+            }
+            val issue = DownloadIssue(
+                url = url,
+                message = DownloadMessages.of(result) ?: "이미지를 받지 못했어요.",
+                reason = when (result) {
+                    is DownloadResult.NeedsBrowser -> DownloadFailureReason.NEEDS_BROWSER
+                    is DownloadResult.PermanentError -> result.reason
+                    is DownloadResult.RetryableError -> result.reason
+                    else -> DownloadFailureReason.UNKNOWN
+                },
+                statusCode = when (result) {
+                    is DownloadResult.NeedsBrowser -> result.statusCode
+                    is DownloadResult.PermanentError -> result.statusCode
+                    is DownloadResult.RetryableError -> result.statusCode
+                    else -> null
+                },
+                browser = browser
+            )
+            _issues.value = _issues.value + (url to issue)
         }
     }
 
@@ -592,25 +753,13 @@ class ChapterDownloadStore(
         /** 받는 중인 임시 폴더에 붙는 꼬리표(`{해시}.part-{작업번호}`). */
         private const val TEMP_SUFFIX = ".part"
 
-        /** 이미지 요청을 다시 시도하는 횟수(처음 시도 말고 추가로). */
-        private const val MAX_RETRIES = 2
-
-        private const val RETRY_DELAY_MS = 300L
-
         /** 주소 해시에서 폴더 이름으로 쓰는 앞자리 수(64비트라 겹치지 않는다). */
         private const val HASH_CHARS = 16
 
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
 
-        /** 이미지를 받는 클라이언트. 한 장이 크면 오래 걸려 읽기 시간을 넉넉히 둔다. */
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(60, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        /** 이미지를 받는 클라이언트(엔진과 같은 기본값). */
+        fun defaultClient(): OkHttpClient = DownloadEngine.defaultClient()
 
     }
 }
