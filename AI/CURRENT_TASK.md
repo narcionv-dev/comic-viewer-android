@@ -74,9 +74,13 @@
 
 ## Final Result
 
-- 브랜치 `feat/realtime-gpu-sharpening-cas` → PR `narcionv-dev/comic-viewer-android`(자동 병합하지 않음).
-- 커밋 해시·CI 결과는 PR 본문과 아래에 기록한다.
-- 상대 측 할 일: 코드 검수 → RAM 누수 재점검 → `main` 병합 → CI `Build APK` 최종 APK 1회 전달.
+- **PR**: [#19](https://github.com/narcionv-dev/comic-viewer-android/pull/19) — `feat/realtime-gpu-sharpening-cas` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/realtime-gpu-sharpening-cas` · **커밋**: `da2f3eb`(기준 `main` `2aa45a0`)
+- **로컬 검증**: `gradle --offline testDebugUnitTest` 492건 통과(실패 0) · `assembleDebug` 성공(12.3MB)
+- **CI `Build APK`**: run [`49185468314`](https://github.com/narcionv-dev/comic-viewer-android/actions/runs/49185468314) 성공 —
+  `Unit test core` · `Build debug APK` · `Verify APK signing certificate`(고정 지문 일치) 모두 success
+- **남은 것(상대 측)**: 코드 검수 → RAM 누수 재점검 → `main` 병합 → CI 최종 APK 1회 전달 → 실기기(Android 13+) 화면 확인
+- **미검증**: 선명도·GPU 비용의 실기기 화면 확인(에몰레이터 없음). Android 12 이하 폴백도 단위 테스트(SDK_INT=0)로만 확인
 
 ## Task (2026-12-13) — 코어 다운로드 엔진 · 사이트 소스 레지스트리 P0
 
