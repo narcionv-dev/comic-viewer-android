@@ -76,6 +76,7 @@ import com.kkabi.comicviewer.ui.theme.HudScrim
 import com.kkabi.comicviewer.ui.viewer.AutoNextChapter
 import com.kkabi.comicviewer.ui.viewer.BatchSaveView
 import com.kkabi.comicviewer.ui.viewer.ChapterViewGuard
+import com.kkabi.comicviewer.ui.viewer.ScreenOrientationEffect
 import com.kkabi.comicviewer.ui.viewer.batchSaveCounts
 import kotlinx.coroutines.delay
 
@@ -109,6 +110,9 @@ fun NovelReaderScreen(
     val settings = vm.settings
     val palette = settings.theme.palette()
     val pageMode = settings.readMode == NovelReadMode.PAGE
+
+    // 화면 방향 고정을 액티비티에 반영한다(리더를 벗어나면 자동으로 복구). 만화 뷰어와 같은 값이다.
+    ScreenOrientationEffect(vm.screenOrientation)
 
     /** 저장을 시작할 때 알림 권한(Android 13+)이 없으면 그 자리에서 한 번 물어본다. */
     val requestNotificationPermission = rememberDownloadNotificationPermission()
@@ -530,11 +534,13 @@ fun NovelReaderScreen(
     if (settingsOpen) {
         NovelSettingsSheet(
             settings = settings,
+            orientation = vm.screenOrientation,
             onReadMode = ::changeReadMode,
             onFontSize = vm::setFontSize,
             onLineHeight = vm::setLineHeight,
             onMargin = vm::setMargin,
             onTheme = vm::setTheme,
+            onOrientation = vm::chooseScreenOrientation,
             onDismiss = { settingsOpen = false }
         )
     }

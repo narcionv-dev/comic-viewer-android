@@ -52,6 +52,7 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
  *
  * - 읽기 모드 4종은 페이지가 놓이는 모양(도해)과 설명을 함께 보여 주는 카드로 고른다.
  * - 반반모드 방향(좌→우 / 우→좌), 화면 회전(0·90·180·270), 완독 표시를 같은 자리에서 바꾼다.
+ * - 화면 방향(자동·세로 고정·가로 고정)은 기기 화면을 붙잡아 두는 설정이다(본문을 돌리는 「화면 회전」과 다르다).
  * - 화면 선명화(끔·약함·보통·강함)는 고른 즉시 뷰어 그림에 적용된다(Android 13+).
  * - 화면 꺼짐 방지·탭 존 안내·작은 이미지 숨김은 읽는 동안의 불편을 줄이는 스위치다.
  * - 모드·방향·회전은 저장돼 다음 화를 열거나 앱을 다시 켜도 같은 값으로 시작한다.
@@ -64,6 +65,7 @@ fun ViewSettingsSheet(
     mode: ReaderMode,
     order: HalfOrder,
     rotation: Rotation,
+    orientation: ScreenOrientation,
     isFinished: Boolean,
     keepScreenOn: Boolean,
     tapZoneGuide: Boolean,
@@ -72,6 +74,7 @@ fun ViewSettingsSheet(
     onMode: (ReaderMode) -> Unit,
     onOrder: (HalfOrder) -> Unit,
     onRotation: (Rotation) -> Unit,
+    onOrientation: (ScreenOrientation) -> Unit,
     onToggleFinished: () -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleTapZoneGuide: (Boolean) -> Unit,
@@ -158,6 +161,22 @@ fun ViewSettingsSheet(
                     )
                 }
             }
+
+            // 화면 방향: 기기 화면을 붙잡아 두는 설정이다. 고른 즉시 뷰어에 반영되고, 뷰어를 닫으면 자동으로 돌아간다.
+            SectionLabel(strings.screenOrientation)
+            PillChoiceGrid(
+                options = ScreenOrientation.entries,
+                selected = orientation,
+                onSelect = onOrientation,
+                columns = 3,
+                label = { value -> orientationLabel(value, strings) }
+            )
+            Text(
+                text = strings.orientationHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+            )
 
             SectionLabel(strings.appearance)
             ToggleRow(

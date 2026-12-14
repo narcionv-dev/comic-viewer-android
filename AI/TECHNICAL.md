@@ -40,7 +40,7 @@ app/src/main/java/com/kkabi/comicviewer/
     ├── ReaderUiState.kt / ReaderViewModel.kt
     ├── home/                       HomeScreen(만화/소설·5개 목록 탭)·설정 시트·탭 이동 규칙
     ├── viewer/                     ReaderScreen·PagedReader·WebtoonReader·ZoomBox·반반 기하·
-    │                               모드(ReaderMode)·자동 넘김·묶음 저장 모델·HUD·화면 선명화(ImageSharpening)
+    │                               모드(ReaderMode)·자동 넘김·묶음 저장 모델·HUD·화면 선명화(ImageSharpening)·화면 방향(ScreenOrientationSetting)
     ├── novel/                      소설 홈·리더(스크롤/페이지)·페이지네이터·내보내기·설정
     ├── browser/                    WebView 브라우저(주소·뒤로·정리)
     ├── components/                 목록 카드·묶음 저장 카드·URL 카드·UI 키트·글리프
@@ -58,7 +58,7 @@ app/src/main/java/com/kkabi/comicviewer/
 | DataStore `reader_positions` | `reader_positions.preferences_pb` | 화별 이어보기 위치(인덱스·총량·시각), 최근 기록 |
 | DataStore `comic_favorites` | `comic_favorites.preferences_pb` | 즐겨찾기·보관함(마지막 읽은 시각·완독 여부) JSON, 각 200개 상한 |
 | DataStore `ui_settings` | `ui_settings.preferences_pb` | 테마·읽기 기본값 |
-| SharedPreferences `kkabi_reader` | — | 열람 후 자동 삭제 스위치(`auto_delete_after_read`) 등 코어 스위치 |
+| SharedPreferences `kkabi_reader` | — | 열람 후 자동 삭제 스위치(`auto_delete_after_read`)·화면 선명화(`reader_sharpening_level`)·화면 방향(`reader_screen_orientation`) |
 | 앱 내부 저장 | `filesDir/...` | 오프라인 회차·회차 묶음, 소설 작품별 폴더 `filesDir/novels/{seriesKey}/{화 주소 해시}.json` |
 
 - 화의 키는 **리다이렉트가 끝난 실제 주소**다. 그래서 같은 작품을 다른 주소로 열어도 이어보기가 이어진다.
@@ -111,6 +111,23 @@ app/src/main/java/com/kkabi/comicviewer/
 - 셰이더 본문은 `ui/viewer/ImageSharpening.kt`의 `SHARPEN_SHADER` 하나다. 단계가 늘거나 세기를 바꾸려면 `SharpeningLevel`의 `sharpness`만 바꾸면 된다.
 - Android 13 미만 기기·셰이더 컴파일 실패는 **안전한 폴백**이라 화면에 아무 표시도 남기지 않는다(설정 시트 문구의 "Android 13 이상"만 안내).
 
+## 4-3. 화면 방향 고정 (2026-12-14, `ui/`)
+
+누워서 읽을 때 폰이 조금만 기울어도 화면이 돌아가 읽던 자리를 잃는다. 그래서 **뷰어 안에서만** 화면 방향을 붙잡아 둔다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 단계 | `AUTO`(자동, 기본) `SCREEN_ORIENTATION_UNSPECIFIED` · `PORTRAIT`(세로) `SCREEN_ORIENTATION_PORTRAIT` · `LANDSCAPE`(가로) `SCREEN_ORIENTATION_LANDSCAPE` |
+| 왜 강제 값인가 | `USER_PORTRAIT`/`USER_LANDSCAPE`는 센서·시스템 회전 설정을 따르므로 "기울여도 돌아가지 않음"을 보장하지 못한다 |
+| 적용 | `ScreenOrientationEffect(orientation)` → 액티비티 `requestedOrientation`에 `LaunchedEffect`로 즉시 반영, 뷰어를 벗어날 때(`DisposableEffect.onDispose`) `UNSPECIFIED`로 복구 |
+| 회전 시 상태 | `MainActivity`의 `configChanges="orientation|screenSize|screenLayout|keyboardHidden"`(기존) 으로 액티비티를 다시 만들지 않아 Compose 상태·이미지·Coil 캐시가 유지된다(manifest 무수정) |
+| 설정 키 | `SharedPreferences("kkabi_reader")`의 `reader_screen_orientation`(방향 이름, 기본 `AUTO`). 자동 삭제·선명화와 같은 파일, 키는 다름 |
+| 화면 | 만화: 보기 설정 시트 「화면 방향」 3열 칩 + 안내 문구 · 위 HUD 둘째 줄 방향 알약(누를 때마다 자동 ↔ 지금 화면 방향 고정) / 소설: 설정 시트 「화면 방향」 (HUD 자리 없음) |
+| 범위 | 만화 뷰어·소설 리더 안에서만. 홈·브라우저로 나가면 자동으로 돌아간다 |
+| 본문 회전과 구분 | 기존 「화면 회전」(0·90·180·270, `Rotation`)은 본문만 돌리는 별개 기능이다. 새 구역 이름은 「화면 방향」 |
+
+- 값은 만화·소설 뷰모델이 같은 저장소에서 읽는다(`ReaderViewModel.screenOrientation` · `NovelViewModel.screenOrientation`), 그래서 한쪽에서 고른 방향이 다른 쪽에도 이어진다.
+
 ## 5. 빌드 · CI · 서명
 
 - `.github/workflows/build-apk.yml`(`Build APK`): `main` 푸시·PR·수동 실행(`workflow_dispatch`)에서
@@ -119,7 +136,7 @@ app/src/main/java/com/kkabi/comicviewer/
 - 워크플로 env `EXPECTED_SIGNING_SHA256`과 실제 인증서 SHA-256이 다르면 빌드 실패. 키를 바꾸면 이 값도 함께 바꾼다.
 - `versionCode = GITHUB_RUN_NUMBER`, `versionName = 1.0.<run>[.<attempt>]`. 로컬 빌드는 1.
 - `gradle-wrapper.jar`는 저장소에 없다. 로컬은 Gradle 8.9 또는 Android Studio의 Gradle을 쓰고, CI는 `gradle/actions/setup-gradle`로 8.9를 받는다.
-- 단위 테스트: `app/src/test` 아래 55개 테스트 파일 · **492건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기·화면 선명화 등).
+- 단위 테스트: `app/src/test` 아래 57개 테스트 파일 · **508건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기·화면 선명화·화면 방향 등).
 - APK 산출물·`local.properties`·keystore는 커밋하지 않는다(`.gitignore`).
 
 ---

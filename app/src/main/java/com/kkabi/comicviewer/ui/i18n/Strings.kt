@@ -303,7 +303,17 @@ data class UiStrings(
     val sharpeningWeak: String = "약함",
     val sharpeningNormal: String = "보통",
     val sharpeningStrong: String = "강함",
-    val sharpeningHint: String = "선화와 대사 글자가 또렷해져요 · Android 13 이상"
+    val sharpeningHint: String = "선화와 대사 글자가 또렷해져요 · Android 13 이상",
+
+    // 화면 방향 고정 (2026-12-14 추가 — 한국어 기준. 다른 언어는 한국어 기본값을 그대로 쓴다)
+    /** 설정 시트의 구역 제목(기기 화면 방향). 본문을 돌리는 「화면 회전」과 다른 항목이다. */
+    val screenOrientation: String = "화면 방향",
+    val orientationAuto: String = "자동",
+    val orientationPortrait: String = "세로 고정",
+    val orientationLandscape: String = "가로 고정",
+    val orientationHint: String = "폰을 기울여도 화면이 돌아가지 않아요 · 뷰어를 닫으면 자동으로 돌아가요",
+    /** 빠른 버튼·시트에서 방향을 바꿨을 때의 알림. %s에 방향 이름이 들어간다. */
+    val orientationChanged: String = "화면 방향: %s"
 )
 
 val KoreanStrings = UiStrings(
@@ -414,7 +424,14 @@ val KoreanStrings = UiStrings(
     sharpeningWeak = "약함",
     sharpeningNormal = "보통",
     sharpeningStrong = "강함",
-    sharpeningHint = "선화와 대사 글자가 또렷해져요 · Android 13 이상"
+    sharpeningHint = "선화와 대사 글자가 또렷해져요 · Android 13 이상",
+
+    screenOrientation = "화면 방향",
+    orientationAuto = "자동",
+    orientationPortrait = "세로 고정",
+    orientationLandscape = "가로 고정",
+    orientationHint = "폰을 기울여도 화면이 돌아가지 않아요 · 뷰어를 닫으면 자동으로 돌아가요",
+    orientationChanged = "화면 방향: %s"
 )
 
 val EnglishStrings = UiStrings(

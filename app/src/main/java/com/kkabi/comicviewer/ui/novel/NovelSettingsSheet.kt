@@ -31,6 +31,8 @@ import com.kkabi.comicviewer.ui.components.SheetHeader
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.theme.Coral400
+import com.kkabi.comicviewer.ui.viewer.ScreenOrientation
+import com.kkabi.comicviewer.ui.viewer.orientationLabel
 import kotlin.math.roundToInt
 
 /**
@@ -38,16 +40,19 @@ import kotlin.math.roundToInt
  *
  * 읽기 방식(스크롤·페이지), 배경(밝게·세피아·어둡게), 글자 크기(14~26sp), 줄 간격(1.4~2.2배),
  * 여백(12~40dp)을 바꾸면 바로 아래 미리보기와 본문에 함께 반영되고, 값은 [NovelSettingsStore]에 저장된다.
+ * 화면 방향(자동·세로 고정·가로 고정)은 기기 화면을 붙잡아 두는 설정으로, 만화 뷰어와 같은 값을 쓴다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NovelSettingsSheet(
     settings: NovelReaderSettings,
+    orientation: ScreenOrientation,
     onReadMode: (NovelReadMode) -> Unit,
     onFontSize: (Float) -> Unit,
     onLineHeight: (Float) -> Unit,
     onMargin: (Int) -> Unit,
     onTheme: (NovelTheme) -> Unit,
+    onOrientation: (ScreenOrientation) -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -132,6 +137,22 @@ fun NovelSettingsSheet(
 
             Spacer(Modifier.height(2.dp))
             NovelPreview(settings = settings, strings = strings)
+
+            // 화면 방향: 기기 화면을 붙잡아 두는 설정(본문을 돌리는 것과 다르다). 만화 뷰어와 같은 값을 쓴다.
+            SectionLabel(strings.screenOrientation)
+            PillChoiceGrid(
+                options = ScreenOrientation.entries,
+                selected = orientation,
+                onSelect = onOrientation,
+                columns = 3,
+                label = { value -> orientationLabel(value, strings) }
+            )
+            Text(
+                text = strings.orientationHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+            )
 
             Text(
                 text = strings.settingsHint,

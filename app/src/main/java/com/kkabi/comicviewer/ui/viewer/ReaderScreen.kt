@@ -3,6 +3,7 @@ package com.kkabi.comicviewer.ui.viewer
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -82,6 +83,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -130,6 +132,8 @@ private val ReaderBackdrop = Color(0xFF05050A)
  *   HUD가 숨으면 시스템 바(상태바·내비게이션 바)까지 함께 숨겨 화면을 가득 채운다.
  * - 페이지를 넘길 때마다 이어보기 위치를 자동 저장하고, 열 때 마지막 위치로 돌아간다.
  * - 90° 단위 회전은 본문만 돌리고, HUD는 항상 똑바로 둔다. 회전 값은 저장돼 다음 화에도 이어진다.
+ * - 화면 방향(자동·세로 고정·가로 고정)은 액티비티에 그대로 반영된다. 위 HUD의 방향 알약을 누르면
+ *   지금 화면 방향으로 붙잡거나(자동 → 고정) 다시 자동으로 풀고, 뷰어를 닫으면 자동으로 돌아간다.
  * - 첫 진입(또는 설정이 켜져 있을 때)에는 좌·중앙·우 탭 존 안내를 잠깐 보여 준다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -399,6 +403,13 @@ fun ReaderScreen(
     }
 
     ReaderWindowEffects(barsVisible = barsVisible, keepScreenOn = vm.settings.keepScreenOn)
+    // 화면 방향 고정을 액티비티에 반영한다(뷰어를 벗어나면 자동으로 복구).
+    ScreenOrientationEffect(vm.screenOrientation)
+
+    // 빠른 버튼이 "지금 화면 방향으로 잠그기"를 하려면 현재 화면 모양을 알아야 한다.
+    // 회전하면 구성이 바뀌어 다시 컴포지션되므로, 여기서 읽은 값은 늘 지금 화면을 가리킨다.
+    val landscapeNow =
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     fun seekTo(page: Int) {
         val target = page.coerceIn(0, pageCount - 1)
@@ -457,6 +468,20 @@ fun ReaderScreen(
         rotationDegrees = next.degrees
         vm.setRotation(next.degrees)
         notify(strings.rotated.format(next.degrees))
+    }
+
+    /** 화면 방향을 바꾼다. 고른 즉시 액티비티 방향이 바뀌고(또는 고정되고) 기기에 저장된다. */
+    fun changeOrientation(next: ScreenOrientation) {
+        vm.chooseScreenOrientation(next)
+        notify(strings.orientationChanged.format(orientationLabel(next, strings)))
+    }
+
+    /**
+     * 위 HUD의 방향 알약. 고정 상태면 자동으로 풀고, 자동이면 **지금 화면 방향**으로 붙잡는다
+     * (누워서 한 손으로 읽다가 한 번에 잠그는 흐름). 가로·세로를 직접 고르는 것은 설정 시트에서 한다.
+     */
+    fun toggleOrientationQuick() {
+        changeOrientation(vm.screenOrientation.quickToggle(landscapeNow))
     }
 
     // 화 전체 새로고침. 실패한 이미지까지 모두 다시 받고, 회차(이미지 목록)도 다시 읽어 온다.
@@ -696,6 +721,7 @@ fun ReaderScreen(
                 pageText = pageCounter(currentPage + 1, pageCount),
                 isFavorite = isFavorite,
                 rotation = rotation,
+                orientation = vm.screenOrientation,
                 refreshLabel = strings.refresh,
                 downloadState = downloadState,
                 onBack = onBack,
@@ -706,6 +732,7 @@ fun ReaderScreen(
                     }
                 },
                 onRotate = { changeRotation(rotation.next()) },
+                onToggleOrientation = ::toggleOrientationQuick,
                 onOpenSettings = { sheetOpen = true },
                 onDownload = onDownloadClick
             )
@@ -778,6 +805,7 @@ fun ReaderScreen(
             mode = mode,
             order = order,
             rotation = rotation,
+            orientation = vm.screenOrientation,
             isFinished = isFinished,
             keepScreenOn = vm.settings.keepScreenOn,
             tapZoneGuide = vm.settings.tapZoneGuide,
@@ -786,6 +814,7 @@ fun ReaderScreen(
             onMode = ::changeMode,
             onOrder = ::changeOrder,
             onRotation = ::changeRotation,
+            onOrientation = ::changeOrientation,
             onToggleFinished = {
                 vm.setFinished(chapter.url, chapter.title, !isFinished) {
                     notify(if (!isFinished) strings.markedFinished else strings.unmarkedFinished)
@@ -870,12 +899,14 @@ private fun TopReaderBar(
     pageText: String,
     isFavorite: Boolean,
     rotation: Rotation,
+    orientation: ScreenOrientation,
     refreshLabel: String,
     downloadState: DownloadState?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRotate: () -> Unit,
+    onToggleOrientation: () -> Unit,
     onOpenSettings: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -960,6 +991,12 @@ private fun TopReaderBar(
             HudPill(text = modeBadge, emphasized = true)
             Spacer(Modifier.width(6.dp))
             HudPill(text = pageText)
+            Spacer(Modifier.width(6.dp))
+            // 화면 방향: 누를 때마다 지금 방향으로 고정 ↔ 자동. (고정 중에는 색으로 표시한다)
+            OrientationPill(
+                orientation = orientation,
+                onClick = onToggleOrientation
+            )
             Spacer(Modifier.weight(1f))
             DownloadChip(state = downloadState, onClick = onDownload)
         }
@@ -1069,6 +1106,45 @@ private fun RotateDegreeButton(
             color = Color.White,
             maxLines = 1
         )
+    }
+}
+
+/**
+ * 위 HUD의 화면 방향 알약(자동·세로 고정·가로 고정).
+ *
+ * 누르면 [ScreenOrientation.quickToggle]로 자동 ↔ 고정을 오간다. 지금 상태를 글자로 보여 주고,
+ * 고정 중에는 조금 밝게 칠해 한눈에 알 수 있게 한다(아이콘 대신 글자만 두어 좁은 화면에서도 자리를 적게 쓴다).
+ */
+@Composable
+private fun OrientationPill(
+    orientation: ScreenOrientation,
+    onClick: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val label = orientationLabel(orientation, strings)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = strings.screenOrientation, onClick = onClick)
+            .semantics { contentDescription = "${strings.screenOrientation} $label" },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (orientation.isLocked) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f),
+            contentColor = Color.White
+        ) {
+            Text(
+                text = label,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (orientation.isLocked) FontWeight.Bold else FontWeight.Medium,
+                color = if (orientation.isLocked) Color.White else Color.White.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

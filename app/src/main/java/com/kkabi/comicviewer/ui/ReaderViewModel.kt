@@ -25,6 +25,8 @@ import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
 import com.kkabi.comicviewer.ui.theme.ThemeMode
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
+import com.kkabi.comicviewer.ui.viewer.ScreenOrientation
+import com.kkabi.comicviewer.ui.viewer.ScreenOrientationSettings
 import com.kkabi.comicviewer.ui.viewer.SharpeningLevel
 import com.kkabi.comicviewer.ui.viewer.SharpeningSettings
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val sharpeningStore = SharpeningSettings.create(application)
 
     /**
+     * 화면 방향 고정(자동·세로·가로)의 저장 창구. 선명화와 같은 `SharedPreferences("kkabi_reader")`를 쓴다
+     * (`reader_screen_orientation`). 소설 리더도 같은 값을 읽는다.
+     */
+    private val orientationStore = ScreenOrientationSettings.create(application)
+
+    /**
      * 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 앱 전체가 함께 쓰는 하나이고,
      * 백그라운드에서도 이어지도록 포그라운드 서비스가 함께 깨어난다.
      */
@@ -89,6 +97,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * 바꾸면 뷰어 그림이 바로 따라오고, 같은 값이 기기에 저장돼 다음 실행에도 이어진다.
      */
     var sharpeningLevel by mutableStateOf(sharpeningStore.currentLevel())
+        private set
+
+    /**
+     * 화면 방향 고정(자동·세로 고정·가로 고정). 기본값은 저장된 값, 없으면 자동이다.
+     * 뷰어가 이 값을 액티비티 `requestedOrientation`에 그대로 반영하고, 뷰어를 닫으면 자동으로 돌아간다.
+     */
+    var screenOrientation by mutableStateOf(orientationStore.current())
         private set
 
     var favorites by mutableStateOf<List<FavoritesStore.Favorite>>(emptyList())
@@ -393,6 +408,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         sharpeningLevel = level
         // apply()는 메모리에 먼저 반영하고 디스크 쓰기는 백그라운드로 넘긴다(화면 끊김 없음).
         sharpeningStore.setLevel(level)
+    }
+
+    /**
+     * 화면 방향을 바꾸고 바로 저장한다. 뷰어가 즉시 `requestedOrientation`에 반영하므로
+     * 화면이 그 자리에서 돌아가고(또는 고정되고), 다음 화·앱을 다시 켠 뒤에도 같은 방향으로 시작한다.
+     */
+    fun chooseScreenOrientation(orientation: ScreenOrientation) {
+        if (screenOrientation == orientation) return
+        screenOrientation = orientation
+        orientationStore.set(orientation)
     }
 
     // ------------------------------------------------------------ 다음 화 미리 받기
