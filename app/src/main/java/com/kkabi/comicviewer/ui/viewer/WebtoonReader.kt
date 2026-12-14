@@ -88,6 +88,7 @@ fun WebtoonReader(
     onToggleBars: () -> Unit,
     onReportSize: (Int, ImageSize) -> Unit,
     refreshNonce: Int = 0,
+    sharpening: SharpeningLevel = SharpeningLevel.OFF,
     restored: Boolean = true,
     nextChapterLoading: Boolean = false,
     nextChapterLabel: String = "",
@@ -262,6 +263,7 @@ fun WebtoonReader(
                     lockAspect = true,
                     hideWhenTiny = hideSmallImages,
                     refreshNonce = refreshNonce,
+                    sharpening = sharpening,
                     onSize = { size -> onReportSize(index, size) }
                 )
             }

@@ -25,6 +25,8 @@ import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
 import com.kkabi.comicviewer.ui.theme.ThemeMode
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
+import com.kkabi.comicviewer.ui.viewer.SharpeningLevel
+import com.kkabi.comicviewer.ui.viewer.SharpeningSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -57,6 +59,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val settingsStore = SettingsStore(application)
 
     /**
+     * 화면 선명화 단계의 저장 창구. 뷰어 설정 시트에서 고른 값을 기기에 남긴다
+     * (`SharedPreferences("kkabi_reader")`의 `reader_sharpening_level`).
+     */
+    private val sharpeningStore = SharpeningSettings.create(application)
+
+    /**
      * 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 앱 전체가 함께 쓰는 하나이고,
      * 백그라운드에서도 이어지도록 포그라운드 서비스가 함께 깨어난다.
      */
@@ -74,6 +82,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 테마·언어·기본 읽기 모드·반반모드 방향. DataStore 값이 바뀌면 자동으로 따라간다. */
     var settings by mutableStateOf(AppSettings())
+        private set
+
+    /**
+     * 화면 선명화 단계(끔·약함·보통·강함). 기본값은 저장된 값, 없으면 보통이다.
+     * 바꾸면 뷰어 그림이 바로 따라오고, 같은 값이 기기에 저장돼 다음 실행에도 이어진다.
+     */
+    var sharpeningLevel by mutableStateOf(sharpeningStore.currentLevel())
         private set
 
     var favorites by mutableStateOf<List<FavoritesStore.Favorite>>(emptyList())
@@ -367,6 +382,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTapZoneGuide(show: Boolean) {
         viewModelScope.launch { settingsStore.setTapZoneGuide(show) }
+    }
+
+    /**
+     * 화면 선명화 단계를 바꾸고 바로 저장한다. 설정 시트에서 고른 즉시 뷰어에 반영된다
+     * (이미지를 다시 받지 않고 GPU가 그릴 때 처리하므로 화를 다시 열 필요가 없다).
+     */
+    fun chooseSharpeningLevel(level: SharpeningLevel) {
+        if (sharpeningLevel == level) return
+        sharpeningLevel = level
+        // apply()는 메모리에 먼저 반영하고 디스크 쓰기는 백그라운드로 넘긴다(화면 끊김 없음).
+        sharpeningStore.setLevel(level)
     }
 
     // ------------------------------------------------------------ 다음 화 미리 받기

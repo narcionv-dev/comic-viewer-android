@@ -40,7 +40,7 @@ app/src/main/java/com/kkabi/comicviewer/
     ├── ReaderUiState.kt / ReaderViewModel.kt
     ├── home/                       HomeScreen(만화/소설·5개 목록 탭)·설정 시트·탭 이동 규칙
     ├── viewer/                     ReaderScreen·PagedReader·WebtoonReader·ZoomBox·반반 기하·
-    │                               모드(ReaderMode)·자동 넘김·묶음 저장 모델·HUD
+    │                               모드(ReaderMode)·자동 넘김·묶음 저장 모델·HUD·화면 선명화(ImageSharpening)
     ├── novel/                      소설 홈·리더(스크롤/페이지)·페이지네이터·내보내기·설정
     ├── browser/                    WebView 브라우저(주소·뒤로·정리)
     ├── components/                 목록 카드·묶음 저장 카드·URL 카드·UI 키트·글리프
@@ -89,6 +89,28 @@ app/src/main/java/com/kkabi/comicviewer/
 | 설정 키 | `SharedPreferences("kkabi_download")`: `download_global_concurrency`(1~8, 기본 8) · `download_host_concurrency`(1~4, 기본 4) · `download_host_per_second`(0~20, 기본 0) |
 | 화면 노출 | `ChapterDownloadStore.issues`(실패 이유·`BrowserChallenge`), `DownloadCenter.cookieBridge`·`downloadConfig`·`updateDownloadSettings` |
 
+## 4-2. 화면 선명화 (2026-12-14, `ui/`)
+
+만화는 선화와 대사 글자가 읽기의 전부라, 흐린 스캔본에서도 선이 서면 훨씬 편하다. 그래서 이미지를 다시 받거나 Bitmap을 복제하지 않고
+**그릴 때 GPU 셰이더**로 윤곽을 세운다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 기술 | `android.graphics.RuntimeShader`(AGSL) + `RenderEffect.createRuntimeShaderEffect(shader, "content")` → Compose `Modifier.graphicsLayer { renderEffect = … }` |
+| 지원 | **Android 13(API 33) 이상**. 그 미만은 `Modifier`(원본 그대로) 반환 — 예외 없음 |
+| 알고리즘 | AMD FidelityFX **CAS 계열** 적응형 언샷 마스크. 중심 + 상하좌우 4이웃만 샘플링(다중 패스 없음) |
+| 출력 | 4이웃 평균과의 차이(고주파)를 되돌려 더하고(언샷), 국소 휘도 범위로 보정량을 조절(평평한 면은 거의 안 건드림), 결과를 이웃 최소·최대 ±8%로 제한해 링잉 억제 |
+| 경계 처리 | 그림 밖(투명)을 샘플한 이웃은 중심색으로 대신해 이미지 가로지에 테두리가 생기지 않게 함 |
+| 단계 | `OFF`(효과 없음) · `WEAK` 0.25 · `NORMAL`(기본) 0.5 · `STRONG` 0.85 — 강도는 셰이더 유니폼 `uSharpness` |
+| 재사용 | `RuntimeShaderSharpening`이 **단계별로 `RuntimeShader`·`RenderEffect`·`Modifier`를 1개씩** 만들어 보관(리컴포지션·화 넘김마다 생성 금지). 컴파일 실패 기기는 `Modifier`를 캐시해 재시도하지 않음 |
+| 페이지 | `ChapterImage`·`HalfPageImage`의 이미지 `graphicsLayer`에만 적용 → 웹툰·1장·2장·반반 모두 같은 단계 |
+| 설정 키 | `SharedPreferences("kkabi_reader")`의 `reader_sharpening_level`(단계 이름 문자열, 기본 `NORMAL`). 없거나 모르는 값이면 보통 |
+| 화면 | 뷰어 → 보기 설정 → 「화면 선명화」 4개 칩(2열). 고른 즉시 뒤 뷰어 그림에 반영 |
+| RAM | Bitmap 복제 0건, Activity Context 미보유(`applicationContext`), `OFF`면 모디파이어 추가 없음, 목록은 화면에 보이는 장만 처리 |
+
+- 셰이더 본문은 `ui/viewer/ImageSharpening.kt`의 `SHARPEN_SHADER` 하나다. 단계가 늘거나 세기를 바꾸려면 `SharpeningLevel`의 `sharpness`만 바꾸면 된다.
+- Android 13 미만 기기·셰이더 컴파일 실패는 **안전한 폴백**이라 화면에 아무 표시도 남기지 않는다(설정 시트 문구의 "Android 13 이상"만 안내).
+
 ## 5. 빌드 · CI · 서명
 
 - `.github/workflows/build-apk.yml`(`Build APK`): `main` 푸시·PR·수동 실행(`workflow_dispatch`)에서
@@ -97,7 +119,7 @@ app/src/main/java/com/kkabi/comicviewer/
 - 워크플로 env `EXPECTED_SIGNING_SHA256`과 실제 인증서 SHA-256이 다르면 빌드 실패. 키를 바꾸면 이 값도 함께 바꾼다.
 - `versionCode = GITHUB_RUN_NUMBER`, `versionName = 1.0.<run>[.<attempt>]`. 로컬 빌드는 1.
 - `gradle-wrapper.jar`는 저장소에 없다. 로컬은 Gradle 8.9 또는 Android Studio의 Gradle을 쓰고, CI는 `gradle/actions/setup-gradle`로 8.9를 받는다.
-- 단위 테스트: `app/src/test` 아래 50개 테스트 파일 · **453건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기 등).
+- 단위 테스트: `app/src/test` 아래 55개 테스트 파일 · **492건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기·화면 선명화 등).
 - APK 산출물·`local.properties`·keystore는 커밋하지 않는다(`.gitignore`).
 
 ---
