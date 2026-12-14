@@ -27,7 +27,8 @@
   테스트 `ui/viewer/ScreenOrientationTest.kt`·`ScreenOrientationSettingsTest.kt`(신규), `AI/CURRENT_TASK.md`·`AI/TECHNICAL.md`
 - **변경 이유**: 누워서 읽을 때 폰이 기울면 화면이 돌아가 읽던 자리를 잃는 불편. 뷰어 안에서만 방향을 붙잡고
   나가면 자동으로 돌려주므로 홈·브라우저 조작은 그대로다.
-- **테스트 결과**: `gradle --offline testDebugUnitTest` **508건 통과(실패 0)** — 기존 492 + 신규 16, `assembleDebug` 성공(12.4MB)
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **508건 통과(실패 0)** — 기존 492 + 신규 16, `assembleDebug` 성공(12.4MB),
+  CI `Build APK` run `49309752562` 성공(고정 서명 지문 일치)
 - **주의사항**: `core/`·`AndroidManifest.xml`·`.github/workflows`·`build.gradle.kts` 무수정(기존 `configChanges`를 그대로 씀).
   본문 회전(0·90·180·270)과는 별개 항목이다. 실기기 화면 확인은 병합 후 최종 APK에서(에뮬레이터 없음).
 

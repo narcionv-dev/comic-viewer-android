@@ -76,9 +76,10 @@
 ## Final Result
 
 - **PR**: [#20](https://github.com/narcionv-dev/comic-viewer-android/pull/20) — `feat/screen-orientation-lock` → `main` (**자동 병합하지 않음**)
-- **브랜치**: `feat/screen-orientation-lock` · **커밋**: (PR 참고)
-- **로컬 검증**: `testDebugUnitTest` 508건 통과(실패 0) · `assembleDebug` 성공(12.4MB)
-- **CI `Build APK`**: (PR 결과 참고)
+- **브랜치**: `feat/screen-orientation-lock` · **커밋**: `35fdb4a`(기준 `main` `15304fb`)
+- **로컬 검증**: `gradle --offline testDebugUnitTest` 508건 통과(실패 0) · `assembleDebug` 성공(12.4MB)
+- **CI `Build APK`**: run [`49309752562`](https://github.com/narcionv-dev/comic-viewer-android/actions/runs/49309752562) 성공 —
+  `Unit test core`(508건) · `Build debug APK` · `Verify APK signing certificate`(고정 지문 `203f025e…02fc9` 일치) 모두 success
 - **남은 것(상대 측)**: 코드 검수 → RAM 점검 → `main` 병합 → CI 최종 APK 1회 전달 → 실기기에서 잠금·복구 확인
 - **미검증**: 실기기 화면(에뮬레이터 없음). 특히 세로 고정 중 HUD 알약 모양과 가로 고정에서의 페이지 모드 읽기감
 
