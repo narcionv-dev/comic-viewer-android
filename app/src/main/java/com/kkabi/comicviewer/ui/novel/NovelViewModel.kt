@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.kkabi.comicviewer.core.NovelExtractor
 import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.SharedBooleanPrefs
+import com.kkabi.comicviewer.ui.viewer.ScreenOrientation
+import com.kkabi.comicviewer.ui.viewer.ScreenOrientationSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -51,6 +53,12 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = NovelSettingsStore(application)
     private val recentStore = NovelRecentStore(application)
 
+    /**
+     * 화면 방향 고정(자동·세로·가로)의 저장 창구. 만화 뷰어와 같은
+     * `SharedPreferences("kkabi_reader")`의 `reader_screen_orientation`을 쓴다.
+     */
+    private val orientationStore = ScreenOrientationSettings.create(application)
+
     /** 끝까지 본 화 표시. 화면(페이지 모드의 마지막 페이지)이 알려 준다. */
     private val readTracker = NovelReadTracker()
 
@@ -62,6 +70,13 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 소설 리더 표시 설정(글자 크기·줄 간격·여백·배경). 바꾸면 바로 저장된다. */
     var settings by mutableStateOf(settingsStore.load())
+        private set
+
+    /**
+     * 화면 방향 고정(자동·세로 고정·가로 고정). 만화 뷰어와 같은 값을 함께 쓴다.
+     * 소설 리더가 이 값을 액티비티 `requestedOrientation`에 그대로 반영하고, 리더를 닫으면 자동으로 돌아간다.
+     */
+    var screenOrientation by mutableStateOf(orientationStore.current())
         private set
 
     /** 최근에 연 소설 회차. */
@@ -286,6 +301,16 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         if (safe == settings) return
         settings = safe
         settingsStore.save(safe)
+    }
+
+    /**
+     * 화면 방향을 바꾸고 바로 저장한다. 소설 리더가 즉시 `requestedOrientation`에 반영하므로
+     * 그 자리에서 화면이 고정되고(또는 풀리고), 다음 화·앱을 다시 켜도 같은 방향으로 시작한다.
+     */
+    fun chooseScreenOrientation(orientation: ScreenOrientation) {
+        if (screenOrientation == orientation) return
+        screenOrientation = orientation
+        orientationStore.set(orientation)
     }
 
     // ------------------------------------------------------------ 다 본 화 정리

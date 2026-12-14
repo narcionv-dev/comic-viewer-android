@@ -4,6 +4,86 @@
 
 ---
 
+## Task (2026-12-14) — 화면 방향 고정 (자동 · 세로 고정 · 가로 고정)
+
+- 기준: `main` `15304fb` (versionName 1.0.64대)
+- 범위: **`ui/`만.** `core/`·`AndroidManifest.xml`·`build.gradle.kts`·`.github/workflows` 무수정.
+- 담당: 까바가 구현·검증·PR 생성, 상대 측이 검수·RAM 점검·`main` 병합·CI 최종 APK 전달.
+- 요청 근거: 누워서 읽을 때 폰이 조금만 기울어도 화면이 돌아가 읽던 자리를 잃는 불편(사용자 요청).
+
+## Goal
+
+- 만화·소설 뷰어를 보는 동안 폰을 기울여도 화면이 돌아가지 않게 **화면 방향 고정**을 제공한다.
+- 세 단계: **자동**(시스템·센서, 기본) · **세로 고정** · **가로 고정**. 고른 값은 기기에 남아 다음 화·앱 재실행에도 이어진다.
+- 뷰어를 닫거나 값을 자동으로 돌리면 시스템 기본(자동)으로 **복구**된다.
+- 화면이 다시 만들어지지 않는 기존 `configChanges`(`orientation|screenSize|screenLayout|keyboardHidden`)를 그대로 써서, 회전해도 읽던 자리·모드·설정이 유지된다.
+
+## Requirements
+
+- `ScreenOrientation`(`ui/viewer/ScreenOrientationSetting.kt`): `AUTO`=`SCREEN_ORIENTATION_UNSPECIFIED` · `PORTRAIT`=`SCREEN_ORIENTATION_PORTRAIT` · `LANDSCAPE`=`SCREEN_ORIENTATION_LANDSCAPE`
+  - `USER_PORTRAIT`/`USER_LANDSCAPE` 대신 강제 값을 쓴다(센서·시스템 회전 설정과 무관하게 고른 방향에 머무는 것이 "고정"의 뜻).
+- 저장: `SharedPreferences("kkabi_reader")` 키 `reader_screen_orientation`, 값은 방향 이름, 기본 `AUTO`(자동 삭제·선명화와 같은 파일, 키는 겹치지 않음).
+- 적용: `ScreenOrientationEffect(orientation)`가 액티비티 `requestedOrientation`에 즉시 반영하고, 화면을 벗어날 때 `UNSPECIFIED`로 복구한다.
+- 화면: 보기 설정 시트 「화면 방향」(3열 칩) + 안내 문구. 만화 뷰어 위 HUD 둘째 줄에 방향 알약(빠른 버튼) — 누를 때마다 **지금 화면 방향으로 고정 ↔ 자동**.
+- 소설 리더도 같은 값을 쓴다(설정 시트 「화면 방향」). 소설 위 HUD는 자리가 없어 빠른 버튼 없이 시트에서만 고른다.
+- 본문을 돌리는 기존 「화면 회전」(0·90·180·270)과 이름·동작을 섮지 않는다(제목은 「화면 방향」).
+- 문구: 한국어 기준(다른 언어는 한국어 기본값을 쓴다 — 2026-12-09 "외국어키트는 이제 추가하지마" 유지).
+
+## Files (변경)
+
+- 신규: `ui/viewer/ScreenOrientationSetting.kt`(`ScreenOrientation`·`orientationLabel`·`ScreenOrientationSettings`·`ScreenOrientationEffect`)
+- 수정: `ui/viewer/ReaderScreen.kt`(효과 적용·HUD 방향 알약·시트 연결), `ui/viewer/ViewSettingsSheet.kt`(「화면 방향」 구역),
+  `ui/ReaderViewModel.kt`, `ui/novel/NovelReaderScreen.kt`, `ui/novel/NovelSettingsSheet.kt`, `ui/novel/NovelViewModel.kt`, `ui/i18n/Strings.kt`
+- 테스트(신규): `ui/viewer/ScreenOrientationTest.kt`, `ui/viewer/ScreenOrientationSettingsTest.kt`
+- 문서: `AI/CURRENT_TASK.md`, `AI/TECHNICAL.md`, `AI/CHANGELOG.md`
+
+## Do Not
+
+- 기존 읽기 모드·본문 회전(0·90·180·270)·반반 보기·보관함·소설·브라우저·저장 기능의 동작 변경 금지
+- `AndroidManifest.xml`·`core/`·`build.gradle.kts` 수정, 권한 추가, 새 라이브러리 도입 금지
+- 앱 전체(홈·브라우저) 방향을 바꾸지 않는다 — 고정은 뷰어 안에서만, 벗어나면 자동
+- APK·keystore·시크릿 커밋 금지
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest` 통과 — **508건, 실패 0**(기존 492 + 신규 16)
+- [x] `gradle --offline compileDebugKotlin`·`assembleDebug` 성공(12.4MB APK)
+- [x] 자동·세로·가로가 서로 다른 액티비티 값으로 매핑됨을 단위 테스트로 고정
+- [x] 저장/재읽기·모르는 값 폴백·키 이름 단위 테스트로 고정
+- [x] 빠른 버튼 두 상태(자동 ↔ 지금 방향 고정)와 시트 3단계 순환 단위 테스트로 고정
+- [x] 뷰어를 벗어나면 `UNSPECIFIED`로 복구(`DisposableEffect`)
+- [ ] 실기기 화면 확인(에뮬레이터 없음) — 병합 후 최종 APK에서 회전 잠금·복구 확인 필요
+
+## Test Result
+
+- 로컬: `gradle --offline testDebugUnitTest` → **508 tests, 0 failed**(57 테스트 파일)
+  (샌드박스 스레드 한도 때문에 `--max-workers=1`로 실행; 기본 설정 실행에서는 기존 다운로드 테스트가 메모리·스레드 부족으로 실패했고 코드와 무관함)
+- 신규 테스트가 고정하는 것: 방향→액티비티 값 매핑(UNSPECIFIED/PORTRAIT/LANDSCAPE)과 값 중복 없음, `isLocked`,
+  시트 순환(자동→세로→가로→자동)·세 바퀴 제자리, 빠른 버튼(자동→지금 방향 잠금→자동, 화면 모양 무관 해제),
+  저장 문자열 해석(대소문자·공백 허용, null·빈 값·모르는 값 → 자동), 저장/재읽기·자동 저장값·키 이름,
+  세 언어 문구 존재·세 방향 라벨 구분·「화면 회전」과 제목 구분
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity 강한 참조 | **없음.** `ScreenOrientationSettings`는 `applicationContext`의 `SharedPreferences`만 보관하고 Context를 들고 있지 않다 |
+| 창(window) 참조 | `ScreenOrientationEffect`는 컴포지션 안에서 `remember(view)`로 Activity를 찾아 쓰고, 화면을 벗어나면 함께 풀린다(전역·정적 보관 없음) |
+| 리스너·회수 | 리스너 등록 없음. 코루틴은 `LaunchedEffect` 하나이며 컴포지션과 함께 취소된다 |
+| 뷰모델 | `ReaderViewModel`·`NovelViewModel`은 방향 enum 값 하나만 둔다 |
+| 회전 비용 | `configChanges`로 액티비티를 다시 만들지 않아 이미지·WebView·Coil 캐시가 그대로 유지된다(재로딩 없음) |
+
+## Final Result
+
+- **PR**: [#20](https://github.com/narcionv-dev/comic-viewer-android/pull/20) — `feat/screen-orientation-lock` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/screen-orientation-lock` · **커밋**: (PR 참고)
+- **로컬 검증**: `testDebugUnitTest` 508건 통과(실패 0) · `assembleDebug` 성공(12.4MB)
+- **CI `Build APK`**: (PR 결과 참고)
+- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → `main` 병합 → CI 최종 APK 1회 전달 → 실기기에서 잠금·복구 확인
+- **미검증**: 실기기 화면(에뮬레이터 없음). 특히 세로 고정 중 HUD 알약 모양과 가로 고정에서의 페이지 모드 읽기감
+
+---
+
 ## Task (2026-12-14) — 실시간 GPU 선명화 (AGSL CAS / 윤곽 보정)
 
 - 기준: `main` `2aa45a0` (versionName 1.0.64)

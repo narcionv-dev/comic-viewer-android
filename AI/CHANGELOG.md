@@ -12,6 +12,27 @@
 
 ---
 
+## 2026-12-14 (화면 방향 고정 — 자동·세로·가로, `ui/`)
+- **날짜**: 2026-12-14
+- **작업 내용**:
+  - `ScreenOrientation`(자동·세로 고정·가로 고정) — 액티비티 `requestedOrientation`을 `UNSPECIFIED`/`PORTRAIT`/`LANDSCAPE`로 매핑,
+    `next()`(시트 3단계 순환)·`quickToggle()`(HUD 빠른 버튼의 자동 ↔ 지금 방향 고정)·`parse()`(모르는 값 → 자동)
+  - `ScreenOrientationSettings` — `SharedPreferences("kkabi_reader")`의 `reader_screen_orientation`에 저장(기본 `AUTO`)
+  - `ScreenOrientationEffect` — 뷰어가 뜨면 액티비티 방향을 즉시 반영, 화면을 벗어나면 `UNSPECIFIED`로 복구
+  - 보기 설정 시트에 「화면 방향」 구역(3열 칩) + 안내 문구, 만화 뷰어 위 HUD 둘째 줄에 방향 알약(빠른 버튼)
+  - 소설 리더 설정 시트에도 같은 구역(같은 저장 키를 공유해 만화·소설이 한 방향으로 이어짐)
+  - 문구: 한국어 기준(`screenOrientation`·`orientationAuto/Portrait/Landscape`·`orientationHint`·`orientationChanged`)
+- **변경 파일**: `ui/viewer/ScreenOrientationSetting.kt`(신규), `ui/viewer/ReaderScreen.kt`·`ui/viewer/ViewSettingsSheet.kt`,
+  `ui/ReaderViewModel.kt`, `ui/novel/NovelReaderScreen.kt`·`ui/novel/NovelSettingsSheet.kt`·`ui/novel/NovelViewModel.kt`, `ui/i18n/Strings.kt`,
+  테스트 `ui/viewer/ScreenOrientationTest.kt`·`ScreenOrientationSettingsTest.kt`(신규), `AI/CURRENT_TASK.md`·`AI/TECHNICAL.md`
+- **변경 이유**: 누워서 읽을 때 폰이 기울면 화면이 돌아가 읽던 자리를 잃는 불편. 뷰어 안에서만 방향을 붙잡고
+  나가면 자동으로 돌려주므로 홈·브라우저 조작은 그대로다.
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **508건 통과(실패 0)** — 기존 492 + 신규 16, `assembleDebug` 성공(12.4MB)
+- **주의사항**: `core/`·`AndroidManifest.xml`·`.github/workflows`·`build.gradle.kts` 무수정(기존 `configChanges`를 그대로 씀).
+  본문 회전(0·90·180·270)과는 별개 항목이다. 실기기 화면 확인은 병합 후 최종 APK에서(에뮬레이터 없음).
+
+---
+
 ## 2026-12-14 (실시간 GPU 선명화 — AGSL CAS, `ui/`)
 - **날짜**: 2026-12-14
 - **작업 내용**:
