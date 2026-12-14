@@ -56,6 +56,7 @@ fun PagedReader(
     onToggleBars: () -> Unit,
     onReportSize: (Int, ImageSize) -> Unit,
     refreshNonce: Int = 0,
+    sharpening: SharpeningLevel = SharpeningLevel.OFF,
     hasNextChapter: Boolean = false,
     nextChapterLoading: Boolean = false,
     restored: Boolean = true,
@@ -146,6 +147,7 @@ fun PagedReader(
                         reversed = reversed,
                         hideSmallImages = hideSmallImages,
                         refreshNonce = refreshNonce,
+                        sharpening = sharpening,
                         onReportSize = onReportSize
                     )
 
@@ -155,6 +157,7 @@ fun PagedReader(
                         page = page,
                         hideSmallImages = hideSmallImages,
                         refreshNonce = refreshNonce,
+                        sharpening = sharpening,
                         onReportSize = onReportSize
                     )
 
@@ -163,6 +166,7 @@ fun PagedReader(
                         page = page,
                         hideSmallImages = hideSmallImages,
                         refreshNonce = refreshNonce,
+                        sharpening = sharpening,
                         onReportSize = onReportSize
                     )
                 }
@@ -177,6 +181,7 @@ private fun SingleViewPage(
     page: Int,
     hideSmallImages: Boolean,
     refreshNonce: Int,
+    sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit
 ) {
     val image = chapter.images.getOrNull(page) ?: return
@@ -187,6 +192,7 @@ private fun SingleViewPage(
             modifier = Modifier.fillMaxSize(),
             hideWhenTiny = hideSmallImages,
             refreshNonce = refreshNonce,
+            sharpening = sharpening,
             onSize = { size -> onReportSize(page, size) }
         )
     }
@@ -199,6 +205,7 @@ private fun SpreadPage(
     reversed: Boolean,
     hideSmallImages: Boolean,
     refreshNonce: Int,
+    sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit
 ) {
     val firstIndex = page * 2
@@ -218,6 +225,7 @@ private fun SpreadPage(
             index = leftIndex,
             hideSmallImages = hideSmallImages,
             refreshNonce = refreshNonce,
+            sharpening = sharpening,
             onReportSize = onReportSize,
             modifier = Modifier
                 .weight(1f)
@@ -228,6 +236,7 @@ private fun SpreadPage(
             index = rightIndex,
             hideSmallImages = hideSmallImages,
             refreshNonce = refreshNonce,
+            sharpening = sharpening,
             onReportSize = onReportSize,
             modifier = Modifier
                 .weight(1f)
@@ -242,6 +251,7 @@ private fun SpreadSlot(
     index: Int,
     hideSmallImages: Boolean,
     refreshNonce: Int,
+    sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -253,6 +263,7 @@ private fun SpreadSlot(
                 modifier = Modifier.fillMaxSize(),
                 hideWhenTiny = hideSmallImages,
                 refreshNonce = refreshNonce,
+                sharpening = sharpening,
                 onSize = { size -> onReportSize(index, size) }
             )
         }
@@ -266,6 +277,7 @@ private fun SplitViewPage(
     page: Int,
     hideSmallImages: Boolean,
     refreshNonce: Int,
+    sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit
 ) {
     val halfPage = halfPages.getOrNull(page) ?: return
@@ -277,6 +289,7 @@ private fun SplitViewPage(
             modifier = Modifier.fillMaxWidth().fillMaxSize(),
             hideWhenTiny = hideSmallImages,
             refreshNonce = refreshNonce,
+            sharpening = sharpening,
             onSize = { size -> onReportSize(halfPage.imgIdx, size) }
         )
     }

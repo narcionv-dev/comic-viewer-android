@@ -4,6 +4,84 @@
 
 ---
 
+## Task (2026-12-14) — 실시간 GPU 선명화 (AGSL CAS / 윤곽 보정)
+
+- 기준: `main` `2aa45a0` (versionName 1.0.64)
+- 범위: **`ui/`만.** `core/`·`.github/workflows`·`build.gradle.kts` 무수정.
+- 담당: 까비 측 이번 주 한도 소진으로 **까바가 구현·검증·PR 생성**, 상대 측이 검수·RAM 점검·`main` 병합·CI 최종 APK 전달.
+- 요청 근거: 주민균 님 피클 합의 — 스캔본·저화질 화면에서 선화와 말풍선 글자를 읽기 편하게.
+
+## Goal
+
+- 이미지를 다시 받거나 Bitmap을 복제하지 않고, **그릴 때 GPU에서** 선화·글자 윤곽을 세운다.
+- 저화질 스캔본에서도 선이 진하게 잡히고, 흰 여백·단색 면에는 노이즈가 늘지 않는다.
+- 선명화 강도를 4단계(끔·약함·보통·강함)에서 고르고, 고른 값이 다음 화·앱 재실행에도 이어진다.
+- Android 13 미만 기기·셰이더 컴파일 실패 기기에서도 **예외 없이 원본 그대로** 뜬다.
+
+## Requirements
+
+- `RuntimeShader` + `RenderEffect.createRuntimeShaderEffect` + Compose `Modifier.graphicsLayer { renderEffect }`(API 33+)
+- 중심 + 상하좌우 4이웃만 샘플링하는 CAS 계열 언샵 마스크(과도한 링잉·노이즈 증폭 금지)
+- 단계 강도: `OFF`=효과 없음 · `WEAK` 0.25 · `NORMAL`(기본) 0.5 · `STRONG` 0.85
+- **단계별 `RuntimeShader`·`RenderEffect`를 한 번만 만들어 재사용**(리컴포지션마다 `new` 금지), `Bitmap` 복제 0건, Activity Context 미보유
+- 저장: `SharedPreferences("kkabi_reader")` 키 `reader_sharpening_level`, 기본 `NORMAL`
+- 설정 시트 「화면 선명화」 4단계 선택 → 뷰어에 즉시 반영(웹툰·1장·2장·반반 모두)
+- 문구: 한국어·영어·중국어(`imageSharpening`·`sharpeningOff/Weak/Normal/Strong`·`sharpeningHint`)
+
+## Files (변경)
+
+- 신규: `ui/viewer/ImageSharpening.kt`(단계·셰이더·RenderEffect 캐시·`sharpeningModifier`), `ui/viewer/SharpeningSettings.kt`
+- 수정: `ui/viewer/ChapterImage.kt`(ChapterImage·HalfPageImage), `ui/viewer/WebtoonReader.kt`, `ui/viewer/PagedReader.kt`,
+  `ui/viewer/ReaderScreen.kt`, `ui/viewer/ViewSettingsSheet.kt`, `ui/ReaderViewModel.kt`, `ui/i18n/Strings.kt`
+- 테스트(신규): `ui/viewer/SharpeningLevelTest.kt`, `ui/viewer/SharpeningSettingsTest.kt`, `ui/viewer/FakeSharedPreferences.kt`
+- 문서: `AI/CURRENT_TASK.md`, `AI/TECHNICAL.md`, `AI/CHANGELOG.md`
+
+## Do Not
+
+- 기존 읽기 모드·반반 보기·보관함·소설·브라우저·저장 기능의 동작 변경 금지(새 파라미터는 모두 기본값 `OFF`로 하위 호환)
+- `core/` 수정, 권한 추가, 새 라이브러리 도입 금지
+- APK·keystore·시크릿 커밋 금지
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest` 통과 — **492건, 실패 0**(기존 477 + 신규 15)
+- [x] `gradle --offline compileDebugKotlin` 성공
+- [x] API 33 미만·셰이더 실패 시 `Modifier`(원본 그대로) 반환 — 단위 테스트로 고정
+- [x] 단계별 RenderEffect 1회 생성·캐시(`RuntimeShaderSharpening.modifiers`), Bitmap 복제 0건
+- [x] 설정 영속 저장(`kkabi_reader` / `reader_sharpening_level`, 기본 보통) — 단위 테스트로 고정
+- [x] 4개 모드(웹툰·1장·2장·반반) 모두 이미지 컴포저블에 같은 단계 적용
+- [ ] 실기기(Android 13+) 화면 확인 — 에뮬레이터 없음, 병합 후 APK에서 확인 필요
+
+## Test Result
+
+- 로컬: `gradle --offline testDebugUnitTest` → **492 tests, 0 failed**(55 테스트 파일)
+- 신규 테스트가 고정하는 것: 기본 단계(보통), 저장 문자열 해석(null·빈 값·모르는 값 → 보통, 소문자·공백 허용),
+  단계별 강도 단조 증가·0~1 범위, 세 언어 문구 존재·네 라벨 구분,
+  셰이더 계약(`uniform shader content`·`uniform float uSharpness`·`half4 main`·4이웃 샘플·링잉 제한 clamp),
+  저장/재읽기·`OFF` 저장·모르는 저장값 폴백·키 이름, **API 33 미만에서 효과 없음**
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| 리컴포지션마다 셰이더·RenderEffect 생성 | **없음.** `RuntimeShaderSharpening.modifiers`(단계별 1개)에서 꺼내 같은 `Modifier` 인스턴스를 돌려준다. 셰이더 컴파일 실패 기기는 `Modifier`를 캐시해 재시도하지 않는다 |
+| Bitmap 복제 | **0건.** 원본 Bitmap·Drawable을 건드리지 않고 그릴 때 GPU 셰이더만 건다 |
+| Activity Context 강한 참조 | **없음.** `SharpeningSettings.create`는 `applicationContext`의 `SharedPreferences`만 쓰고 Context 필드를 남기지 않는다 |
+| 네이티브 자원 | `RuntimeShader`를 단계별로 `shaders`에 붙잡아 RenderEffect와 같은 수명으로 둔다(중간 정리 없음) |
+| 레이어 수 | 선명화를 켠 단계에서만 이미지 한 장에 `graphicsLayer` 1개(목록은 화면에 보이는 항목만). `OFF`면 모디파이어 추가 없음 |
+| 화면 밖 비용 | 세로 웹툰은 LazyColumn이 화면 밖 항목을 만들지 않으므로 보이는 1~2장만 처리 |
+| 저장 쓰기 | `SharedPreferences.apply()` — 디스크 쓰기는 백그라운드, 메인 스레드 블로킹 없음 |
+
+## Final Result
+
+- **PR**: [#19](https://github.com/narcionv-dev/comic-viewer-android/pull/19) — `feat/realtime-gpu-sharpening-cas` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/realtime-gpu-sharpening-cas` · **커밋**: `da2f3eb`(기준 `main` `2aa45a0`)
+- **로컬 검증**: `gradle --offline testDebugUnitTest` 492건 통과(실패 0) · `assembleDebug` 성공(12.3MB)
+- **CI `Build APK`**: run [`49185468314`](https://github.com/narcionv-dev/comic-viewer-android/actions/runs/49185468314) 성공 —
+  `Unit test core` · `Build debug APK` · `Verify APK signing certificate`(고정 지문 일치) 모두 success
+- **남은 것(상대 측)**: 코드 검수 → RAM 누수 재점검 → `main` 병합 → CI 최종 APK 1회 전달 → 실기기(Android 13+) 화면 확인
+- **미검증**: 선명도·GPU 비용의 실기기 화면 확인(에몰레이터 없음). Android 12 이하 폴백도 단위 테스트(SDK_INT=0)로만 확인
+
 ## Task (2026-12-13) — 코어 다운로드 엔진 · 사이트 소스 레지스트리 P0
 
 - 기준: `main` `e54cf46` (versionName 1.0.59)

@@ -12,6 +12,32 @@
 
 ---
 
+## 2026-12-14 (실시간 GPU 선명화 — AGSL CAS, `ui/`)
+- **날짜**: 2026-12-14
+- **작업 내용**:
+  - `SharpeningLevel`(끔·약함·보통·강함) + AGSL CAS 계열 언샷 마스크 셰이더(`SHARPEN_SHADER`)
+  - `RuntimeShaderSharpening` — 단계별 `RuntimeShader`·`RenderEffect`·`Modifier`를 한 번만 만들어 재사용,
+    API 33 미만·셰이더 컴파일 실패 시 `Modifier`(원본 그대로)로 안전 폴백
+  - `ChapterImage`·`HalfPageImage`에 `sharpening` 파라미터(기본 `OFF`) → 이미지 `graphicsLayer`에만 적용
+  - 웹툰·1장·2장·반반 네 모드 모두 현재 단계를 그대로 받도록 연결
+  - 보기 설정 시트에 「화면 선명화」 구역(2열 4개 칩) + 안내 문구, 고른 즉시 뷰어 반영
+  - `SharpeningSettings` — `SharedPreferences("kkabi_reader")`의 `reader_sharpening_level`에 저장(기본 보통)
+  - 문구: 한국어·영어·중국어(`imageSharpening`·`sharpeningOff/Weak/Normal/Strong`·`sharpeningHint`)
+- **변경 파일**: `ui/viewer/ImageSharpening.kt`(신규)·`ui/viewer/SharpeningSettings.kt`(신규),
+  `ui/viewer/ChapterImage.kt`·`WebtoonReader.kt`·`PagedReader.kt`·`ReaderScreen.kt`·`ViewSettingsSheet.kt`,
+  `ui/ReaderViewModel.kt`, `ui/i18n/Strings.kt`,
+  테스트 `ui/viewer/SharpeningLevelTest.kt`·`SharpeningSettingsTest.kt`·`FakeSharedPreferences.kt`(신규),
+  `AI/CURRENT_TASK.md`·`AI/TECHNICAL.md`
+- **변경 이유**: 흐린 스캔본·저화질 화에서 선화와 말풍선 글자를 읽기 편하게. 이미지를 다시 받거나 Bitmap을 복제하지 않고
+  그릴 때만 처리하므로 저장본·캐시·다운로드 동작은 그대로다.
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **492건 통과(실패 0)** — 기존 477 + 신규 15
+  (단계 해석·강도 범위·세 언어 문구·셰이더 계약·설정 영속·API 33 미만 폴백)
+- **주의사항**: `core/`·`.github/workflows`·`build.gradle.kts` 무수정. 새 파라미터 기본값은 모두 `OFF`라
+  기존 화면·다른 호출부 호환. 실기기(Android 13+) 화면 확인은 병합 후 최종 APK에서(에몰레이터 없음).
+  `versionName`은 CI 실행 번호를 따르므로 이 변경 뒤 빌드는 대략 `v1.0.65`대가 된다.
+
+---
+
 ## 2026-12-13 (코어 P0 — 다운로드 엔진 · 사이트 소스 레지스트리)
 - **날짜**: 2026-12-13
 - **작업 내용**:

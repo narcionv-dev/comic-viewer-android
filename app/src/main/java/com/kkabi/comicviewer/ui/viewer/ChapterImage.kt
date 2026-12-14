@@ -70,6 +70,8 @@ private const val AutoRetryDelayMs = 800L
  *   "다시 불러오기" 버튼을 띄운다. 버튼은 이 이미지만 다시 요청한다([retryNonce]).
  * - [refreshNonce]는 화 전체 새로고침 값이다. 값이 바뀌면 받아 둔 것과 상관없이 다시 요청한다.
  * - [errorAlignment]는 실패 안내를 놓을 자리다. 반반 모드에서는 화면에 보이는 쪽 반에 놓는다.
+ * - [sharpening]은 화면 선명화 단계다. 켜져 있으면 그린 그림에 GPU 셰이더([SHARPEN_SHADER])를 건다
+ *   (Android 13+에서만, 단계별 RenderEffect는 한 번만 만들어 재사용한다 — [sharpeningModifier]).
  */
 @Composable
 fun ChapterImage(
@@ -81,6 +83,7 @@ fun ChapterImage(
     hideWhenTiny: Boolean = true,
     refreshNonce: Int = 0,
     errorAlignment: Alignment = Alignment.Center,
+    sharpening: SharpeningLevel = SharpeningLevel.OFF,
     onSize: ((ImageSize) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -132,6 +135,9 @@ fun ChapterImage(
         modifier
     }
 
+    // 선명화는 그림에만 건다(로딩 표시·실패 안내는 원래대로). 단계별 Modifier는 캐시에서 꺼내 쓴다.
+    val sharpen = remember(sharpening) { sharpeningModifier(sharpening) }
+
     Box(
         modifier = sized.background(ImageBackdrop),
         contentAlignment = alignment
@@ -141,7 +147,9 @@ fun ChapterImage(
             contentDescription = null,
             contentScale = contentScale,
             alignment = alignment,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .then(sharpen)
         )
         when (state) {
             is AsyncImagePainter.State.Loading -> Box(
@@ -247,6 +255,7 @@ fun HalfPageImage(
     modifier: Modifier = Modifier,
     hideWhenTiny: Boolean = true,
     refreshNonce: Int = 0,
+    sharpening: SharpeningLevel = SharpeningLevel.OFF,
     onSize: ((ImageSize) -> Unit)? = null
 ) {
     if (side == HalfSide.FULL) {
@@ -257,6 +266,7 @@ fun HalfPageImage(
                 modifier = Modifier.fillMaxSize(),
                 hideWhenTiny = hideWhenTiny,
                 refreshNonce = refreshNonce,
+                sharpening = sharpening,
                 onSize = onSize
             )
         }
@@ -272,6 +282,7 @@ fun HalfPageImage(
             refreshNonce = refreshNonce,
             // 두 배 너비로 그린 그림의 가운데는 두 반쪽의 경계라, 실패 안내는 보이는 쪽 반에 놓는다.
             errorAlignment = if (side == HalfSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
+            sharpening = sharpening,
             onSize = onSize
         )
     }

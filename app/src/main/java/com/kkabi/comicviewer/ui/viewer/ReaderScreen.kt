@@ -512,6 +512,7 @@ fun ReaderScreen(
                         listState = webtoonState,
                         hideSmallImages = vm.settings.hideSmallImages,
                         refreshNonce = refreshNonce,
+                        sharpening = vm.sharpeningLevel,
                         restored = restored,
                         nextChapterLoading = vm.state.loading,
                         nextChapterLabel = strings.autoNextHint,
@@ -532,6 +533,7 @@ fun ReaderScreen(
                         hideSmallImages = vm.settings.hideSmallImages,
                         reversed = order == HalfOrder.RL,
                         refreshNonce = refreshNonce,
+                        sharpening = vm.sharpeningLevel,
                         hasNextChapter = chapter.hasNext,
                         nextChapterLoading = vm.state.loading,
                         restored = restored,
@@ -780,6 +782,7 @@ fun ReaderScreen(
             keepScreenOn = vm.settings.keepScreenOn,
             tapZoneGuide = vm.settings.tapZoneGuide,
             hideSmallImages = vm.settings.hideSmallImages,
+            sharpening = vm.sharpeningLevel,
             onMode = ::changeMode,
             onOrder = ::changeOrder,
             onRotation = ::changeRotation,
@@ -794,6 +797,7 @@ fun ReaderScreen(
                 if (show) guideVisible = true
             },
             onToggleHideSmallImages = vm::setHideSmallImages,
+            onSharpening = vm::chooseSharpeningLevel,
             onDismiss = { sheetOpen = false }
         )
     }

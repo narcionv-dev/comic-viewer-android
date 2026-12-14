@@ -294,7 +294,16 @@ data class UiStrings(
     val needsBrowserOpen: String = "브라우저로 열기",
     val needsBrowserRetry: String = "다시 저장",
     val needsBrowserOpened: String = "브라우저로 열었어요. 확인을 통과한 뒤 닫으면 이어서 저장할게요",
-    val needsBrowserReturned: String = "브라우저 세션으로 다시 저장을 시작했어요"
+    val needsBrowserReturned: String = "브라우저 세션으로 다시 저장을 시작했어요",
+
+    // 화면 선명화 (2026-12-14 추가 — 한국어·영어·중국어 모두 넣는다)
+    /** 뷰어 설정 시트의 구역 제목. */
+    val imageSharpening: String = "화면 선명화",
+    val sharpeningOff: String = "끔",
+    val sharpeningWeak: String = "약함",
+    val sharpeningNormal: String = "보통",
+    val sharpeningStrong: String = "강함",
+    val sharpeningHint: String = "선화와 대사 글자가 또렷해져요 · Android 13 이상"
 )
 
 val KoreanStrings = UiStrings(
@@ -398,7 +407,14 @@ val KoreanStrings = UiStrings(
     openFailed = "페이지를 열지 못했어요.",
     refresh = "새로고침",
     refreshed = "이미지를 다시 불러오는 중이에요",
-    modeStaysForSession = "고른 모드는 다음 화에도 이어져요"
+    modeStaysForSession = "고른 모드는 다음 화에도 이어져요",
+
+    imageSharpening = "화면 선명화",
+    sharpeningOff = "끔",
+    sharpeningWeak = "약함",
+    sharpeningNormal = "보통",
+    sharpeningStrong = "강함",
+    sharpeningHint = "선화와 대사 글자가 또렷해져요 · Android 13 이상"
 )
 
 val EnglishStrings = UiStrings(
@@ -495,7 +511,14 @@ val EnglishStrings = UiStrings(
     tapZoneGuideHint = "Briefly shows the left · center · right tap areas when you open the reader",
     hideSmallImages = "Hide tiny images",
     hideSmallImagesHint = "Skips images narrower than 110px",
-    settingsHint = "Settings are saved on this device"
+    settingsHint = "Settings are saved on this device",
+
+    imageSharpening = "Image sharpening",
+    sharpeningOff = "Off",
+    sharpeningWeak = "Light",
+    sharpeningNormal = "Normal",
+    sharpeningStrong = "Strong",
+    sharpeningHint = "Makes lines and lettering crisper · Android 13 and up"
 )
 
 val ChineseStrings = UiStrings(
@@ -592,7 +615,14 @@ val ChineseStrings = UiStrings(
     tapZoneGuideHint = "打开阅读器时短暂显示左·中·右点击提示",
     hideSmallImages = "隐藏小图标·横幅",
     hideSmallImagesHint = "不显示小于 110px 的图片",
-    settingsHint = "设置会保存在本机"
+    settingsHint = "设置会保存在本机",
+
+    imageSharpening = "画面锐化",
+    sharpeningOff = "关闭",
+    sharpeningWeak = "弱",
+    sharpeningNormal = "标准",
+    sharpeningStrong = "强",
+    sharpeningHint = "让线条和台词更清晰 · Android 13 及以上"
 )
 
 fun stringsFor(language: AppLanguage): UiStrings = when (language) {

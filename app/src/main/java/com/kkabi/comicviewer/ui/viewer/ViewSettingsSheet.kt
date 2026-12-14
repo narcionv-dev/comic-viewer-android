@@ -52,6 +52,7 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
  *
  * - 읽기 모드 4종은 페이지가 놓이는 모양(도해)과 설명을 함께 보여 주는 카드로 고른다.
  * - 반반모드 방향(좌→우 / 우→좌), 화면 회전(0·90·180·270), 완독 표시를 같은 자리에서 바꾼다.
+ * - 화면 선명화(끔·약함·보통·강함)는 고른 즉시 뷰어 그림에 적용된다(Android 13+).
  * - 화면 꺼짐 방지·탭 존 안내·작은 이미지 숨김은 읽는 동안의 불편을 줄이는 스위치다.
  * - 모드·방향·회전은 저장돼 다음 화를 열거나 앱을 다시 켜도 같은 값으로 시작한다.
  *   (읽기 모드는 홈 설정의 "기본 읽기 모드"를 덮어쓰지 않고 이번 실행 동안만 이어진다.)
@@ -67,6 +68,7 @@ fun ViewSettingsSheet(
     keepScreenOn: Boolean,
     tapZoneGuide: Boolean,
     hideSmallImages: Boolean,
+    sharpening: SharpeningLevel,
     onMode: (ReaderMode) -> Unit,
     onOrder: (HalfOrder) -> Unit,
     onRotation: (Rotation) -> Unit,
@@ -74,6 +76,7 @@ fun ViewSettingsSheet(
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleTapZoneGuide: (Boolean) -> Unit,
     onToggleHideSmallImages: (Boolean) -> Unit,
+    onSharpening: (SharpeningLevel) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -174,6 +177,22 @@ fun ViewSettingsSheet(
                 hint = strings.hideSmallImagesHint,
                 checked = hideSmallImages,
                 onCheckedChange = onToggleHideSmallImages
+            )
+
+            // 화면 선명화: 고른 즉시 뷰어 그림에 반영된다(이미지를 다시 받지 않고 GPU에서 처리).
+            SectionLabel(strings.imageSharpening)
+            PillChoiceGrid(
+                options = SharpeningLevel.entries,
+                selected = sharpening,
+                onSelect = onSharpening,
+                columns = 2,
+                label = { level -> sharpeningLabel(level, strings) }
+            )
+            Text(
+                text = strings.sharpeningHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
             )
 
             Spacer(Modifier.height(2.dp))
