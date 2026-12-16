@@ -12,6 +12,40 @@
 
 ---
 
+## 2026-12-16 (퀵쉐어 내보내기 — 만화 ZIP · 소설 TXT/EPUB, `core/export/` + `ui/`)
+- **날짜**: 2026-12-16
+- **작업 내용**:
+  - `core/export/ExportNames` — 공유 파일 이름·ZIP 안쪽 이름 규칙(금지 문자 치환, 번호 채움 `001`, 길이 제한)
+  - `core/export/ComicZipExporter` — 저장된 이미지를 `ZipOutputStream`으로 **스트리밍**해 ZIP 생성.
+    작품 전체는 `001_회차명/001.jpg`, 회차 하나는 `001.jpg`(OOM 없음, 64KB 버퍼)
+  - `core/export/EpubExporter` — 표준 EPUB 3 생성: `mimetype` 첫 항목 `STORED`(크기·압축크기·CRC, 추가 필드 없음),
+    `container.xml`, `content.opf`, `toc.ncx`, `nav.xhtml`, 회차별 `chapter_0001.xhtml` + XML 이스케이프
+  - `core/export/ShareExports` — `cacheDir/share_exports/` 관리(1시간 지난 파일·12개 초과분 정리, 같은 이름 재사용),
+    `ShareExportResult`(Ready/Empty/Failed)·`NovelShareFormat`(TXT/EPUB)
+  - `core/export/ComicShareExports`·`NovelShareExports` — 저장소 → 파일 내보내기 창구(ui는 파일을 직접 다루지 않음)
+  - `core/NovelText` — `.txt` 본문 합치기를 한곳으로 모아 `NovelStore.seriesText`와 공유 내보내기가 같은 형식 사용
+  - `ChapterDownloadStore.savedImageFiles·savedChapterTitle`, `NovelStore.seriesChapters·seriesTitle` 추가
+  - `ui/share/QuickShare` — `FileProvider`(`${applicationId}.fileprovider`) + `ACTION_SEND`·`EXTRA_STREAM`·
+    `ClipData`·`FLAG_GRANT_READ_URI_PERMISSION`·`createChooser`로 시스템 공유 시트(삼성 Quick Share 포함) 열기
+  - `ui/share/ShareDialogs` — 소설 TXT/EPUB 형식 선택창, 만드는 동안의 진행창
+  - 만화 「저장됨」: 폴더 줄 공유 아이콘(ZIP)·회차 줄 공유 아이콘 / 소설 「저장된 소설」: `공유` 알약 + 회차 줄 공유 아이콘
+    (기존 `.txt` 기기 저장 SAF는 그대로 유지). `ChapterCard`에 선택적 `onShare`, `CardIconButton` 추가
+  - 문구: `ui/i18n/ShareStrings.kt`(한국어 기준) — `UiStrings`는 항목 245개로 JVM 인자 한도(255)에 닿아 더 늘리면
+    `ClassFormatError: Too many arguments in method signature`로 문구 화면이 멈춘다(영어·중국어 키트 추가 금지 유지)
+- **변경 파일**: 신규 `core/export/{ExportNames,ComicZipExporter,EpubExporter,ShareExports,ComicShareExports,NovelShareExports}.kt`,
+  `core/NovelText.kt`, `ui/share/{QuickShare,ShareDialogs}.kt`, `ui/i18n/ShareStrings.kt`, `res/xml/file_paths.xml`,
+  테스트 `core/export/*Test.kt`·`core/NovelTextTest.kt`(신규)·`core/NovelStoreTest.kt`·`ui/novel/NovelServiceLifetimeTest.kt`,
+  수정 `AndroidManifest.xml`(provider)·`core/ChapterDownloadStore.kt`·`core/NovelStore.kt`·`download/DownloadCenter.kt`·
+  `ui/ReaderViewModel.kt`·`ui/novel/NovelService.kt`·`NovelViewModel.kt`·`NovelHome.kt`·`ui/home/HomeScreen.kt`·
+  `ui/components/ListCards.kt`, `AI/CURRENT_TASK.md`·`AI/TECHNICAL.md`
+- **변경 이유**: 사용자 요청 — "만화뷰어 다운받은거 퀵쉐어로 내보낼수있게 만들어줘 파일은 만화는 zip 소설은 txt나 epub으로 고를수있고"
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **565건 통과(실패 0)** — 기존 508 + 신규 57(테스트 파일 57 → 64),
+  `gradle --offline assembleDebug` 성공(12.2MB APK)
+- **주의사항**: 서명 설정·`.github/workflows`·`build.gradle.kts` 무수정. `UiStrings`에 항목을 더 넣으면 안 된다(위 이유).
+  새 권한 없음(FileProvider는 권한이 아니다). 실기기 Quick Share 전송 확인은 병합 후 최종 APK에서(에뮬레이터 없음).
+
+---
+
 ## 2026-12-14 (화면 방향 고정 — 자동·세로·가로, `ui/`)
 - **날짜**: 2026-12-14
 - **작업 내용**:

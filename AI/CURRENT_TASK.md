@@ -4,6 +4,89 @@
 
 ---
 
+## Task (2026-12-16) — 퀵쉐어 내보내기 (만화 ZIP · 소설 TXT/EPUB)
+
+- 기준: `main` `8e884aa` (versionName 1.0.6x대) → 브랜치 `feat/quick-share-export`
+- 범위: **`core/`(내보내기 모듈) + `ui/`(버튼·형식창·공유) + `AndroidManifest.xml`의 FileProvider + `res/xml/file_paths.xml`**.
+  `build.gradle.kts`·`.github/workflows/`·서명 설정은 무수정.
+- 담당: 까바가 구현·검증·PR 생성, 상대 측이 검수·RAM 점검·`main` 병합·CI 최종 APK 전달(2안 합의).
+- 요청 근거(사용자 원본): "만화뷰어 다운받은거 퀵쉐어로 내보낼수있게 만들어줘 파일은 만화는 zip 소설은 txt나 epub으로 고를수있고"
+
+## Goal
+
+- 다운받은(저장해 둔) 만화·소설을 **파일 하나로 묶어 삼성 Quick Share·시스템 공유 시트로 바로 전송**한다.
+- 만화는 `ZIP`, 소설은 `TXT` 또는 `EPUB`을 고를 수 있다.
+- 작품 폴더 전체와 개별 회차 **모두**에서 내보낼 수 있다.
+- 기존 기능(기기 저장 SAF `.txt` 내보내기, 오프라인 읽기, 묶음 저장, 자동 삭제)을 그대로 둔다.
+
+## Requirements
+
+- 만화 ZIP(`core/export/ComicZipExporter`): 이미지를 `ZipOutputStream`으로 **스트리밍**(메모리 적재 없음).
+  작품 전체는 `001_회차명/001.jpg`, 회차 하나는 `001.jpg` — 번호를 앞에 붙여 글자 순 정렬에서 `10.jpg`가 `2.jpg`보다
+  앞서지 않게 한다.
+- 소설(`core/export/NovelShareExports`):
+  - `TXT` — UTF-8(BOM 없음)·CRLF, `NovelText.build` 형식(작품명 → `--- 화 제목 ---` → 문단).
+  - `EPUB` — `EpubExporter`: `mimetype`이 **첫 항목**·`STORED`·크기/압축크기/CRC 정확, `META-INF/container.xml`,
+    `OEBPS/content.opf`(EPUB 3 메타·manifest·spine), `OEBPS/toc.ncx`, `OEBPS/nav.xhtml`, 회차별 `chapter_XXXX.xhtml`.
+    목차 링크는 `OEBPS` 기준 상대 주소. 제목·본문은 XML 이스케이프(`&` 먼저) + 금지 제어문자 제거.
+- 공유 파일은 `cacheDir/share_exports/`(`ShareExports`)에 만들고, 새로 만들 때마다 1시간 지난 파일·12개 초과분을 정리한다.
+- 공유: `FileProvider`(`${applicationId}.fileprovider`, `cache-path share_exports/`) + `ACTION_SEND` + `EXTRA_STREAM`
+  + `ClipData.newRawUri` + `FLAG_GRANT_READ_URI_PERMISSION` + `Intent.createChooser`.
+- 화면: 만화 「저장됨」 폴더 줄 공유 아이콘(ZIP)·회차 줄 공유 아이콘 / 소설 「저장된 소설」 `공유` 알약·회차 줄 공유 아이콘.
+  소설은 `TXT`/`EPUB` **형식 선택창**을 먼저 띄운다. 만드는 동안 진행창, 빈 저장본·실패는 스낵바로 안내.
+- 문구는 한국어만: 새 문구는 `ui/i18n/ShareStrings.kt`에 둔다. **`UiStrings`에 항목을 더 넣으면 안 된다** —
+  그 데이터 클래스는 항목 245개로 JVM 메서드 인자 한도(255)에 닿아 `ClassFormatError: Too many arguments in method signature`로
+  문구를 쓰는 화면이 모두 멈춘다.
+
+## Files
+
+- 신규: `core/export/{ExportNames,ComicZipExporter,EpubExporter,ShareExports,ComicShareExports,NovelShareExports}.kt`,
+  `core/NovelText.kt`, `ui/share/{QuickShare,ShareDialogs}.kt`, `ui/i18n/ShareStrings.kt`, `app/src/main/res/xml/file_paths.xml`
+- 수정: `AndroidManifest.xml`(provider), `core/ChapterDownloadStore.kt`(`savedImageFiles`·`savedChapterTitle`),
+  `core/NovelStore.kt`(`seriesChapters`·`seriesTitle`·`seriesText` 위임), `download/DownloadCenter.kt`(`comicShare`),
+  `ui/ReaderViewModel.kt`·`ui/novel/{NovelService,NovelViewModel,NovelHome}.kt`·`ui/home/HomeScreen.kt`·`ui/components/ListCards.kt`
+- 테스트(신규): `core/export/{ExportNamesTest,ComicZipExporterTest,EpubExporterTest,ShareExportsTest,ComicShareExportsTest,NovelShareExportsTest}.kt`,
+  `core/NovelTextTest.kt` / 갱신: `core/NovelStoreTest.kt`, `ui/novel/NovelServiceLifetimeTest.kt`
+- 문서: `AI/CURRENT_TASK.md`, `AI/TECHNICAL.md`(4-4), `AI/CHANGELOG.md`
+
+## Do Not
+
+- 기존 `.txt` 기기 저장(SAF)·오프라인 읽기·묶음 저장·자동 삭제·보관함·브라우저 동작 변경 금지
+- 새 권한 추가·새 라이브러리 도입·대규모 리팩터링 금지
+- `build.gradle.kts`·`.github/workflows/`·서명 설정 수정 금지, APK·keystore·시크릿 커밋 금지
+- `UiStrings`에 항목 추가 금지(위 이유)
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest` **565건 전부 통과(실패 0)** — 기존 508 + 신규 57
+- [x] `gradle --offline assembleDebug` 성공(12.2MB)
+- [x] 만화 ZIP 항목 이름·정렬 단위 테스트로 고정(`001_회차명/001.jpg`, `001.jpg`)
+- [x] EPUB `mimetype` 첫 항목·`STORED`·CRC/크기·추가 필드 없음, local header 직접 검사로 고정
+- [x] `container.xml`·`content.opf`·`toc.ncx`·`nav.xhtml`·회차 xhtml **XML 문법 검사 + 링크가 실제 항목을 가리킴**
+- [x] `& < > " '` 이스케이프·금지 제어문자 제거를 DOM 텍스트로 되돌려 확인
+- [x] 파일 이름 정제(금지 문자·길이)·빈 데이터(회차 0·이미지 0) 방어
+- [x] 캐시 정리(1시간·12개 상한·같은 이름 재사용) 단위 테스트
+- [ ] 실기기 Quick Share 전송·공유 시트 노출 확인(에뮬레이터 없음) — 병합 후 최종 APK에서 필요
+
+## Test Result
+
+- 로컬: `gradle --offline testDebugUnitTest --max-workers=1` → **565 tests, 0 failed** (64 테스트 파일)
+  (샌드박스 스레드/메모리 한도 때문에 `--max-workers=1`; 코드와 무관한 환경 제약)
+- 신규 테스트가 고정하는 것: ZIP/EPUB 구조, 번호·이름 정제, XML 이스케이프·제어문자, 링크 일치,
+  캐시 정리, 저장소→파일 전체 경로(실제 HTTP 저장 후 ZIP), TXT/EPUB 본문·회차 선택
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| 이미지 메모리 적재 | **없음.** ZIP은 파일→ZIP 64KB 버퍼 스트리밍, Bitmap을 만들지 않는다 |
+| Context 보유 | `ComicShareExports`·`NovelShareExports`는 `cacheDir`(File)와 앱 전역 저장소만 들고 있다(Activity 없음) |
+| 코루틴 | 내보내기는 `viewModelScope`(화면 종료 시 취소) + `Dispatchers.IO`. 앱 전역 스코프를 새로 만들지 않았다 |
+| 파일 정리 | `cacheDir/share_exports/`는 새 내보내기마다 정리(1시간/12개), 실패 시 반쯤 만든 파일 삭제 |
+| WebView·리스너 | 건드리지 않았다 |
+
+---
+
 ## Task (2026-12-14) — 화면 방향 고정 (자동 · 세로 고정 · 가로 고정)
 
 - 기준: `main` `15304fb` (versionName 1.0.64대)
