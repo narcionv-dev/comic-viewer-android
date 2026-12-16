@@ -307,6 +307,37 @@ class ChapterDownloadStore(
         return runCatching { File(chapterDir(key), META_NAME).isFile }.getOrDefault(false)
     }
 
+    /**
+     * 저장된 화의 이미지 파일 목록(저장할 때 정한 `001.jpg` 순서 그대로).
+     *
+     * 공유 내보내기(ZIP)가 원본 파일을 그대로 흘려보내는 데 쓴다. 저장본이 없거나 이미지가 모두
+     * 사라졌으면 빈 목록이고, 일부만 남았으면 남은 것만 순서대로 돌려준다(반쯤 지운 폴더 방어).
+     */
+    fun savedImageFiles(url: String): List<File> {
+        val key = url.trim()
+        if (key.isEmpty()) return emptyList()
+        return runCatching {
+            val dir = chapterDir(key)
+            val metaFile = File(dir, META_NAME)
+            if (!metaFile.isFile) return@runCatching emptyList()
+            val meta = ChapterMeta.fromJson(metaFile.readText(Charsets.UTF_8)) ?: return@runCatching emptyList()
+            meta.images.mapNotNull { item ->
+                File(dir, item.file).takeIf { file -> file.isFile && file.length() > 0L }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** 저장된 화의 제목. 저장본이 없으면 주소를 그대로 돌려준다(공유 파일 이름에 쓴다). */
+    fun savedChapterTitle(url: String): String {
+        val key = url.trim()
+        if (key.isEmpty()) return url
+        return runCatching {
+            val metaFile = File(chapterDir(key), META_NAME)
+            if (!metaFile.isFile) return@runCatching null
+            ChapterMeta.fromJson(metaFile.readText(Charsets.UTF_8))?.title?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: key
+    }
+
     /** 저장해 둔 화를 지운다. 받는 중이면 먼저 멈춘다. */
     fun deleteChapter(url: String) {
         val key = url.trim()

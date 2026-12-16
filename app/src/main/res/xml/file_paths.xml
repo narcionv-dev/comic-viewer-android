@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  공유(Quick Share)로 넘길 파일의 주소만 연다.
+  내보내기 파일은 cacheDir/share_exports/ 에 만들고, 그 폴더 밖은 열지 않는다.
+  (경로는 ShareExports.DIR_NAME 과 같아야 한다.)
+-->
+<paths>
+    <cache-path name="share_exports" path="share_exports/" />
+</paths>

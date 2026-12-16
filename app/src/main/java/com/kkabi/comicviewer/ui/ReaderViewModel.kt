@@ -18,7 +18,9 @@ import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.core.NextChapterPreloader
 import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.ReaderPositionStore
+import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.download.DownloadConfig
+import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.download.DownloadCenter
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
@@ -540,6 +542,40 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** [url]의 화를 다 받아 두었는지. */
     fun isDownloaded(url: String?): Boolean =
         !url.isNullOrBlank() && downloadStore.isDownloaded(url)
+
+    // ------------------------------------------------------------ 공유(Quick Share) 내보내기
+
+    /**
+     * 저장된 작품 폴더를 ZIP 하나로 만들어 [onResult]로 넘긴다.
+     *
+     * 화면은 결과가 [ShareExportResult.Ready]면 시스템 공유 시트(삼성 Quick Share 포함)를 열고,
+     * [ShareExportResult.Empty]·[ShareExportResult.Failed]면 그 문장을 스낵바에 그대로 쓴다.
+     *
+     * 파일은 앱 캐시(`cacheDir/share_exports/`)에 만들고, 이미지는 원본 파일에서 ZIP으로 그대로 흘려보낸다
+     * (다시 받지 않고, 메모리에 통째로 올리지도 않는다). 회차 순서는 폴더가 보여 준 순서 그대로다.
+     */
+    fun exportComicSeries(folder: SeriesFolder, onResult: (ShareExportResult) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = runCatching {
+                downloads.comicShare.exportSeries(folder.title, folder.chapters.map { it.url })
+            }.getOrElse { error ->
+                ShareExportResult.Failed(error.message?.takeIf { it.isNotBlank() } ?: "ZIP 파일을 만들지 못했어요.")
+            }
+            onResult(result)
+        }
+    }
+
+    /** 저장된 회차 하나를 ZIP으로 만든다(이미지 이름은 `001.jpg`처럼 번호만). */
+    fun exportComicChapter(chapter: DownloadedChapterSummary, onResult: (ShareExportResult) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = runCatching {
+                downloads.comicShare.exportChapter(chapter.url)
+            }.getOrElse { error ->
+                ShareExportResult.Failed(error.message?.takeIf { it.isNotBlank() } ?: "ZIP 파일을 만들지 못했어요.")
+            }
+            onResult(result)
+        }
+    }
 
     // ------------------------------------------------------------ 회차 묶음 저장(5·10·20·50·100화)
 

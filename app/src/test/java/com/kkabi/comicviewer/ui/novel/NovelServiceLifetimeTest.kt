@@ -1,6 +1,8 @@
 package com.kkabi.comicviewer.ui.novel
 
 import android.net.Uri
+import com.kkabi.comicviewer.core.export.NovelShareFormat
+import com.kkabi.comicviewer.core.export.ShareExportResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
@@ -51,6 +53,13 @@ class NovelServiceLifetimeTest {
         override fun suggestFileName(seriesTitle: String?, chapterCount: Int): String = ""
 
         override suspend fun writeText(uri: Uri, text: String) = unused()
+
+        override suspend fun exportForShare(
+            seriesKey: String,
+            title: String,
+            chapterUrls: Set<String>?,
+            format: NovelShareFormat
+        ): ShareExportResult = unused()
 
         override fun startBatch(from: NovelChapterView, count: Int) = unused()
 

@@ -52,10 +52,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kkabi.comicviewer.core.export.NovelShareFormat
+import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.ChapterCard
@@ -69,7 +72,11 @@ import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
+import com.kkabi.comicviewer.ui.i18n.ShareStrings
 import com.kkabi.comicviewer.ui.i18n.relativeTime
+import com.kkabi.comicviewer.ui.share.ExportProgressDialog
+import com.kkabi.comicviewer.ui.share.NovelShareFormatDialog
+import com.kkabi.comicviewer.ui.share.QuickShare
 import com.kkabi.comicviewer.ui.home.HomeTabNavigation
 import com.kkabi.comicviewer.ui.viewer.batchSaveCounts
 
@@ -142,6 +149,35 @@ fun NovelHome(
                 pendingExport = plan
                 exportLauncher.launch(plan.fileName)
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- 공유(Quick Share) 내보내기
+    // 폴더·회차의 공유 버튼은 먼저 TXT/EPUB 형식 선택창을 띄우고, 고른 형식으로 파일을 만들어
+    // 시스템 공유 시트(삼성 Quick Share 포함)를 연다. 기기 저장(SAF, 위 startExport)은 그대로 둔다.
+    val context = LocalContext.current
+    var shareTarget by remember { mutableStateOf<NovelShareTarget?>(null) }
+    var shareRunning by remember { mutableStateOf(false) }
+    val finishShare: (ShareExportResult) -> Unit = { result ->
+        shareRunning = false
+        when (result) {
+            is ShareExportResult.Ready -> {
+                if (!QuickShare.share(context, result.file, result.mimeType, ShareStrings.shareChooserTitle)) {
+                    notify(ShareStrings.shareNoApp)
+                }
+            }
+
+            is ShareExportResult.Empty -> notify(result.message)
+            is ShareExportResult.Failed -> notify(result.message)
+        }
+    }
+    val startShare: (NovelShareFormat) -> Unit = { format ->
+        val target = shareTarget
+        shareTarget = null
+        if (target != null) {
+            shareRunning = true
+            val urls = target.chapter?.let { chapter -> setOf(chapter.url) }
+            vm.exportNovelForShare(target.series, format, urls, finishShare)
         }
     }
 
@@ -243,6 +279,10 @@ fun NovelHome(
                         batch = batch,
                         onOpen = { url -> onOpenNovel(url, null) },
                         onExport = startExport,
+                        onShareSeries = { series -> shareTarget = NovelShareTarget(series, null) },
+                        onShareChapter = { series, chapter ->
+                            shareTarget = NovelShareTarget(series, chapter)
+                        },
                         onBatch = { series, count ->
                             // 폴더의 마지막 저장 화부터 이어 받는다(첫 화부터면 이미 저장된 화만 훑고 끝난다).
                             val from = novelBatchStart(series)
@@ -284,7 +324,29 @@ fun NovelHome(
             )
         }
     }
+
+    // 형식 선택창(TXT·EPUB). 고르면 바로 파일을 만들어 공유 시트를 연다.
+    shareTarget?.let { target ->
+        NovelShareFormatDialog(
+            chapterCount = target.chapter?.let { 1 } ?: target.series.chapterCount,
+            onPick = startShare,
+            onDismiss = { shareTarget = null }
+        )
+    }
+
+    if (shareRunning) {
+        ExportProgressDialog(message = ShareStrings.sharePreparing)
+    }
 }
+
+/**
+ * 공유(Quick Share) 대상 — 작품 폴더 전체거나, 펼쳐서 고른 회차 하나.
+ * 회차가 있으면 그 화만 넣고, 없으면 저장된 모든 화를 한 파일로 만든다.
+ */
+private data class NovelShareTarget(
+    val series: NovelSeriesView,
+    val chapter: NovelChapterSummary?
+)
 
 /** 최근에 연 소설 회차 목록. 누르면 그 회차로 바로 들어간다(저장본이 있으면 네트워크 없이). */
 @Composable
@@ -332,6 +394,8 @@ private fun NovelSavedList(
     batch: NovelBatchProgress?,
     onOpen: (String) -> Unit,
     onExport: (NovelSeriesView) -> Unit,
+    onShareSeries: (NovelSeriesView) -> Unit,
+    onShareChapter: (NovelSeriesView, NovelChapterSummary) -> Unit,
     onBatch: (NovelSeriesView, Int) -> Unit,
     onDeleteChapter: (NovelSeriesView, NovelChapterSummary) -> Unit,
     onDeleteSeries: (NovelSeriesView) -> Unit,
@@ -381,7 +445,8 @@ private fun NovelSavedList(
                         badgeText = strings.novelSavedBadge,
                         onOpen = { onOpen(chapter.url) },
                         onRemove = { onDeleteChapter(series, chapter) },
-                        modifier = Modifier.padding(start = 12.dp)
+                        modifier = Modifier.padding(start = 12.dp),
+                        onShare = { onShareChapter(series, chapter) }
                     )
                 }
                 item(key = "series-actions:${series.key}") {
@@ -406,11 +471,20 @@ private fun NovelSavedList(
                             Spacer(Modifier.height(6.dp))
                         }
                         Spacer(Modifier.height(2.dp))
+                        // 공유(Quick Share)와 기기 저장(SAF)은 나란히, 되돌릴 수 없는 삭제는 아래 줄에 둔다.
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NovelActionPill(
+                                label = ShareStrings.share,
+                                emphasized = true,
+                                onClick = { onShareSeries(series) }
+                            )
                             NovelActionPill(
                                 label = strings.novelExport,
                                 onClick = { onExport(series) }
                             )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NovelActionPill(
                                 label = strings.folderDelete,
                                 danger = true,
