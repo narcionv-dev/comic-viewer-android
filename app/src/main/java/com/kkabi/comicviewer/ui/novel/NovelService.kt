@@ -8,6 +8,9 @@ import com.kkabi.comicviewer.core.NovelExtractor
 import com.kkabi.comicviewer.core.NovelSeries
 import com.kkabi.comicviewer.core.NovelStore
 import com.kkabi.comicviewer.core.TxtExporter
+import com.kkabi.comicviewer.core.export.NovelShareExports
+import com.kkabi.comicviewer.core.export.NovelShareFormat
+import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.download.DownloadCenter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,7 @@ import kotlinx.coroutines.withContext
  * | [seriesText] | `NovelStore.seriesText(seriesKey)` (블로킹 → IO로 감싼다) |
  * | [suggestFileName] | `TxtExporter.suggestFileName(seriesTitle, chapterCount)` |
  * | [writeText] | `TxtExporter.write(context, uri, text)` |
+ * | [exportForShare] | `NovelShareExports.export(seriesKey, title, chapterUrls, format)` (`core/export/`) |
  * | [progress]·[startBatch]·[cancelBatch] | `NovelBatchDownloader` |
  *
  * 실제 구현은 [CoreNovelService]다. 무거운 일(추출·파일 읽기/쓰기)은 구현 안에서 IO로 돌린다.
@@ -81,6 +85,21 @@ interface NovelService {
 
     /** SAF로 고른 [uri]에 텍스트를 쓴다. 실패하면 `TxtExportException`을 던지고, 그 `message`는 화면에 그대로 보여 줄 한국어 문장이다. */
     suspend fun writeText(uri: Uri, text: String)
+
+    /**
+     * 저장된 작품(또는 고른 회차)을 [format] 파일로 만들어 캐시에 둔다(공유용).
+     *
+     * 기기 저장(SAF, [writeText])과 달리 위치를 고르지 않고 앱 캐시 폴더에 만든 뒤, 화면이 그 파일을
+     * 시스템 공유 시트(삼성 Quick Share 포함)로 넘긴다.
+     *
+     * @param chapterUrls 넣을 회차 주소. null이면 저장된 모든 화.
+     */
+    suspend fun exportForShare(
+        seriesKey: String,
+        title: String,
+        chapterUrls: Set<String>?,
+        format: NovelShareFormat
+    ): ShareExportResult
 
     /** [from]부터 [count]화를 저장한다(최대 [MAX_BATCH]화). */
     fun startBatch(from: NovelChapterView, count: Int)
@@ -129,6 +148,9 @@ class CoreNovelService(context: Context) : NovelService {
     private val extractor = NovelExtractor()
     private val repository = downloads.novelRepository
     private val batches = downloads.novelBatch
+
+    /** 공유용 TXT·EPUB을 앱 캐시(`cacheDir/share_exports/`)에 만드는 창구. */
+    private val shareExporter = NovelShareExports(appContext.cacheDir, store)
 
     /** core 흐름을 ui 값으로 매핑해 두는 스코프(앱 프로세스 범위). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -203,6 +225,14 @@ class CoreNovelService(context: Context) : NovelService {
     override suspend fun writeText(uri: Uri, text: String) {
         TxtExporter.write(appContext, uri, text)
     }
+
+    /** 캐시 폴더에 공유용 TXT·EPUB을 만든다(core의 [NovelShareExports]). */
+    override suspend fun exportForShare(
+        seriesKey: String,
+        title: String,
+        chapterUrls: Set<String>?,
+        format: NovelShareFormat
+    ): ShareExportResult = shareExporter.export(seriesKey, title, chapterUrls, format)
 
     // ---------------------------------------------------------------- 묶음 저장
 

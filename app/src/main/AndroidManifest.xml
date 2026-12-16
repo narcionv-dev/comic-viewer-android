@@ -39,6 +39,21 @@
             android:name=".download.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!--
+            다운받은 만화(ZIP)·소설(TXT·EPUB)을 시스템 공유 시트·삼성 Quick Share로 넘길 때 쓰는 FileProvider.
+            공유용 파일은 cacheDir/share_exports/ 에만 있고(res/xml/file_paths.xml), 밖으로는 이 주소만 준다.
+            다른 앱은 이 주소로 읽기만 할 수 있다(exported=false + grantUriPermissions=true).
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

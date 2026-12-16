@@ -334,4 +334,28 @@ class NovelStoreTest {
         assertEquals(1, summary.number)
         assertTrue(summary.savedAtMillis > 0L)
     }
+
+    // ---------------------------------------------------------------- 공유 내보내기용 값
+
+    @Test
+    fun `회차 본문 목록은 회차 순서대로 돌려준다`() = runBlocking {
+        val store = store()
+        store.saveChapter(chapter(2))
+        store.saveChapter(chapter(1))
+        val key = store.library.value.single().key
+
+        val chapters = store.seriesChapters(key)
+
+        assertEquals(listOf("이야기 1화", "이야기 2화"), chapters.map { it.title })
+        assertEquals(chapter(1).paragraphs, chapters.first().paragraphs)
+        assertTrue(store.seriesChapters("novelpia.com_novel_404").isEmpty())
+    }
+
+    @Test
+    fun `작품명을 저장본에서 바로 읽는다`() = runBlocking {
+        val store = store()
+        store.saveChapter(chapter(1))
+
+        assertEquals("검은 바다", store.seriesTitle(store.library.value.single().key))
+    }
 }

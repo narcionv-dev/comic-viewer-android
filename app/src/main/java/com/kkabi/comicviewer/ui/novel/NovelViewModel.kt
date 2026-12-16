@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.kkabi.comicviewer.core.NovelExtractor
 import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.SharedBooleanPrefs
+import com.kkabi.comicviewer.core.export.NovelShareFormat
+import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.ui.viewer.ScreenOrientation
 import com.kkabi.comicviewer.ui.viewer.ScreenOrientationSettings
 import kotlinx.coroutines.Dispatchers
@@ -280,6 +282,34 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
             onDone(
                 if (error == null) NovelExportResult.Done else NovelExportResult.Failed(error.message)
             )
+        }
+    }
+
+    // ------------------------------------------------------------ 공유(Quick Share) 내보내기
+
+    /**
+     * 저장된 작품(또는 고른 회차)을 [format]으로 만들어 [onResult]로 넘긴다(공유용).
+     *
+     * 기기 저장(SAF)과 달리 위치를 고르지 않는다 — 앱 캐시에 만든 뒤 화면이 시스템 공유 시트
+     * (삼성 Quick Share 포함)로 넘긴다. 결과가 [ShareExportResult.Ready]면 화면이 시트를 연다.
+     *
+     * @param chapterUrls 넣을 회차 주소. null이면 저장된 모든 화(작품 전체).
+     */
+    fun exportNovelForShare(
+        series: NovelSeriesView,
+        format: NovelShareFormat,
+        chapterUrls: Set<String>? = null,
+        onResult: (ShareExportResult) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = runCatching {
+                service.exportForShare(series.key, series.title, chapterUrls, format)
+            }.getOrElse { error ->
+                ShareExportResult.Failed(
+                    error.message?.takeIf { it.isNotBlank() } ?: "내보내기 파일을 만들지 못했어요."
+                )
+            }
+            onResult(result)
         }
     }
 

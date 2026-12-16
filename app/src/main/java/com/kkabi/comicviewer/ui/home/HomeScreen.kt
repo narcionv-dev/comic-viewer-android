@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -69,11 +71,13 @@ import com.kkabi.comicviewer.core.FavoritesStore
 import com.kkabi.comicviewer.core.ReaderPositionStore
 import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.SeriesFolders
+import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
 import com.kkabi.comicviewer.ui.browser.BrowserWindow
 import com.kkabi.comicviewer.ui.browser.DownloadSession
 import com.kkabi.comicviewer.ui.components.AppGlyphs
+import com.kkabi.comicviewer.ui.components.CardIconButton
 import com.kkabi.comicviewer.ui.components.ChapterCard
 import com.kkabi.comicviewer.ui.components.EmptyState
 import com.kkabi.comicviewer.ui.components.ErrorLine
@@ -86,12 +90,15 @@ import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.displayText
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
+import com.kkabi.comicviewer.ui.i18n.ShareStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.formatBytes
 import com.kkabi.comicviewer.ui.i18n.pageCounter
 import com.kkabi.comicviewer.ui.i18n.relativeTime
 import com.kkabi.comicviewer.ui.novel.NovelHome
 import com.kkabi.comicviewer.ui.novel.NovelViewModel
+import com.kkabi.comicviewer.ui.share.ExportProgressDialog
+import com.kkabi.comicviewer.ui.share.QuickShare
 import com.kkabi.comicviewer.ui.theme.Amber300
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.Teal300
@@ -143,6 +150,36 @@ fun HomeScreen(
 
     // 오프라인으로 저장한 화 목록(코어 저장소의 StateFlow).
     val downloads by vm.downloadedChapters.collectAsState()
+
+    // 공유(Quick Share)로 내보내는 동안 창을 띄운다. 파일 만들기가 끝나면 결과에 따라
+    // 시스템 공유 시트를 열거나(Ready) 스낵바로 이유를 보여 준다(Empty·Failed).
+    val context = LocalContext.current
+    var shareRunning by remember { mutableStateOf(false) }
+    val finishShare: (ShareExportResult) -> Unit = { result ->
+        shareRunning = false
+        when (result) {
+            is ShareExportResult.Ready -> {
+                if (!QuickShare.share(context, result.file, result.mimeType, ShareStrings.shareChooserTitle)) {
+                    notify(ShareStrings.shareNoApp)
+                }
+            }
+
+            is ShareExportResult.Empty -> notify(result.message)
+            is ShareExportResult.Failed -> notify(result.message)
+        }
+    }
+    val shareComicFolder: (SeriesFolder) -> Unit = { folder ->
+        if (!shareRunning) {
+            shareRunning = true
+            vm.exportComicSeries(folder, finishShare)
+        }
+    }
+    val shareComicChapter: (DownloadedChapterSummary) -> Unit = { chapter ->
+        if (!shareRunning) {
+            shareRunning = true
+            vm.exportComicChapter(chapter, finishShare)
+        }
+    }
 
     // 소설 리더에서 "브라우저에서 열기"를 눌렀다면 소설 구역으로 돌려놓는다. 실제로 그 주소를 여는 것은
     // 소설 구역([NovelHome])의 브라우저 탭이다(리더에서 돌아오면 구역 선택이 처음으로 돌아갈 수 있다).
@@ -381,7 +418,9 @@ fun HomeScreen(
                                 onDeleteFolder = { folder ->
                                     vm.deleteDownloadFolder(folder.chapters.map { it.url })
                                     notify(strings.folderDeleted.format(folder.chapterCount))
-                                }
+                                },
+                                onShareChapter = shareComicChapter,
+                                onShareFolder = shareComicFolder
                             )
 
                             // 브라우저는 목록 탭이 아니라 큰 창으로 열리므로 여기에 오지 않는다.
@@ -444,6 +483,10 @@ fun HomeScreen(
 
     if (settingsOpen) {
         HomeSettingsSheet(vm = vm, onDismiss = { settingsOpen = false })
+    }
+
+    if (shareRunning) {
+        ExportProgressDialog(message = ShareStrings.sharePreparing)
     }
 }
 
@@ -714,7 +757,9 @@ private fun OfflineFolderList(
     items: List<DownloadedChapterSummary>,
     onOpen: (String) -> Unit,
     onDeleteChapter: (DownloadedChapterSummary) -> Unit,
-    onDeleteFolder: (SeriesFolder) -> Unit
+    onDeleteFolder: (SeriesFolder) -> Unit,
+    onShareChapter: (DownloadedChapterSummary) -> Unit,
+    onShareFolder: (SeriesFolder) -> Unit
 ) {
     val strings = LocalStrings.current
     if (items.isEmpty()) {
@@ -760,7 +805,8 @@ private fun OfflineFolderList(
                 FolderCard(
                     folder = folder,
                     expanded = isOpen,
-                    onToggle = { openKeys = FolderExpansion.toggle(openKeys, folder.key) }
+                    onToggle = { openKeys = FolderExpansion.toggle(openKeys, folder.key) },
+                    onShare = { onShareFolder(folder) }
                 )
             }
             if (isOpen) {
@@ -778,7 +824,8 @@ private fun OfflineFolderList(
                         badgeText = strings.offlineBadge,
                         onOpen = { onOpen(chapter.url) },
                         onRemove = { onDeleteChapter(chapter) },
-                        modifier = Modifier.padding(start = 12.dp)
+                        modifier = Modifier.padding(start = 12.dp),
+                        onShare = { onShareChapter(chapter) }
                     )
                 }
                 item(key = "folder-delete:${folder.key}") {
@@ -818,12 +865,13 @@ private fun OfflineFolderList(
     }
 }
 
-/** 작품 폴더 한 칸. 탭하면 화 목록이 펼쳐지고 접힌다. */
+/** 작품 폴더 한 칸. 탭하면 화 목록이 펼쳐지고 접힌다. 오른쪽 공유 버튼은 폴더 전체를 ZIP 하나로 보낸다. */
 @Composable
 private fun FolderCard(
     folder: SeriesFolder,
     expanded: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onShare: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val strings = LocalStrings.current
@@ -870,6 +918,11 @@ private fun FolderCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            CardIconButton(
+                icon = Icons.Filled.Share,
+                contentDescription = ShareStrings.shareComicZip,
+                onClick = onShare
+            )
             Box(
                 modifier = Modifier
                     .size(44.dp)

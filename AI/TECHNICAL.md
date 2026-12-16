@@ -18,7 +18,7 @@
 ```text
 app/src/main/java/com/kkabi/comicviewer/
 ├── MainActivity.kt                 앱 진입점
-├── core/                           화면과 무관한 엔진 (22개 파일)
+├── core/                           화면과 무관한 엔진 (28개 파일)
 │   ├── ComicModels.kt              ComicImage, ComicChapter
 │   ├── ComicExtractor.kt           HTML → 제목·이미지·이전/다음 화 (소스 레지스트리 + 휴리스틱)
 │   ├── download/                   DownloadEngine·DownloadResult·ImageValidation·DownloadConfig·CookieBridge·DownloadLog
@@ -33,6 +33,9 @@ app/src/main/java/com/kkabi/comicviewer/
 │   ├── HalfSplitHelper.kt          반반모드 좌/우 분할 (순수 함수)
 │   ├── ImageFilter.kt              아이콘·배너·110px 미만 필터
 │   ├── SeriesFolders.kt / SeriesInfo.kt  작품별 폴더·작품 정보
+│   ├── export/                     공유 내보내기(Quick Share) — ExportNames·ComicZipExporter·
+│   │                               EpubExporter·ShareExports·NovelShareExports·ComicShareExports
+│   ├── NovelText.kt                소설 본문 합치기(`.txt` 형식, 기기 저장·공유 공용)
 │   └── 소설: NovelModels·NovelExtractor·NovelRepository·NovelStore·
 │            NovelBatchDownloader·NovelJson·TxtExporter·MarumaruNovelSource
 └── ui/                             화면 (까바 담당)
@@ -43,9 +46,10 @@ app/src/main/java/com/kkabi/comicviewer/
     │                               모드(ReaderMode)·자동 넘김·묶음 저장 모델·HUD·화면 선명화(ImageSharpening)·화면 방향(ScreenOrientationSetting)
     ├── novel/                      소설 홈·리더(스크롤/페이지)·페이지네이터·내보내기·설정
     ├── browser/                    WebView 브라우저(주소·뒤로·정리)
+    ├── share/                      QuickShare(FileProvider·공유 인텐트)·형식 선택창·진행창
     ├── components/                 목록 카드·묶음 저장 카드·URL 카드·UI 키트·글리프
     ├── data/SettingsStore.kt       테마·읽기 기본값 (DataStore "ui_settings")
-    ├── i18n/Strings.kt             한국어 기본 + EN/中文 리소스
+    ├── i18n/Strings.kt             한국어 기본 + EN/中文 리소스 (인자 한도 때문에 새 문구는 ShareStrings처럼 따로 둔다)
     └── theme/                      Color.kt·Theme.kt (Material 3, ThemeMode)
 ```
 
@@ -128,6 +132,33 @@ app/src/main/java/com/kkabi/comicviewer/
 
 - 값은 만화·소설 뷰모델이 같은 저장소에서 읽는다(`ReaderViewModel.screenOrientation` · `NovelViewModel.screenOrientation`), 그래서 한쪽에서 고른 방향이 다른 쪽에도 이어진다.
 
+## 4-4. 공유(Quick Share) 내보내기 (2026-12-16, `core/export/` + `ui/share/`)
+
+사용자 요청: "만화뷰어 다운받은거 퀵쉐어로 내보낼수있게 만들어줘 파일은 만화는 zip 소설은 txt나 epub으로 고를수있고".
+저장해 둔 작품을 **파일 하나로 묶어 시스템 공유 시트(삼성 Quick Share 포함)**로 넘긴다. 다시 받지 않고,
+이미지를 메모리에 통째로 올리지도 않는다(스트리밍).
+
+| 항목 | 내용 |
+| --- | --- |
+| 만화 작품 | `001_회차명/001.jpg` 회차 폴더 + 번호 이미지 (`ComicZipExporter.writeSeries`) |
+| 만화 회차 | `001.jpg` 번호 이미지 (`ComicZipExporter.writeChapter`) |
+| 소설 작품·회차 | `TXT`(UTF-8·CRLF, `NovelText` 형식) 또는 `EPUB 3`(목차 포함) 고르기 (`NovelShareExports`) |
+| 파일 위치 | `cacheDir/share_exports/` (`ShareExports`), 새로 만들 때 1시간 지난 파일·12개 초과분 정리 |
+| 공유 | `FileProvider`(`${applicationId}.fileprovider`, `cache-path share_exports/`) + `ACTION_SEND`·`EXTRA_STREAM`·`ClipData`·`FLAG_GRANT_READ_URI_PERMISSION`·`createChooser` (`ui/share/QuickShare.kt`) |
+| 화면 | 만화 「저장됨」: 폴더 줄 공유 아이콘(ZIP)·회차 줄 공유 아이콘 / 소설 「저장된 소설」: `공유` 알약(폴더)·회차 줄 공유 아이콘 → `TXT`/`EPUB` 형식창 |
+| 진행·실패 | 만드는 동안 모달 진행창(`ExportProgressDialog`), 결과는 스낵바(빈 저장본·실패 문장은 코어가 만든 한국어) |
+| 문구 | `ui/i18n/ShareStrings.kt` — **`UiStrings`에 넣지 않는다**. 그 데이터 클래스는 항목이 245개라 JVM 인자 한도(255)에 닿아, 더 넣으면 `ClassFormatError: Too many arguments in method signature`로 문구를 쓰는 화면이 모두 멈춘다 |
+
+- **EPUB 규격**: `mimetype`을 첫 항목으로 `ZipEntry.STORED`(무압축, 크기·압축크기·CRC를 미리 계산, 추가 필드 없음 —
+  1980년 이전 시각을 넣으면 JDK가 확장 시각 추가 필드를 붙이므로 시각을 넣지 않는다), `META-INF/container.xml`,
+  `OEBPS/content.opf`(EPUB 3 메타데이터·manifest·spine), `OEBPS/toc.ncx`(EPUB 2 독자용), `OEBPS/nav.xhtml`,
+  `OEBPS/chapter_0001.xhtml`. `content.opf`·`toc.ncx`·`nav.xhtml`의 회차 링크는 모두 `OEBPS` 기준 **상대 주소**(`chapter_0001.xhtml`)다.
+- **XML 이스케이프**(`EpubExporter.xmlEscape`): `&`를 먼저 바꾸고 `<`·`>`·따옴표를 이스케이프, XML 1.0이 금지하는 제어문자는 지운다.
+- **기존 기기 저장(SAF)** 은 그대로다: 소설 `.txt` 내보내기(`TxtExporter`·`NovelExportPlan`)와 무관하게 동작하고,
+  소설 본문 합치기는 `NovelText.build` 하나를 `NovelStore.seriesText`와 공유 내보내기가 함께 쓴다.
+- **저장소 접근**: `ChapterDownloadStore.savedImageFiles(url)`·`savedChapterTitle(url)`,
+  `NovelStore.seriesChapters(seriesKey)`·`seriesTitle(seriesKey)`가 내보내기에 값을 준다(화면은 파일을 직접 다루지 않는다).
+
 ## 5. 빌드 · CI · 서명
 
 - `.github/workflows/build-apk.yml`(`Build APK`): `main` 푸시·PR·수동 실행(`workflow_dispatch`)에서
@@ -136,7 +167,7 @@ app/src/main/java/com/kkabi/comicviewer/
 - 워크플로 env `EXPECTED_SIGNING_SHA256`과 실제 인증서 SHA-256이 다르면 빌드 실패. 키를 바꾸면 이 값도 함께 바꾼다.
 - `versionCode = GITHUB_RUN_NUMBER`, `versionName = 1.0.<run>[.<attempt>]`. 로컬 빌드는 1.
 - `gradle-wrapper.jar`는 저장소에 없다. 로컬은 Gradle 8.9 또는 Android Studio의 Gradle을 쓰고, CI는 `gradle/actions/setup-gradle`로 8.9를 받는다.
-- 단위 테스트: `app/src/test` 아래 57개 테스트 파일 · **508건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함, ui 모델·페이지네이터·내보내기·화면 선명화·화면 방향 등).
+- 단위 테스트: `app/src/test` 아래 64개 테스트 파일 · **565건**(코어 추출·저장·다운로드 엔진·사이트 소스·반반모드·필터·소설·보관함·공유 내보내기(ZIP·EPUB·이름·캐시), ui 모델·페이지네이터·내보내기·화면 선명화·화면 방향 등).
 - APK 산출물·`local.properties`·keystore는 커밋하지 않는다(`.gitignore`).
 
 ---

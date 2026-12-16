@@ -18,6 +18,7 @@ import com.kkabi.comicviewer.core.NovelChapter
 import com.kkabi.comicviewer.core.NovelExtractor
 import com.kkabi.comicviewer.core.NovelRepository
 import com.kkabi.comicviewer.core.NovelStore
+import com.kkabi.comicviewer.core.export.ComicShareExports
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,6 +84,12 @@ class DownloadCenter private constructor(context: Context) {
         extractor = ComicExtractor(cookieBridge = cookieBridge),
         downloadStore = chapterStore
     )
+
+    /**
+     * 저장한 만화를 ZIP으로 묶어 캐시(`cacheDir/share_exports/`)에 두는 창구.
+     * 화면은 저장된 작품 폴더·회차를 이 창구에 넘기고, 결과 파일을 시스템 공유(Quick Share)로 보낸다.
+     */
+    val comicShare = ComicShareExports(appContext.cacheDir, chapterStore)
 
     /** 만화 묶음 저장(5·10·20·50·100화). */
     val comicBatch = ChapterBatchDownloader(comicRepository, chapterStore, scope)

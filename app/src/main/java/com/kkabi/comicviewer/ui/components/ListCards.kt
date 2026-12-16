@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,10 +33,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
+import com.kkabi.comicviewer.ui.i18n.ShareStrings
 import com.kkabi.comicviewer.ui.theme.Amber300
 import com.kkabi.comicviewer.ui.theme.Coral300
 import com.kkabi.comicviewer.ui.theme.Coral400
@@ -48,6 +51,8 @@ import kotlin.math.roundToInt
  * 카드 전체가 44dp 이상 터치 영역이고, 누르면 살짝 줄어드는 피드백을 준다.
  *
  * 만화 목록(최근·즐겨찾기·보관함·저장됨)과 소설 회차 목록이 함께 쓴다.
+ *
+ * [onShare]를 넘기면 지우기 버튼 왼쪽에 공유 버튼이 함께 보인다(오프라인 저장본에서 Quick Share로 내보내기).
  */
 @Composable
 fun ChapterCard(
@@ -58,7 +63,8 @@ fun ChapterCard(
     onOpen: () -> Unit,
     onRemove: () -> Unit,
     badgeText: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val strings = LocalStrings.current
@@ -116,6 +122,13 @@ fun ChapterCard(
                     ProgressLine(fraction = fraction)
                 }
             }
+            if (onShare != null) {
+                CardIconButton(
+                    icon = Icons.Filled.Share,
+                    contentDescription = ShareStrings.share,
+                    onClick = onShare
+                )
+            }
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -131,6 +144,30 @@ fun ChapterCard(
                 )
             }
         }
+    }
+}
+
+/** 카드 오른쪽의 아이콘 버튼 하나(공유 등). 44dp 터치 영역을 지킨다. */
+@Composable
+fun CardIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = colors.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 

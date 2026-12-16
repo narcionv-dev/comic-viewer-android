@@ -199,15 +199,22 @@ class NovelStore(private val rootDir: File) {
         if (stored.isEmpty()) return ""
         val title = seriesTitleOf(dir, stored)
         val ordered = orderChapters(stored)
+        return NovelText.build(title, ordered.map { it.chapter }, includeTitle)
+    }
 
-        val blocks = ArrayList<String>(ordered.size + 1)
-        if (includeTitle) blocks.add(title)
-        for (item in ordered) {
-            val chapterTitle = item.chapter.title.trim().ifEmpty { "제목 없음" }
-            val body = item.chapter.paragraphs.joinToString(CRLF + CRLF)
-            blocks.add("--- $chapterTitle ---$CRLF$CRLF$body")
-        }
-        return blocks.joinToString(CRLF + CRLF) + CRLF
+    /**
+     * 저장된 화의 본문 목록(회차 순서). 공유 내보내기(EPUB·TXT)가 회차별 문단을 쓰는 데 쓴다.
+     * 저장된 화가 없으면 빈 목록.
+     */
+    fun seriesChapters(seriesKey: String): List<NovelChapter> {
+        val dir = File(rootDir, safeFolder(seriesKey))
+        return orderChapters(readAllChapters(dir)).map { it.chapter }
+    }
+
+    /** 작품명: `_series.json` → 화에 적힌 작품명 → 제목·주소로 짐작. 저장된 화가 없으면 폴더 이름. */
+    fun seriesTitle(seriesKey: String): String {
+        val dir = File(rootDir, safeFolder(seriesKey))
+        return seriesTitleOf(dir, readAllChapters(dir))
     }
 
     /** 저장된 화 목록(회차 순서). 없으면 빈 목록. */
