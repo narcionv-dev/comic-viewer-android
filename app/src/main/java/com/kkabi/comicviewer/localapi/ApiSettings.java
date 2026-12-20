@@ -24,13 +24,17 @@ public final class ApiSettings {
         volatile String origin;
         Target(String key,String base,String label){this.key=key;this.base=base;this.label=label;this.origin=base;}
     }
+    private static final java.util.concurrent.atomic.AtomicLong ORIGIN_REVISION=new java.util.concurrent.atomic.AtomicLong(0);
     public static void init(Context c){
         CookTap.bind(c);
         for(Target t:Target.values()){
             try{t.origin=Origin.normalize(prefs(c).getString(t.key,t.base));}
             catch(RuntimeException ignored){t.origin=t.base;}
         }
+        ORIGIN_REVISION.incrementAndGet();
     }
+    /** 주소 4개가 바뀔 때마다 1씩 증가한다(파서·큐의 config.js 캐시·도메인 변경 감지용, 읽기 전용). */
+    public static long originRevision(){return ORIGIN_REVISION.get();}
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("kkabi_api_settings_v1",Context.MODE_PRIVATE);}
     public static String novelReferer(){return Target.SITE.origin+"/";}
     public static String novelWorkBase(){return Target.SITE.origin+"/api/works/";}
@@ -39,7 +43,10 @@ public final class ApiSettings {
     public static boolean isNovelSiteHost(String host){return NovelSite.matches(Target.SITE.origin,host);}
     public static String episodeBase(){return Target.NOVEL.origin+Origin.PATH;}
     public static String comicPageUrl(String original){return ComicRoute.pageUrl(original,Target.COOK.origin,Target.K.origin);}
-    static String cookOrigin(){return Target.COOK.origin;}
+    /** P1 파서가 호출 시점에 읽는 설정 주소(하드코딩 금지). */
+    public static String cookOrigin(){return Target.COOK.origin;}
+    public static String kmanaOrigin(){return Target.K.origin;}
+    public static String marumaruOrigin(){return Target.SITE.origin;}
     private static final Function1<Context,LinearLayout> FACTORY=new Function1<Context,LinearLayout>(){
         @Override public LinearLayout invoke(Context c){
             LinearLayout list=new LinearLayout(c);
@@ -79,7 +86,12 @@ public final class ApiSettings {
                 if(v.equals(t.base))ed.remove(t.key);else ed.putString(t.key,v);
             }
             if(!ed.commit())return false;
-            for(Target t:Target.values())t.origin=incoming.get(t);
+            boolean changed=false;
+            for(Target t:Target.values()){
+                if(!incoming.get(t).equals(t.origin))changed=true;
+                t.origin=incoming.get(t);
+            }
+            if(changed)ORIGIN_REVISION.incrementAndGet();
             return true;
         }catch(RuntimeException e){return false;}
     }
@@ -226,7 +238,10 @@ public final class ApiSettings {
             if(!next.equals(target.origin)) editor.putString("previous_"+target.key,target.origin);
             if(target.base.equals(next))editor.remove(target.key);else editor.putString(target.key,next);
             if(!editor.commit())return false;
-            target.origin=next;
+            if(!next.equals(target.origin)){
+                target.origin=next;
+                ORIGIN_REVISION.incrementAndGet();
+            }
             return true;
         }catch(RuntimeException e){return false;}
     }

@@ -4,6 +4,157 @@
 
 ---
 
+## Task (2026-12-21) — P1 core: 3사 통합 파서 · 영속 다운로드 큐 (`feat/p1-core-parsers`)
+
+- 기준: `main` `ffd945d`(PR #29 스펙 PR 병합 = `AI/specs/P1_IMAGE_DIGGING_PARSER.md` P1 확정 스펙) → 브랜치 `feat/p1-core-parsers`
+- 범위: **`core/parser/` · `core/dig/` 신규 + `localapi/ApiSettings.java` 최소 헬퍼 + `core/ComicExtractor.kt` P1 파서 연결 + 단위 테스트 + AI 문서.** `ui/` · `AI/specs/P1_IMAGE_DIGGING_PARSER.md` · `UiStrings` · `app/build.gradle.kts` · `.github/workflows/*` · `AndroidManifest.xml` · `res/values/strings.xml` · `pr12.diff` 무수정.
+- 협업: 까바(`@kkaba1`)는 `ui/dig/`·`DigUiStrings`·`WebViewDomCollector`·`ApiSettingsSection` 안내를 맡는다. 이번 PR은 스펙 §1.1 `SiteParser` · §2.2 `DynamicDomCollector` · §3~§4.2 `DigDownloadQueue`/`DigQueueSnapshot`/`DigQueueModels`/`ApiSettings.originRevision()` 계약과 심볼명·패키지(`core/parser/`, `core/dig/`)를 그대로 구현한다.
+
+## Goal
+
+- **3사 통합 파서**: 쿡마나(`cookmana`) · kmana(`kmana`) · 마루마루(`marumaru`)를 `SiteParser` 3함수(`listWorks`·`listEpisodes`·`extractImageUrls`)로 분리하고, 도메인·CDN을 하드코딩하지 않고 호출 시점의 `ApiSettings` origin과 `{도메인}/js/config.js`에서 읽는다.
+- **3단 폴백**: 쿡마나는 API/JSON(`/api/detail/{id}` → `data.urls`·`data.folder3` + `dnsSrc2`) → 정적 HTML(임베드 스크립트·범용 `<img>`) → 동적 WebView DOM. kmana는 실측 HTML 임베드 스크립트(`dealSrc(url, folder, folder2)`, `dnsSrc2 → dnsSrc3` 폴백) → 동적 WebView DOM(실측 없는 API 경로는 하드코딩하지 않음). 마루마루는 정적 HTML(임베드 JSON·`img`) → 페이지 스크립트가 부르는 API/JSON(경로가 보일 때) → 동적 WebView DOM.
+- **공통 영속 다운로드 큐**: 회차 동시성 기본 2(1~3), 이미지 동시성 기본 3(2~3), `DownloadEngine`(RetryPolicy.download · ErrorClassifier) 위에서 `.tmp` → 검증 → `%03d.<ext>` rename, `queue_v1.json` 원자적 영속·복원, `.partial/progress.json` 검증 지점·누락/손상 장만 재다운로드, `meta.json` 형식 3(기존 `ChapterDownloadStore` 호환), 장 수 대조·누락 인덱스 보고·`retryMissing`, 429 `suggestedWaitMs` 대기·재시도 상한, 401/403/캡차/Cloudflare는 `NEEDS_BROWSER` + `BrowserChallenge`, 시작 전 저장 공간 체크.
+- **실패는 전부 `ViewerError`로 분류**(조용한 실패 금지). 부분 완료는 `PARTIAL`이며 완료·보관함에 넣지 않는다.
+- **기존 `ComicExtractor`**: `SiteParserRegistry`에 맞는 P1 파서가 있으면 `extractImageUrls`를 먼저 쓰고, 없으면 기존 `ComicSiteSourceRegistry`·`parsePage` 경로 그대로(회귀 없음).
+
+## Requirements (구현 결과)
+
+- `core/parser/SiteParser.kt` — `SiteParser`(`id`·`displayName`·`siteTargetKey`·`canHandle`·`listWorks`·`listEpisodes`·`extractImageUrls`), `ParserContext`, `ParseOutcome`(`Success(value, stage)` / `Failure(error: ViewerError)`), `ExtractionStage`(`STATIC_HTML`·`API_JSON`·`DYNAMIC_WEBVIEW`), `CountSource`(`API_COUNT`·`PAGE_DISPLAYED`·`UNKNOWN`), `DigImage`(`index` 0부터·`url`·`cdnHost`·`referer`·`fallbackUrl`·`fallbackCdnHost`), `ExtractedEpisode`, `SiteWorkItem`/`WorkList`, `SiteEpisodeItem`/`EpisodeList`, `DynamicDomCollector`·`DynamicCollectRequest`·`DynamicCollectResult`.
+- `core/parser/SiteOrigins.kt` — `SiteIds`, `SiteOriginSource`, `ApiSettingsOrigins`(호출 시점 `ApiSettings.cookOrigin()`·`kmanaOrigin()`·`marumaruOrigin()`), 테스트용 `MutableSiteOrigins`.
+- `core/parser/PageFetcher.kt` — `PageFetcher`·`FetchOutcome`·`OkHttpPageFetcher`(OkHttp + `CookieBridge` + `RetryPolicy.viewer()` 3회·300→800ms + `ErrorClassifier` + 2MiB 상한 + `Retry-After`), `SiteHttp`(origin 정규화·rewrite·absolute·UA 상수).
+- `core/parser/ConfigJs.kt` — `ConfigJs`(`dnsSrc`·`dnsSrc2`·`dnsSrc3`·`cdnFallbackFor`), `ConfigJsParser`(export const/const, 주석 무시, 프로토콜 상대 → 절대, https 외·사설/로컬/비정상 호스트 거부), `SiteConfigCache`(origin+`ApiSettings.originRevision()` 키, origin 변경 시 즉시 무효, TTL 10분), `loadOrThrow`(`CONFIG_MISSING`/HTTP 오류 분류).
+- `core/parser/FamilyParserSupport.kt` — `ScriptVars`·`FamilyHtml`(const 파싱·목록 분리·파일명/확장자·링크·제목·meta·prev/next·`ComicSiteSourceRegistry` 정적 이미지), `CookManaUrlBuilder`(`folder3` → `{dnsSrc2}/kr{folder3}/{파일명}` 슬래시 정리 · `folder2`/`folder`/기본 경로), `KmanaUrlBuilder`(`dealSrc` 그대로: `folder2` → `{dnsSrc2}/kr/{folder2첫조각}/{parentId}/{id}/{파일}` + `dnsSrc3` 폴백, `folder` → `image_pst-123`, 기본 `toon_pst-123`).
+- `core/parser/CookManaSiteParser.kt` — API/JSON(`/api/detail/{id}` → `data.urls`·`folder3`·`folder2`·`folder`·`prev`·`next`·`title`·`parentTitle`, `API_COUNT`) → 정적 HTML(임베드 스크립트·범용 `<img>`) → WebView DOM. `listEpisodes`: 실측 `/api/detail-paging/{parentId}` → `{origin}/detail/{id}` 목록. `listWorks`: 실측 전까지 `UNSUPPORTED_SITE / WORKS_UNSUPPORTED`.
+- `core/parser/KmanaSiteParser.kt` — 실측 HTML `const id/parentId/parentTitle/folder/folder2/urls/toonTitle` + `mDetailRouteSwitch` prev/next + `config.js` `dealSrc` 조립(`PAGE_DISPLAYED`) → WebView DOM. API 경로를 하드코딩하지 않는다. `listEpisodes`: 작품 페이지(`/episode/{parentId}/1/1`)의 `/detail/{parentId}/{id}` 링크 파싱.
+- `core/parser/MarumaruSpaParser.kt`·`MarumaruDomParser.kt` — 정적 HTML(임베드 JSON·`\/` 이스케이프·`/webtoon/{작품ID}/{회차ID}/…webp`·`data-src`) → 페이지 스크립트의 `/api/...` 후보(같은 사이트·이미지/회차 키워드만, 실측 전 하드코딩 없음) → WebView DOM(경로 접두사 `/webtoon/{작품ID}/{회차ID}/` 전달). 차단 표식은 즉시 `suggestsBrowser` 실패. `listWorks`/`listEpisodes`는 `UNSUPPORTED_SITE`.
+- `core/parser/EphemeralWebViewDomCollector.kt` — `DynamicDomCollector` core 참고 구현. `applicationContext`만 보관, 호출 안에서만 `WebView` 생성, `finally`에서 `stopLoading()` → 부모 `removeView` → `removeJavascriptInterface` → `destroy()`, 60초 상한, 차단 문구는 `Blocked`, 스크롤 40회·정착 2회.
+- `core/parser/SiteParserRegistry.kt` — 주소별 파서 선택, 호출 시점 `ParserContext` 생성(origin 매번 읽기), `listWorks`/`listEpisodes`/`extractImageUrls`/`resolvePageUrl`, 기본 3사 파서, `extractImageUrlsBlocking`.
+- `core/dig/DigQueueModels.kt` — `DigItemState`, `DomainChangeNotice`, `StorageShortfall`, `MissingImagesReport`, `DigQueueItem`(스펙 필드 + `missingPageNumbers` 편의), `DigQueueSnapshot`, `DigQueueEvent`(`DomainChanged`·`StorageBlocked`·`MissingReported`·`BrowserRequired`·`ItemFinished`·`RestoreWarning`), `DigEnqueueRequest`, `SkippedReason`/`EnqueueSkipped`/`EnqueueResult`, `StorageSpaceChecker`(Android `StatFs` 구현 포함).
+- `core/dig/DigDownloadQueue.kt` — `snapshot: StateFlow<DigQueueSnapshot>`·`events: SharedFlow<DigQueueEvent>`, `enqueue(requests)`·`pause`·`resume`·`cancel`·`retry`·`retryMissing`·`remove`·`reportImageDecodeFailure`·`setChapterConcurrency`·`item`·`awaitIdle`·`close`.
+  - 회차 동시성 기본 2(1~3), 이미지 동시성 기본 3(2~3) — `hostConcurrency`로도 전달. 이미지는 `DownloadEngine`(기본 `RetryPolicy.download()`) + `ErrorClassifier`가 받는다.
+  - `filesDir/downloaded_chapters/{해시}.partial/{001.ext, progress.json}` → 완료 시 `meta.json`(형식 3: 기존 v2 필드 + `collectedAtMillis`·`sourceUrls`·`originalUrl`·`cdnHosts`·`expectedCount`·`expectedCountSource`·`parserId`)를 쓰고 `{해시}/`로 원자적 교체. 기존 `ChapterDownloadStore`가 그대로 읽는다.
+  - 검증 지점: 매 장 검증 후 `progress.json` 원자적 갱신, 재시작 시 검증 파일(존재·크기·매직바이트·URL 일치) 건너뛰고 누락·손상·목록 변경분만 다운로드. `progress.json`이 없으면 파일 이름·매직바이트로 재구성.
+  - 장 수 대조: `expected(API_COUNT/PAGE_DISPLAYED) × collected × verified` → `missingIndices`(0부터)·`MissingImagesReport`·`MissingReported` 이벤트. 부분은 `PARTIAL`, 미수집은 `FAILED`, 완료만 `COMPLETED`.
+  - 429는 `suggestedWaitMs`(`Retry-After`, 최대 300초)만큼 `WAITING_RETRY`(슬롯 해제·`waitUntilMillis`) 뒤 회차 재시도 최대 3회. `dnsSrc2→dnsSrc3` 폴백은 연결/시간 초과/5xx만 장당 1회(429·403·캡차·Cloudflare는 폴백 않음). 401/403/캡차/Cloudflare는 `NEEDS_BROWSER` + `BrowserChallenge`.
+  - 시작 전 저장 공간 체크(`expectedImages × 1.5MB + max(20MB, 10%)`), 부족 시 `PAUSED` + `StorageBlocked` + 큐 일시정지, `resume()`으로 재개.
+  - `queue_v1.json` 원자적 영속(임시 파일 → rename), 깨진 JSON은 `queue_v1.json.broken-*`로 백업 후 빈 큐 + `restoreWarning`. 중단(`EXTRACTING`/`DOWNLOADING`/`WAITING_RETRY`)은 `QUEUED`로 되살려 이어받는다. 중복 회차는 `EnqueueSkipped`(`DUPLICATE_IN_QUEUE`/`ALREADY_COMPLETED`)로 건너뛴다.
+  - 도메인 변경: 항목의 `originAtEnqueue`와 현재 파서 origin이 다르면 `DomainChanged`(`DomainChangeNotice`)를 내고 새 origin으로 주소를 다시 해석해 추출부터 한다(완료 폴더는 그대로).
+- `localapi/ApiSettings.java` — 기존 시그니처 유지, `cookOrigin()` 공개 + `kmanaOrigin()`·`marumaruOrigin()`·`originRevision()`(AtomicLong, `init`·`saveTargetOrigin`·`importAddresses`에서 origin 변경 시 +1)만 추가.
+- `core/ComicExtractor.kt` — `siteParsers: SiteParserRegistry = SiteParserRegistry.default()` 생성자 인자 추가. P1 파서가 맞으면 `extractImageUrls`를 부르고 `ParseOutcome.Failure`를 `ComicExtractException(message, viewerError)`로 옮긴다(PageFetcher가 이미 `RetryPolicy.viewer()`로 재시도하므로 바깥 루프의 이중 재시도 없음). 기존 경로·메시지·테스트 불변.
+- 테스트(신규 6파일 81건): `ConfigJsTest`(13), `CookKmanaParserTest`(21), `MarumaruParserTest`(15), `ApiSettingsBindingTest`(5), `WebViewCollectorContractTest`(4), `DigDownloadQueueTest`(23). `core/LocalHttpServer.kt`에는 경로별 이미지/페이지 상태·503 횟수·Content-Type 설정만 추가(기본 동작 불변).
+
+## Files
+
+- 신규: `core/parser/{SiteParser,SiteOrigins,PageFetcher,ConfigJs,FamilyParserSupport,CookManaSiteParser,KmanaSiteParser,MarumaruDomParser,MarumaruSpaParser,EphemeralWebViewDomCollector,SiteParserRegistry}.kt`, `core/dig/{DigQueueModels,DigQueueJson,DigDownloadQueue}.kt`
+- 신규 테스트: `app/src/test/.../core/parser/{ParserTestSupport,ConfigJsTest,CookKmanaParserTest,MarumaruParserTest,ApiSettingsBindingTest,WebViewCollectorContractTest}.kt`, `app/src/test/.../core/dig/DigDownloadQueueTest.kt`
+- 수정: `localapi/ApiSettings.java`, `core/ComicExtractor.kt`, `app/src/test/.../core/LocalHttpServer.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `ui/`, `AI/specs/P1_IMAGE_DIGGING_PARSER.md`, `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `ui/`·`AI/specs/P1_IMAGE_DIGGING_PARSER.md` 수정 금지, `UiStrings` 항목 추가 금지
+- `build.gradle.kts`·워크플로·매니페스트·서명·`applicationId` 수정 금지, 새 권한·라이브러리 없음
+- 실측되지 않은 API 경로·DOM 셀렉터·필드 이름 하드코딩 금지 — kmana API 경로, 마루마루 API 경로, 작품 목록 셀렉터는 확인 전이라 쓰지 않는다(`UNSUPPORTED_SITE`)
+- 캡차·Cloudflare 자동 우회 금지, Firecrawl 경로 변경 금지
+- `BackupEngine` v1 허용 목록·스키마 변경 금지(큐·부분 다운로드는 백업하지 않는다)
+- 자동 병합 금지(PR 단계 APK 없음 — `main` 병합 뒤 최종 APK 1회)
+
+## Acceptance Criteria
+
+- [x] `SiteParser` 3함수·3사 파서 분리, 호출 시점 `ApiSettings` origin·`config.js` CDN 추적(하드코딩 0건 — 도메인 변경 테스트 통과)
+- [x] 쿡마나 `data.urls` 분해·`folder3` 슬래시 정리·`dnsSrc2`+`dnsSrc3` 폴백, `detail-paging` 회차 목록
+- [x] kmana 실측 HTML `dealSrc(url, folder, folder2)` 인자 대응(`folder2`/`folder`/기본)·`dnsSrc2→dnsSrc3` 폴백·prev/next·작품 페이지 링크 회차 목록
+- [x] 마루마루 정적 HTML → API/JSON(스크립트가 부른 경로가 보일 때) → WebView DOM 폴백, 경로 접두사 전달·차단 감지, 8장+스크롤 계약(수집기 인터페이스·core 참고 구현)
+- [x] WebView 정리 계약(`stopLoading`·`removeView`·`removeJavascriptInterface`·`destroy`, Activity/WebView 필드 없음) 컴파일 클래스 테스트로 고정
+- [x] 차단/캡차 → `ViewerError.suggestsBrowser`, 429 `suggestedWaitMs`·최대 5분, 403/404 즉시 실패(재시도 없음), `PageFetcher` 3회 재시도(300→800ms)
+- [x] 큐: 회차 동시성 2(1~3)·이미지 동시성 3(2~3) 상한, 중복 스킵, `queue_v1.json` 영속·재시작 복원, `pause`/`resume`/`cancel`/`retry`/`remove`
+- [x] 부분 실패 복구: `.partial/progress.json` 검증 지점, 재시작 시 정상 파일 재다운로드 0·누락/손상/목록 변경분만 재다운로드, `progress.json` 없으면 파일·매직바이트로 재구성, `reportImageDecodeFailure`로 손상 장 1장만 재다운로드
+- [x] 부분 회차는 `PARTIAL`이고 최종 폴더·`ChapterDownloadStore.isDownloaded`·`downloadedList`에 넣지 않는다. 완료 시 형식 3 `meta.json`을 쓰고 기존 `ChapterDownloadStore.loadDownloadedChapter`가 그대로 읽는다
+- [x] 장 수 대조: `expected×collected×verified` → `missingIndices`(0부터)·`missingPageNumbers`·`MissingImagesReport`·`MissingReported` 이벤트, `retryMissing`으로 빠진 장만 재시도
+- [x] 429는 엔진·큐 모두 `Retry-After`(최대 300초)를 지키고 회차 재시도 최대 3회 후 `FAILED`/`PARTIAL` + `error.retryable=true`, 폴백 거부
+- [x] `dnsSrc2→dnsSrc3` 폴백 장당 1회(5xx/연결/시간 초과만), 403 차단·429는 폴백 없음
+- [x] 저장 공간 부족 시 시작 전 `PAUSED` + `StorageBlocked` + 큐 일시정지, 공간 확보 후 `resume()` 완료
+- [x] 도메인 변경 시 `DomainChangeNotice`/`DomainChanged` 이벤트 발행 + 새 origin에서 추출·완료
+- [x] `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **834건 통과(실패 0, 오류 0, 84 스위트)** · `assembleDebug` 성공(13,010,471 bytes debug APK)
+- [ ] PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·검수·`main` 병합
+- [ ] 실기기: 쿡마나/kmana/마루마루 실제 회차 열기·WebView 폴백·큐 부분 완료 화면 확인(에뮬레이터 없음 — 까바 `ui/dig/` 연결 후)
+
+## Test Result
+
+- 로컬: `GRADLE_USER_HOME=/workspace/tools/gradle-home ANDROID_USER_HOME=/workspace/.android JAVA_HOME=/workspace/tools/jdk PATH=/workspace/tools/jdk/bin:$PATH /workspace/tools/gradle-8.9/bin/gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **834 tests, 0 failed, 0 errors (84 suites)** — 기존 753 + 신규 81
+- 신규 테스트: `ConfigJsTest` 13 · `CookKmanaParserTest` 21 · `MarumaruParserTest` 15 · `ApiSettingsBindingTest` 5 · `WebViewCollectorContractTest` 4 · `DigDownloadQueueTest` 23
+- `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,010,471 bytes
+- 실측 픽스처: `kmana10.net/js/config.js`·`detail/1/252` HTML, `cookmana.com/api/detail/1836471` JSON·`config.js`(2026-12-21 확인). 마루마루는 실측 API 경로가 없어 픽스처 HTML/JSON으로 계약만 고정했다.
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** 파서·큐·모델은 순수 Kotlin(문자열·불변 데이터·OkHttp)이다. `EphemeralWebViewDomCollector`는 `applicationContext`만 필드에 둔다(Activity 참조 0건 — 컴파일 클래스 검사). |
+| WebView 정리 | `EphemeralWebViewDomCollector`는 호출 안에서만 `WebView`를 만들고 `finally`에서 `stopLoading()` → 부모 `removeView` → `removeJavascriptInterface` → `destroy()`. WebView 필드·정적 보관 0건(컴파일 클래스 검사). 코루틴 취소 시 `Cancelled` 반환 후 `finally` 실행. |
+| 코루틴·스코프 | 파서는 `suspend` 함수만 제공하고 상태 없는 `SiteConfigCache`·`SiteParserRegistry` 싱글턴만 공유한다. 큐는 생성자로 받은 `scope`(기본 `SupervisorJob()+Dispatchers.IO`)만 쓰며, `close()`가 작업·스코프를 정리한다. 전역 `GlobalScope`·새 스레드 없음. |
+| 스트림·파일 | `PageFetcher`는 `response.use {}`로 닫고 2MiB 상한. 큐의 이미지는 `DownloadEngine`이 파일로 스트리밍하고 `.tmp` → rename, 실패·취소 시 `.tmp` 삭제. `progress.json`·`queue_v1.json`·`meta.json`은 임시 파일에 쓰고 rename한다. |
+| Bitmap | 이미지 Bitmap을 직접 만들지 않는다(큐는 파일만, WebView 수집은 DOM 문자열만). |
+| 정적 상태 | `SiteParserRegistry.DEFAULT`(lazy, Context·WebView 없음)와 파서 상수뿐. 가변 정적 상태·리스너 없음. `ApiSettings.ORIGIN_REVISION`은 `AtomicLong` 하나. |
+| 상태 정리 | 큐 항목은 `remove`/`close`로 정리되고, `waitJobs`·`active`는 종료·취소 시 `remove`한다. 스냅샷은 불변 리스트를 새로 발행한다. |
+| 결론 | **새 누수 요인 0건** |
+
+## P1 core 공개 API (까바 `ui/dig/` 연결용 — 스펙 §4.2 계약)
+
+```kotlin
+// core/parser — 3사 통합 파서(스펙 §1.1)
+interface SiteParser {
+    val id: String; val displayName: String; val siteTargetKey: String
+    fun canHandle(url: String): Boolean
+    suspend fun listWorks(listUrl: String, ctx: ParserContext): ParseOutcome<WorkList>
+    suspend fun listEpisodes(workUrl: String, ctx: ParserContext): ParseOutcome<EpisodeList>
+    suspend fun extractImageUrls(episodeUrl: String, ctx: ParserContext): ParseOutcome<ExtractedEpisode>
+}
+data class ParserContext(val fetcher: PageFetcher, val dom: DynamicDomCollector? = null, val origin: String, val configCache: SiteConfigCache = SiteConfigCache())
+sealed interface ParseOutcome<out T> { data class Success<T>(val value: T, val stage: ExtractionStage); data class Failure(val error: ViewerError) }
+enum class ExtractionStage { STATIC_HTML, API_JSON, DYNAMIC_WEBVIEW }
+enum class CountSource { API_COUNT, PAGE_DISPLAYED, UNKNOWN }
+data class DigImage(val index: Int, val url: String, val cdnHost: String? = null, val referer: String? = null, val fallbackUrl: String? = null, val fallbackCdnHost: String? = null)
+data class ExtractedEpisode(val pageUrl: String, val title: String?, val workId: String?, val episodeId: String?, val images: List<DigImage>, val expectedCount: Int?, val expectedCountSource: CountSource, val prevUrl: String? = null, val nextUrl: String? = null, val cdnHosts: List<String> = emptyList(), val seriesTitle: String? = null, val seriesKey: String? = null)
+interface DynamicDomCollector { suspend fun collect(request: DynamicCollectRequest): DynamicCollectResult }
+class SiteParserRegistry { val parsers: List<SiteParser>; fun parserFor(url: String): SiteParser?; fun parserById(id: String): SiteParser?; suspend fun extractImageUrls(url: String): ParseOutcome<ExtractedEpisode>; suspend fun listEpisodes(url: String): ParseOutcome<EpisodeList>; suspend fun listWorks(url: String): ParseOutcome<WorkList>; companion object { fun default(): SiteParserRegistry; fun defaultParsers(origins: SiteOriginSource = ApiSettingsOrigins): List<SiteParser>; fun create(origins: SiteOriginSource, fetcher: PageFetcher, dom: DynamicDomCollector? = null, configCache: SiteConfigCache = SiteConfigCache()): SiteParserRegistry } }
+class EphemeralWebViewDomCollector(context: Context) : DynamicDomCollector   // core 참고 구현(그대로 쓰거나 ui/dig에서 교체)
+
+// core/dig — 영속 다운로드 큐(스펙 §4.2)
+class DigDownloadQueue(
+    context: Context, parsers: SiteParserRegistry = SiteParserRegistry.default(),
+    engine: DownloadEngine = DownloadEngine(retryPolicy = RetryPolicy.download()), scope: CoroutineScope = ...
+)   // 또는 (chaptersDir, stateDir, parsers, engine, scope, chapterConcurrency=2, imageConcurrency=3, spaceChecker, ...)
+{
+    val snapshot: StateFlow<DigQueueSnapshot>; val events: SharedFlow<DigQueueEvent>
+    fun enqueue(requests: List<DigEnqueueRequest>): EnqueueResult
+    fun pause(); fun resume(); fun cancel(url: String); fun retry(url: String): Boolean
+    fun retryMissing(url: String): Boolean; fun remove(url: String): Boolean
+    fun reportImageDecodeFailure(url: String, index: Int): Boolean   // index 0부터
+    fun setChapterConcurrency(value: Int); fun item(urlOrId: String): DigQueueItem?
+    suspend fun awaitIdle(timeoutMillis: Long = 30_000L): Boolean; fun close()
+}
+data class DigEnqueueRequest(val url: String, val title: String? = null, val seriesTitle: String? = null, val parserId: String? = null, val images: List<DigImage>? = null, val expectedCount: Int? = null, val expectedCountSource: CountSource = CountSource.UNKNOWN, val prevUrl: String? = null, val nextUrl: String? = null, val workId: String? = null, val episodeId: String? = null, val chapter: ComicChapter? = null)
+// DigItemState(QUEUED·EXTRACTING·DOWNLOADING·WAITING_RETRY·PARTIAL·COMPLETED·FAILED·NEEDS_BROWSER·PAUSED·CANCELLED)
+// DigQueueItem(스펙 필드 + missingPageNumbers · expectedCountSource · originAtEnqueue · storageShortfall)
+// DigQueueEvent: DomainChanged / StorageBlocked / MissingReported / BrowserRequired / ItemFinished / RestoreWarning
+```
+
+- `DigQueueItem.missingIndices`는 **0부터**(`DigImage.index`와 같은 셈)이고, 화면에 “누락 장: 3, 7, 12”로 보여 줄 **1부터의 페이지 번호**는 `missingPageNumbers`를 쓰면 된다.
+- `DigDownloadQueue(context)` 기본 생성자는 `filesDir/downloaded_chapters`·`filesDir/download_queue`와 `StorageSpaceChecker.android()`(StatFs)를 쓴다. 완료 폴더는 기존 `ChapterDownloadStore` 해시 폴더와 같아 `loadDownloadedChapter(url)`·`isDownloaded(url)`이 그대로 동작한다.
+- `ui/dig/`에서는 `DownloadCenter`에 `val digQueue: DigDownloadQueue`·`val siteParsers: SiteParserRegistry`를 노출하고, `queue.snapshot`/`queue.events`를 구독하면 된다. 도메인 변경은 `ApiSettings`(`originRevision()`·변경된 origin)를 큐가 `DomainChanged`로 발행한다.
+- `ComicExtractor`는 P1 파서가 맞으면 `extractImageUrls`를 먼저 쓴다(기존 호출·화면 변화 없음). `ApiSettings.cookOrigin()`·`kmanaOrigin()`·`marumaruOrigin()`·`originRevision()`은 읽기 전용 공개 헬퍼로 추가됐다.
+
+## Final Result
+
+- **PR**: (작성 예정) `feat/p1-core-parsers` → `main`
+- **브랜치**: `feat/p1-core-parsers` (기준 `main` `ffd945d`)
+- **로컬 검증**: `testDebugUnitTest` 834/834 통과(실패 0, 84 스위트, 신규 81건) · `assembleDebug` 성공(13,010,471 bytes)
+- **남은 것**: PR CI·검수·`main` 병합 · 실기기 확인(까바 `ui/dig/` 연결 후)
+
+---
+
 ## Task (2026-12-21) — P1 3사 통합 파서·영속 큐 확정 스펙 최신화 (`docs/p1-3site-parser-spec`)
 
 - 기준: `main` `a7d333ac`(PR #28 병합 = P0-0~P0-3 완결본) → 브랜치 `docs/p1-3site-parser-spec` (**자동 병합 금지**)

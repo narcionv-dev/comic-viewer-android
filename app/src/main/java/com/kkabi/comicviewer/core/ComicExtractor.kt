@@ -5,6 +5,10 @@ import com.kkabi.comicviewer.core.error.ClassifiedError
 import com.kkabi.comicviewer.core.error.ErrorClassifier
 import com.kkabi.comicviewer.core.error.RetryPolicy
 import com.kkabi.comicviewer.core.error.ViewerError
+import com.kkabi.comicviewer.core.error.ViewerErrorCategory
+import com.kkabi.comicviewer.core.parser.ParseOutcome
+import com.kkabi.comicviewer.core.parser.SiteParserRegistry
+import com.kkabi.comicviewer.core.parser.extractImageUrlsBlocking
 import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
 import com.kkabi.comicviewer.localapi.ApiSettings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -52,7 +56,9 @@ class ComicExtractor(
     /** 브라우저가 이미 통과한 세션(없으면 익명 요청). */
     private val cookieBridge: CookieBridge = CookieBridge.None,
     /** P0-2 재시도 정책(기본: 최대 3번 시도, 300ms→800ms). */
-    private val retryPolicy: RetryPolicy = RetryPolicy.viewer()
+    private val retryPolicy: RetryPolicy = RetryPolicy.viewer(),
+    /** P1 3사 통합 파서(쿡마나·kmana·마루마루). 맞는 파서가 있으면 그쪽이 먼저 맡는다. */
+    private val siteParsers: SiteParserRegistry = SiteParserRegistry.default()
 ) {
 
     /**
@@ -64,6 +70,8 @@ class ComicExtractor(
      */
     fun extract(rawUrl: String): ComicChapter {
         val url = normalizeUrl(rawUrl)
+        // P1 3사 파서가 맡는 주소는 파서의 PageFetcher가 RetryPolicy.viewer()로 이미 재시도한다(이중 재시도 금지).
+        if (siteParsers.parserFor(url) != null) return extractWithParser(url)
         var attempt = 0
         while (true) {
             try {
@@ -84,6 +92,43 @@ class ComicExtractor(
                 }
             }
         }
+    }
+
+    /** P1 3사 파서로 회차를 연다. 실패 분류를 [ComicExtractException.viewerError]에 그대로 싣는다. */
+    private fun extractWithParser(url: String): ComicChapter {
+        return when (val outcome = siteParsers.extractImageUrlsBlocking(url)) {
+            is ParseOutcome.Failure -> throw ComicExtractException(parserErrorMessage(outcome.error), outcome.error)
+            is ParseOutcome.Success -> {
+                val value = outcome.value
+                if (value.images.isEmpty()) {
+                    throw ComicExtractException(
+                        "이 페이지에서 불러올 수 있는 이미지를 찾지 못했어요.",
+                        ErrorClassifier.parseOrEmpty(url = value.pageUrl, causeCode = "NO_IMAGES")
+                    )
+                }
+                ComicChapter(
+                    title = value.title?.takeIf { it.isNotBlank() } ?: "만화 보기",
+                    url = value.pageUrl,
+                    prevUrl = value.prevUrl,
+                    nextUrl = value.nextUrl,
+                    images = value.images.map { ComicImage(it.url, it.referer ?: value.pageUrl) },
+                    seriesTitle = value.seriesTitle,
+                    seriesKey = value.seriesKey
+                )
+            }
+        }
+    }
+
+    private fun parserErrorMessage(error: ViewerError): String = when (error.category) {
+        ViewerErrorCategory.CONNECTION_FAILED -> "사이트에 연결하지 못했어요."
+        ViewerErrorCategory.TIMEOUT -> "페이지 응답이 너무 늦어요."
+        ViewerErrorCategory.RATE_LIMITED_OR_BLOCKED -> "사이트가 요청을 제한했거나 차단했어요."
+        ViewerErrorCategory.AUTH_OR_CAPTCHA -> "로그인 또는 사람 확인이 필요해요."
+        ViewerErrorCategory.UNSUPPORTED_SITE -> "지원하지 않는 사이트예요."
+        ViewerErrorCategory.SERVER_ERROR -> "사이트 서버가 잠시 응답하지 못해요 (HTTP ${error.httpStatus ?: 500})."
+        ViewerErrorCategory.PARSE_OR_EMPTY -> "이 페이지에서 불러올 수 있는 이미지를 찾지 못했어요."
+        ViewerErrorCategory.NOT_FOUND -> "페이지를 찾지 못했어요 (HTTP ${error.httpStatus ?: 404})."
+        ViewerErrorCategory.UNKNOWN -> "페이지를 열지 못했어요."
     }
 
     /** [extract]의 한 번의 시도. 실패는 분류([ViewerError])를 붙인 [ComicExtractException]으로 알린다. */
