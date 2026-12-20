@@ -101,6 +101,14 @@ internal class LocalHttpServer {
     @Volatile
     var pageHtml: String = DEFAULT_PAGE
 
+    /** 페이지 경로를 무조건 이 상태 코드로 응답한다(429·403 등). null이면 평소대로 응답한다. */
+    @Volatile
+    var pageStatus: Int? = null
+
+    /** [pageStatus] 응답에 붙는 `Retry-After` 헤더 값(초). */
+    @Volatile
+    var pageRetryAfterSeconds: Int? = null
+
     /** 경로별 HTML. 여기에 있는 경로는 [pageHtml] 대신 이 값을 돌려준다(화마다 다른 페이지를 만들 때). */
     val pageHtmlByPath: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
 
@@ -194,6 +202,13 @@ internal class LocalHttpServer {
                         }
                     }
                     path == "/missing" -> respond(output, 404, "not found".toByteArray(), "text/plain")
+                    pageStatus != null -> respond(
+                        output,
+                        pageStatus!!,
+                        pageHtml.toByteArray(),
+                        "text/html; charset=utf-8",
+                        retryAfterHeader(pageRetryAfterSeconds)
+                    )
                     consume(pageFailures) -> respond(output, 503, "busy".toByteArray(), "text/plain")
                     else -> {
                         if (pageDelayMs > 0L) Thread.sleep(pageDelayMs)
@@ -208,8 +223,10 @@ internal class LocalHttpServer {
         }
     }
 
-    private fun retryAfterHeader(): Map<String, String> =
-        retryAfterSeconds?.let { mapOf("Retry-After" to it.toString()) } ?: emptyMap()
+    private fun retryAfterHeader(): Map<String, String> = retryAfterHeader(retryAfterSeconds)
+
+    private fun retryAfterHeader(seconds: Int?): Map<String, String> =
+        seconds?.let { mapOf("Retry-After" to it.toString()) } ?: emptyMap()
 
     private fun respond(
         output: OutputStream,

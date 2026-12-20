@@ -7,6 +7,8 @@ import com.kkabi.comicviewer.core.download.DownloadFailureReason
 import com.kkabi.comicviewer.core.download.DownloadMessages
 import com.kkabi.comicviewer.core.download.DownloadRequest
 import com.kkabi.comicviewer.core.download.DownloadResult
+import com.kkabi.comicviewer.core.error.ErrorClassifier
+import com.kkabi.comicviewer.core.error.ViewerError
 import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -71,7 +73,9 @@ data class DownloadIssue(
     /** HTTP 상태(없으면 null). */
     val statusCode: Int? = null,
     /** 브라우저 흐름이 필요할 때만 채워진다. */
-    val browser: BrowserChallenge? = null
+    val browser: BrowserChallenge? = null,
+    /** P0-2 분류(원인·재시도 가능 여부·권장 대기·가려진 요약). */
+    val viewerError: ViewerError? = null
 ) {
     /** 브라우저로 열어야 받을 수 있는 상태인지. */
     val needsBrowser: Boolean get() = browser != null
@@ -575,7 +579,8 @@ class ChapterDownloadStore(
                     is DownloadResult.RetryableError -> result.statusCode
                     else -> null
                 },
-                browser = browser
+                browser = browser,
+                viewerError = ErrorClassifier.fromDownloadResult(result, chapterUrl)
             )
             _issues.value = _issues.value + (url to issue)
         }

@@ -1,5 +1,7 @@
 package com.kkabi.comicviewer.core
 
+import com.kkabi.comicviewer.core.error.ErrorClassifier
+import com.kkabi.comicviewer.core.error.RetryPolicy
 import com.kkabi.comicviewer.localapi.ApiSettings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -49,10 +51,11 @@ data class SiteHttpRequest(
     val headers: Map<String, String> = emptyMap()
 )
 
-/** 사이트 API 응답. [body]는 UTF-8로 읽은 본문이다. */
+/** 사이트 API 응답. [body]는 UTF-8로 읽은 본문, [headers]는 응답 헤더(이름 대소문자 보존, 없으면 빈 맵). */
 data class SiteHttpResponse(
     val code: Int,
-    val body: String
+    val body: String,
+    val headers: Map<String, String> = emptyMap()
 )
 
 /**
@@ -72,7 +75,9 @@ class OkHttpSiteHttp(private val client: OkHttpClient) : SiteHttp {
         for ((name, value) in request.headers) builder.header(name, value)
         client.newCall(builder.build()).execute().use { response ->
             val bytes = response.body?.bytes() ?: ByteArray(0)
-            return SiteHttpResponse(response.code, String(bytes, Charsets.UTF_8))
+            val headers = LinkedHashMap<String, String>()
+            for (name in response.headers.names()) headers[name] = response.header(name).orEmpty()
+            return SiteHttpResponse(response.code, String(bytes, Charsets.UTF_8), headers)
         }
     }
 }
@@ -117,7 +122,9 @@ class MarumaruNovelSource(
     private val http: SiteHttp = OkHttpSiteHttp(NovelExtractor.defaultClient()),
     private val retryDelayMillis: Long = RETRY_DELAY_MS,
     private val cacheTtlMillis: Long = CACHE_TTL_MS,
-    private val nowMillis: () -> Long = { System.currentTimeMillis() }
+    private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    /** P0-2 재시도 정책(기본: 최대 3번 시도, 300ms→800ms). */
+    private val retryPolicy: RetryPolicy = RetryPolicy.viewer()
 ) : NovelEpisodeIndexSource {
 
     private val lock = Any()
@@ -154,7 +161,16 @@ class MarumaruNovelSource(
 
         val number = episode.number ?: index.numberOf(episode.id)
         val paragraphs = fetchParagraphs(episode.embedUrl)
-        if (paragraphs.sumOf { it.length } < MIN_BODY_CHARS) throw NovelExtractException(EMPTY_BODY_MESSAGE)
+        if (paragraphs.sumOf { it.length } < MIN_BODY_CHARS) {
+            throw NovelExtractException(
+                EMPTY_BODY_MESSAGE,
+                ErrorClassifier.parseOrEmpty(
+                    url = MarumaruUrls.chapterUrl(target.workId, episode.id),
+                    causeCode = "EMPTY_BODY",
+                    retryPolicy = retryPolicy
+                )
+            )
+        }
 
         val neighbors = neighbors(target.workId, index, number)
         val title = episode.title.ifBlank {
@@ -220,11 +236,13 @@ class MarumaruNovelSource(
         var total = -1
         var page = 0
         while (page < MAX_PAGES) {
-            val response = call(
-                SiteHttpRequest("${ApiSettings.novelWorkBase()}$workId/episodes?page=$page&size=$PAGE_SIZE", apiHeaders())
-            )
+            val url = "${ApiSettings.novelWorkBase()}$workId/episodes?page=$page&size=$PAGE_SIZE"
+            val response = call(SiteHttpRequest(url, apiHeaders()))
             if (response.code !in 200..299) {
-                throw NovelExtractException("회차 목록을 열지 못했어요 (HTTP ${response.code})")
+                throw NovelExtractException(
+                    "회차 목록을 열지 못했어요 (HTTP ${response.code})",
+                    classifyResponse(response, url)
+                )
             }
             val root = parseObject(response.body, "회차 목록")
             val items = root["items"] as? List<*> ?: emptyList<Any?>()
@@ -240,7 +258,16 @@ class MarumaruNovelSource(
             if (total >= 0 && byNumber.size >= total) break
             page++
         }
-        if (byNumber.isEmpty()) throw NovelExtractException("회차 목록이 비어 있어요.")
+        if (byNumber.isEmpty()) {
+            throw NovelExtractException(
+                "회차 목록이 비어 있어요.",
+                ErrorClassifier.parseOrEmpty(
+                    url = ApiSettings.novelWorkBase(),
+                    causeCode = "EMPTY_LIST",
+                    retryPolicy = retryPolicy
+                )
+            )
+        }
 
         // 제목이 필요할 때 바로 쓸 수 있게 작품 정보도 함께 받아 둔다(실패해도 본문은 연다).
         workTitle(workId)
@@ -273,15 +300,34 @@ class MarumaruNovelSource(
     // ---------------------------------------------------------------- 회차 본문
 
     private fun fetchEpisode(episodeId: String): Episode {
-        val response = call(SiteHttpRequest("${ApiSettings.episodeBase()}$episodeId", readerHeaders()))
-        if (response.code == 401) throw NovelExtractException(UNAUTHORIZED_MESSAGE)
-        if (response.code !in 200..299) throw NovelExtractException("회차 정보를 열지 못했어요 (HTTP ${response.code})")
+        val url = "${ApiSettings.episodeBase()}$episodeId"
+        val response = call(SiteHttpRequest(url, readerHeaders()))
+        if (response.code == 401) {
+            throw NovelExtractException(UNAUTHORIZED_MESSAGE, classifyResponse(response, url))
+        }
+        if (response.code !in 200..299) {
+            throw NovelExtractException(
+                "회차 정보를 열지 못했어요 (HTTP ${response.code})",
+                classifyResponse(response, url)
+            )
+        }
         val root = parseObject(response.body, "회차 정보")
-        if (root["ok"] == false) throw NovelExtractException(EMPTY_BODY_MESSAGE)
-        val item = root["item"] as? Map<*, *> ?: throw NovelExtractException("회차 정보를 읽지 못했어요.")
+        if (root["ok"] == false) {
+            throw NovelExtractException(
+                EMPTY_BODY_MESSAGE,
+                ErrorClassifier.parseOrEmpty(url = url, causeCode = "EMPTY_BODY", retryPolicy = retryPolicy)
+            )
+        }
+        val item = root["item"] as? Map<*, *> ?: throw NovelExtractException(
+            "회차 정보를 읽지 못했어요.",
+            ErrorClassifier.parseOrEmpty(url = url, causeCode = "MISSING_ITEM", retryPolicy = retryPolicy)
+        )
         val id = (item["id"] as? Number)?.toString()?.takeIf { it.isNotBlank() } ?: episodeId
         val embedUrl = (item["embed_url"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: throw NovelExtractException("이 회차의 본문 주소가 없어요.")
+            ?: throw NovelExtractException(
+                "이 회차의 본문 주소가 없어요.",
+                ErrorClassifier.parseOrEmpty(url = url, causeCode = "MISSING_EMBED_URL", retryPolicy = retryPolicy)
+            )
         return Episode(
             id = id,
             number = (item["number"] as? Number)?.toInt(),
@@ -293,18 +339,24 @@ class MarumaruNovelSource(
     /** 본문 텍스트 파일(UTF-8 평문)을 받아 문단 목록으로 만든다. */
     private fun fetchParagraphs(embedUrl: String): List<String> {
         val response = call(SiteHttpRequest(embedUrl, textHeaders()))
-        if (response.code !in 200..299) throw NovelExtractException("본문을 받지 못했어요 (HTTP ${response.code})")
+        if (response.code !in 200..299) {
+            throw NovelExtractException(
+                "본문을 받지 못했어요 (HTTP ${response.code})",
+                classifyResponse(response, embedUrl)
+            )
+        }
         return MarumaruText.paragraphs(response.body)
     }
 
     // ---------------------------------------------------------------- 네트워크
 
     /**
-     * 한 번의 호출. 연결·읽기 오류와 [RETRYABLE_CODES]는 최대 [MAX_RETRIES]번 더 시도한다
-     * (기다리는 시간은 [retryDelayMillis], 기본 [RETRY_DELAY_MS]).
+     * 한 번의 호출. 연결·읽기 오류와 분류상 재시도 가능한 응답(429·일부 5xx)은
+     * [retryPolicy]에 따라 최대 [RetryPolicy.maxAttempts]번까지 다시 시도한다.
+     * 429는 `Retry-After` 헤더가 있으면 그 시간을 먼저 쓴다.
      */
     private fun call(request: SiteHttpRequest): SiteHttpResponse {
-        var attempt = 0
+        var retries = 0
         while (true) {
             val outcome = try {
                 Result.success(http.get(request))
@@ -313,32 +365,57 @@ class MarumaruNovelSource(
             }
             val response = outcome.getOrNull()
             if (response == null) {
-                if (attempt >= MAX_RETRIES) {
-                    val reason = outcome.exceptionOrNull()?.message
-                    throw NovelExtractException(
-                        if (reason.isNullOrBlank()) "사이트에 연결하지 못했어요." else "사이트에 연결하지 못했어요: $reason"
-                    )
+                val cause = outcome.exceptionOrNull() ?: IOException("사이트에 연결하지 못했어요.")
+                val viewerError = ErrorClassifier.classifyThrowable(cause, url = request.url, retryPolicy = retryPolicy)
+                val attemptsDone = retries + 1
+                if (retryPolicy.shouldRetry(viewerError, attemptsDone)) {
+                    retries = attemptsDone
+                    sleepBeforeRetry(retryPolicy.delayFor(viewerError, retries))
+                    continue
                 }
-                attempt++
-                sleepBeforeRetry()
-                continue
+                val reason = cause.message
+                throw NovelExtractException(
+                    if (reason.isNullOrBlank()) "사이트에 연결하지 못했어요." else "사이트에 연결하지 못했어요: $reason",
+                    viewerError
+                )
             }
-            if (response.code in RETRYABLE_CODES && attempt < MAX_RETRIES) {
-                attempt++
-                sleepBeforeRetry()
+            val viewerError = classifyResponse(response, request.url)
+            val attemptsDone = retries + 1
+            if (retryPolicy.shouldRetry(viewerError, attemptsDone)) {
+                retries = attemptsDone
+                sleepBeforeRetry(retryPolicy.delayFor(viewerError, retries))
                 continue
             }
             return response
         }
     }
 
-    private fun sleepBeforeRetry() {
+    /** 응답 하나를 P0-2로 분류한다(본문 힌트·`Retry-After`·Cloudflare 헤더 포함). */
+    private fun classifyResponse(response: SiteHttpResponse, url: String): com.kkabi.comicviewer.core.error.ViewerError {
+        val retryAfter = response.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value
+        val server = response.headers.entries.firstOrNull { it.key.equals("Server", true) }?.value
+        return ErrorClassifier.classifyHttp(
+            statusCode = response.code,
+            url = url,
+            retryAfterMillis = ErrorClassifier.parseRetryAfter(retryAfter, maxMillis = retryPolicy.maxSuggestedWaitMs),
+            bodyHint = response.body.take(ERROR_BODY_HINT_CHARS),
+            retryPolicy = retryPolicy,
+            isCloudflare = server?.contains("cloudflare", ignoreCase = true) == true
+        )
+    }
+
+    private fun sleepBeforeRetry(waitMillis: Long?) {
         if (retryDelayMillis <= 0L) return
+        val wait = waitMillis ?: retryDelayMillis
+        if (wait <= 0L) return
         try {
-            Thread.sleep(retryDelayMillis)
+            Thread.sleep(wait)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw NovelExtractException("잠시 뒤 다시 시도해 주세요.")
+            throw NovelExtractException(
+                "잠시 뒤 다시 시도해 주세요.",
+                ErrorClassifier.classifyThrowable(interrupted, retryPolicy = retryPolicy)
+            )
         }
     }
 
@@ -361,7 +438,10 @@ class MarumaruNovelSource(
     )
 
     private fun parseObject(body: String, what: String): Map<*, *> =
-        parseObjectOrNull(body) ?: throw NovelExtractException("$what 형식이 아니에요.")
+        parseObjectOrNull(body) ?: throw NovelExtractException(
+            "$what 형식이 아니에요.",
+            ErrorClassifier.parseOrEmpty(url = ApiSettings.novelWorkBase(), causeCode = "INVALID_JSON", retryPolicy = retryPolicy)
+        )
 
     private fun parseObjectOrNull(body: String): Map<*, *>? =
         runCatching { NovelJson.parse(body) }.getOrNull() as? Map<*, *>
@@ -414,14 +494,14 @@ class MarumaruNovelSource(
         /** 작품 주소만 넣었는데 그 작품에 열 수 있는 회차가 없을 때. */
         const val NO_EPISODE_MESSAGE = "이 작품에서 열 수 있는 회차를 찾지 못했어요."
 
-        /** 일시적인 실패를 다시 시도하는 횟수(처음 시도 말고 추가로). */
+        /** 일시적인 실패를 다시 시도하는 기본 최대 횟수(처음 시도 말고 추가로, [RetryPolicy.viewer]와 같은 값). */
         private const val MAX_RETRIES = 2
 
-        /** 다시 시도하기 전에 쉬는 시간(기존 [NovelExtractor]와 같다). */
-        private const val RETRY_DELAY_MS = 300L
+        /** 응답 본문에서 캡차·로그인·차단 힌트를 볼 최대 글자 수. */
+        private const val ERROR_BODY_HINT_CHARS = 16 * 1024
 
-        /** 잠시 뒤 다시 부르면 성공할 수 있는 서버 오류. */
-        private val RETRYABLE_CODES = setOf(502, 503, 504)
+        /** 다시 시도하기 전에 쉬는 시간(기본값. [RetryPolicy]의 백오프를 쓴다). */
+        private const val RETRY_DELAY_MS = 300L
 
         /** 목록 요청의 `size`. 서버 상한이 100이라 100건씩 온다(값을 크게 보내도 잘린다). */
         private const val PAGE_SIZE = 300
@@ -469,16 +549,32 @@ internal object MarumaruUrls {
      */
     fun parse(raw: String): MarumaruTarget {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) throw NovelExtractException("인터넷 주소를 입력해 주세요.")
+        if (trimmed.isEmpty()) {
+            throw NovelExtractException(
+                "인터넷 주소를 입력해 주세요.",
+                ErrorClassifier.unsupportedSite(causeCode = "EMPTY_URL")
+            )
+        }
         val withScheme =
             if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
             else "https://$trimmed"
         val parsed = withScheme.toHttpUrlOrNull()
-            ?: throw NovelExtractException("인터넷 주소를 확인해 주세요: $raw")
-        if (!isMarumaruHost(parsed.host)) throw NovelExtractException(NOT_MARUMARU_MESSAGE)
+            ?: throw NovelExtractException(
+                "인터넷 주소를 확인해 주세요: $raw",
+                ErrorClassifier.unsupportedSite(url = trimmed, causeCode = "INVALID_URL")
+            )
+        if (!isMarumaruHost(parsed.host)) {
+            throw NovelExtractException(
+                NOT_MARUMARU_MESSAGE,
+                ErrorClassifier.unsupportedSite(url = parsed.toString(), causeCode = "UNSUPPORTED_HOST")
+            )
+        }
         val segments = parsed.pathSegments.filter { it.isNotEmpty() }
         if (segments.size < 2 || !segments[0].equals("novel", true) || !NUMBERS.matches(segments[1])) {
-            throw NovelExtractException(ApiSettings.novelLinkHint())
+            throw NovelExtractException(
+                ApiSettings.novelLinkHint(),
+                ErrorClassifier.unsupportedSite(url = parsed.toString(), causeCode = "UNSUPPORTED_URL")
+            )
         }
         return MarumaruTarget(
             workId = segments[1],
