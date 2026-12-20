@@ -3,6 +3,8 @@ package com.kkabi.comicviewer.download
 import com.kkabi.comicviewer.core.ChapterBatchDownloader
 import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.NovelBatchDownloader
+import com.kkabi.comicviewer.core.dig.DigItemState
+import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 
 /**
  * 지금 도는 저장 작업을 **알림 하나로** 요약한 값.
@@ -34,7 +36,10 @@ data class DownloadSnapshot(
         NOVEL_BATCH,
 
         /** 화 하나(또는 몇 개)를 따로 저장. */
-        CHAPTER
+        CHAPTER,
+
+        /** P1 영속 다운로드 큐(회차 여러 개를 동시 2~3으로 받는다). */
+        DIG_QUEUE
     }
 
     /** 알림을 띄워야 하는지(도는 작업이 있는지). */
@@ -56,15 +61,64 @@ object DownloadSnapshots {
      * @param comicProgress 만화 묶음 저장 진행(없으면 null)
      * @param novelProgress 소설 묶음 저장 진행(없으면 null)
      * @param chapterStates 화 주소별 저장 상태([com.kkabi.comicviewer.core.ChapterDownloadStore.states])
+     * @param digSnapshot P1 영속 다운로드 큐 스냅샷(없으면 무시)
      */
     fun of(
         comicProgress: ChapterBatchDownloader.BatchProgress?,
         novelProgress: NovelBatchDownloader.BatchProgress?,
-        chapterStates: Map<String, DownloadState>
+        chapterStates: Map<String, DownloadState>,
+        digSnapshot: DigQueueSnapshot? = null
     ): DownloadSnapshot = when {
         comicProgress?.running == true -> comicBatch(comicProgress)
         novelProgress?.running == true -> novelBatch(novelProgress)
+        digSnapshot != null && digActive(digSnapshot) -> digQueue(digSnapshot)
         else -> chapters(chapterStates)
+    }
+
+    /** P1 큐에 지금 돌거나 대기 중인 항목이 있는지(일시정지 상태의 대기 항목만 있으면 false). */
+    fun digActive(snapshot: DigQueueSnapshot): Boolean =
+        snapshot.running || snapshot.items.any { it.state in DIG_ACTIVE_STATES }
+
+    private val DIG_ACTIVE_STATES = setOf(
+        DigItemState.EXTRACTING,
+        DigItemState.DOWNLOADING,
+        DigItemState.WAITING_RETRY
+    )
+
+    /** P1 영속 다운로드 큐를 알림 값으로 요약한다. */
+    fun digQueue(snapshot: DigQueueSnapshot): DownloadSnapshot {
+        val countable = snapshot.items.filter { it.state != DigItemState.CANCELLED }
+        val total = countable.size
+        val done = countable.count { it.state == DigItemState.COMPLETED }
+        val current = countable.firstOrNull { it.state in DIG_ACTIVE_STATES || it.state == DigItemState.QUEUED }
+        val parts = ArrayList<String>(4)
+        parts.add("$done/${total}화")
+        val currentTitle = current?.title?.trim().orEmpty()
+        if (currentTitle.isNotEmpty()) parts.add("지금 '$currentTitle'")
+        if (current != null) {
+            val expected = current.expectedImages?.takeIf { it > 0 }
+            parts.add(
+                if (expected != null) {
+                    "${current.verifiedImages.coerceAtLeast(0)}/${expected}장"
+                } else {
+                    "${current.collectedImages.coerceAtLeast(0)}장 수집됨"
+                }
+            )
+        }
+        val currentFraction = current?.let { item ->
+            if (item.expectedImages != null && item.expectedImages > 0) {
+                (item.percent ?: 0).coerceIn(0, 100)
+            } else 0
+        } ?: 0
+        val percent = if (total > 0) {
+            ((done.toLong() * 100L + currentFraction.toLong()) / total.toLong()).toInt().percentInRange()
+        } else 0
+        return DownloadSnapshot(
+            kind = DownloadSnapshot.Kind.DIG_QUEUE,
+            title = "저장 큐",
+            detail = parts.joinToString(" · "),
+            percent = percent
+        )
     }
 
     /** 만화 묶음 저장을 알림 값으로. */

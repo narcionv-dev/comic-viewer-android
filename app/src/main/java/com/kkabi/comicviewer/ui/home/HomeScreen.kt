@@ -72,6 +72,7 @@ import com.kkabi.comicviewer.core.FavoritesStore
 import com.kkabi.comicviewer.core.ReaderPositionStore
 import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.SeriesFolders
+import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.localapi.CookTap
 import com.kkabi.comicviewer.ui.ReaderViewModel
@@ -91,7 +92,12 @@ import com.kkabi.comicviewer.ui.components.UrlOpenCard
 import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.displayText
+import com.kkabi.comicviewer.ui.dig.DigNoticeCard
+import com.kkabi.comicviewer.ui.dig.DigQueueActions
+import com.kkabi.comicviewer.ui.dig.DigQueueBadge
+import com.kkabi.comicviewer.ui.dig.DigQueueSheet
 import com.kkabi.comicviewer.ui.error.ErrorUi
+import com.kkabi.comicviewer.ui.i18n.DigUiStrings
 import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.ShareStrings
@@ -143,6 +149,7 @@ fun HomeScreen(
     var sectionName by rememberSaveable { mutableStateOf(HomeSection.COMIC.name) }
     val section = HomeSection.entries.firstOrNull { it.name == sectionName } ?: HomeSection.COMIC
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var digSheetOpen by rememberSaveable { mutableStateOf(false) }
     var pendingOpen by remember { mutableStateOf(false) }
     // 브라우저 탭의 "뷰어로 열기"로 연 경우에만 실패 문구를 브라우저 안에 보여 준다.
     var pendingFromBrowser by remember { mutableStateOf(false) }
@@ -154,6 +161,8 @@ fun HomeScreen(
 
     // 오프라인으로 저장한 화 목록(코어 저장소의 StateFlow).
     val downloads by vm.downloadedChapters.collectAsState()
+    // P1 영속 다운로드 큐 스냅샷(DownloadCenter.digQueue). 배지·시트가 구독한다.
+    val digSnapshot by vm.digSnapshot.collectAsState()
 
     // 공유(Quick Share)로 내보내는 동안 창을 띄운다. 파일 만들기가 끝나면 결과에 따라
     // 시스템 공유 시트를 열거나(Ready) 스낵바로 이유를 보여 준다(Empty·Failed).
@@ -235,6 +244,26 @@ fun HomeScreen(
         browserOpen = true
     }
 
+    // P1 저장 큐 동작 — DownloadCenter.digQueue의 공개 API를 ViewModel을 통해 그대로 부른다.
+    val digActions = DigQueueActions(
+        onPause = vm::pauseDigQueue,
+        onResume = { vm.resumeDigQueue() },
+        onSetConcurrency = vm::setDigChapterConcurrency,
+        onCancel = vm::cancelDigItem,
+        onRetry = { url -> vm.retryDigItem(url) },
+        onRetryMissing = { url -> vm.retryMissingDigItem(url) },
+        onRemove = vm::removeDigItem,
+        onOpenBrowser = { chapterUrl, browserUrl ->
+            digSheetOpen = false
+            vm.requestBrowserForDigQueue(chapterUrl, browserUrl)
+            openBrowserWindow(browserUrl)
+        },
+        onCopyDiagnostics = { text ->
+            clipboard.setText(AnnotatedString(text))
+            notify(ErrorUiStrings.copied)
+        }
+    )
+
     // 뷰어에서 저장이 브라우저 확인에 막혀 「브라우저로 열기」를 누르면, 그 주소가 뷰모델에 담겨
     // 홈으로 돌아온다. 만화 구역으로 옮겨 큰 브라우저 창으로 그 주소를 연다(사용자가 직접 통과하게).
     LaunchedEffect(vm.browserRequest) {
@@ -292,7 +321,12 @@ fun HomeScreen(
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(Modifier.height(10.dp))
-            HomeHeader(strings = strings, onOpenSettings = { settingsOpen = true })
+            HomeHeader(
+                strings = strings,
+                digSnapshot = digSnapshot,
+                onOpenDigQueue = { digSheetOpen = true },
+                onOpenSettings = { settingsOpen = true }
+            )
 
             Spacer(Modifier.height(12.dp))
             // 만화 / 소설 — 이 홈의 가장 큰 갈림길. 브라우저는 두 구역에 함께 있다.
@@ -306,6 +340,28 @@ fun HomeScreen(
             )
 
             Spacer(Modifier.height(12.dp))
+
+            // P1 저장 큐 안내(도메인 변경·저장 공간 부족·누락·브라우저 필요·복원 경고).
+            // 설정 시트를 닫은 뒤에도 보이도록 홈 구역 위에 둔다.
+            vm.digNotice?.let { notice ->
+                Spacer(Modifier.height(10.dp))
+                DigNoticeCard(
+                    notice = notice,
+                    onDismiss = vm::dismissDigNotice,
+                    onContinueDomain = { vm.resumeDigQueue() },
+                    onResumeStorage = { vm.resumeDigQueue() },
+                    onRetryItem = { url -> vm.retryDigItem(url) },
+                    onOpenBrowser = { chapterUrl, browserUrl ->
+                        vm.requestBrowserForDigQueue(chapterUrl, browserUrl)
+                        openBrowserWindow(browserUrl)
+                    },
+                    onCopyDiagnostics = { text ->
+                        clipboard.setText(AnnotatedString(text))
+                        notify(ErrorUiStrings.copied)
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+            }
 
             if (section == HomeSection.NOVEL) {
                 NovelHome(
@@ -492,6 +548,7 @@ fun HomeScreen(
                     // 차단됐던 화가 있으면 그 세션으로 한 번 다시 저장한다.
                     DownloadSession.flush()
                     if (vm.retryDownloadAfterBrowser() != null) notify(strings.needsBrowserReturned)
+                    if (vm.retryDigAfterBrowser() != null) notify(DigUiStrings.browserRetryStarted)
                 },
                 onOpenInReader = { url ->
                     // 뷰어가 실제로 열릴 때까지 창은 열어 둔다(추출 중 로딩을 보여 주고,
@@ -507,7 +564,24 @@ fun HomeScreen(
     }
 
     if (settingsOpen) {
-        HomeSettingsSheet(vm = vm, onDismiss = { settingsOpen = false })
+        HomeSettingsSheet(
+            vm = vm,
+            onDismiss = { settingsOpen = false },
+            onOpenDigQueue = {
+                settingsOpen = false
+                digSheetOpen = true
+            }
+        )
+    }
+
+    if (digSheetOpen) {
+        DigQueueSheet(
+            snapshot = digSnapshot,
+            actions = digActions,
+            onDismiss = { digSheetOpen = false },
+            notice = vm.digNotice,
+            onDismissNotice = vm::dismissDigNotice
+        )
     }
 
     if (shareRunning) {
@@ -542,7 +616,12 @@ private fun HomeGlow() {
 }
 
 @Composable
-private fun HomeHeader(strings: UiStrings, onOpenSettings: () -> Unit) {
+private fun HomeHeader(
+    strings: UiStrings,
+    digSnapshot: DigQueueSnapshot,
+    onOpenDigQueue: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -573,6 +652,7 @@ private fun HomeHeader(strings: UiStrings, onOpenSettings: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
         }
+        HomeDigQueueBadge(digSnapshot = digSnapshot, onOpenDigQueue = onOpenDigQueue)
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -589,6 +669,16 @@ private fun HomeHeader(strings: UiStrings, onOpenSettings: () -> Unit) {
             )
         }
     }
+}
+
+/** 홈 머리말의 큐 배지 — 큐가 비어 있으면 아무것도 그리지 않는다. */
+@Composable
+private fun HomeDigQueueBadge(digSnapshot: DigQueueSnapshot, onOpenDigQueue: () -> Unit) {
+    DigQueueBadge(
+        snapshot = digSnapshot,
+        onClick = onOpenDigQueue,
+        modifier = Modifier.padding(end = 6.dp)
+    )
 }
 
 @Composable

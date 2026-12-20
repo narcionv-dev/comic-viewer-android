@@ -4,6 +4,99 @@
 
 ---
 
+## Task (2026-12-21) — P1-dig-ui: 다운로드 큐 UI · 도메인 변경 안내 · 오류 카드 연동 (`feat/p1-dig-ui`)
+
+- 기준: `main` `8271eee`(PR #30 `P1 core/` 병합본) → 브랜치 `feat/p1-dig-ui` (**자동 병합 금지**)
+- 범위: **`ui/dig/`·`ui/i18n/DigUiStrings.kt` 신규 + 기존 화면 연결(`HomeScreen`·`HomeSettingsSheet`·`ApiSettingsSection`·`ReaderScreen`·`ViewSettingsSheet`·`ChapterImage`·`PagedReader`·`WebtoonReader`·`ReaderViewModel`) + `download/DownloadCenter`·`DownloadSnapshot` digQueue 노출·알림 요약 + 단위 테스트 + AI 문서.**
+  `core/`(`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`)·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정. 새 권한·새 라이브러리 없음.
+- 협업: 까비가 만든 P1 core 공개 API(`DigDownloadQueue`·`DigQueueSnapshot`·`DigQueueItem`·`DigQueueEvent`·`DomainChangeNotice`·`StorageShortfall`·`MissingImagesReport`·`ErrorUiModel`·`ViewerErrorCard`)를 그대로 위에 붙인다.
+
+## Goal
+
+- `core/dig` 스냅샷·이벤트를 순수 Kotlin UI 모델로 바꿔 확정/불확정 진행률("N장 수집됨"), 부분 완료(`PARTIAL`은 완료로 표시하지 않음), 누락 장 목록(1부터 `missingPageNumbers`), 회차 동시성 2~3 선택, 도메인 변경 안내, 저장 공간 부족 안내, `ErrorUiModel`/`ViewerErrorCard` 연동을 단위 테스트로 고정한다.
+- 홈·뷰어에서 자연스럽게 저장 큐 배지·시트를 열어 일시정지/재개·동시성·항목별 취소/재시도/누락 장 다시 받기/삭제를 제어하고, 도메인 변경·저장 공간 부족·누락·브라우저 필요 안내를 보여 준다.
+- 기존 저장 칩(`ChapterDownloadStore`)·묶음 저장(`ChapterBatchDownloader`)·오류 안내(P0-2)·백업(P0-1) 흐름은 그대로 유지한다.
+
+## Requirements (구현 결과)
+
+- `ui/dig/DigUiModel.kt`(신규, 순수 Kotlin) — `DigQueueSnapshot`→`DigQueueUi`/`DigItemUi`, `DigQueueEvent`→`DigNotice`(`DomainChanged`·`StorageBlocked`·`RestoreWarning`·`MissingReported`·`BrowserRequired`·`ItemFinished`), `DomainChangeUi`·`StorageShortfallUi`·`MissingListUi`:
+  - 확정 진행(`verified/expected장`, `percent`) / 불확정(`N장 수집됨`·불확정 막대)
+  - `PARTIAL` "일부 완료 verified/expected장 · 누락 N장" + `missingPageNumbers`(1부터) + "누락 장: 3, 17 … (N장)" + 페이지 표시 장 수 불일치 안내
+  - `WAITING_RETRY` 남은 시간 `ErrorUi.retryWaitText`("약 N초 후 재시도 권장")·지난 경우 "곧 다시 시도"
+  - `NEEDS_BROWSER`/`FAILED` `ErrorUiModel` 연동(브라우저 주소 = `challenge.imageUrl ?: chapterUrl ?: url`)
+  - 동시성 선택지 `[2, 3]`·`concurrencyChoice`·`concurrencyLabel`·`selectedConcurrency`
+  - `DomainChangeNotice` 문구("`{siteLabel}` 주소가 `{old} → {new}`로 바뀌었습니다. 대기 중인 N화는 새 주소로 다시 확인합니다.") · `pendingDomainChanges(snapshot, originFor)`(설정 origin 변경 직후 대기 항목 비교)
+  - `StorageShortfall` MB 계산(올림)·문구("저장 공간이 부족합니다. 약 N MB 필요 · 남은 공간 M MB")
+  - 큐 요약·배지(`저장 큐 N`, `큐 N·받는 중`)·상태별 제어 가능 여부(`canCancel`/`canRetry`/`canRetryMissing`/`canRemove`)
+- `ui/i18n/DigUiStrings.kt`(신규) — 큐 UI 한국어 문구 분리(`UiStrings` 무수정, 255 인자 한도 유지). 오류 문구는 기존 `ErrorUiStrings` 재사용.
+- `ui/dig/DigQueueSheet.kt`(신규) — `DigQueueActions`·`DigQueueSheet`(ModalBottomSheet)·`DigQueueSection`·`DigQueueItemCard`·`DigQueueBadge`·`DigQueueEntryRow`·`DigQueueActionRow`·`DigNoticeCard`·`rememberDigClock`(1초 갱신, 대기 없으면 정지):
+  - 큐 전체: 일시정지 `pause()` / 재개 `resume()`, 동시성 2·3 `setChapterConcurrency()`
+  - 항목별: 취소 `cancel(url)`·재시도 `retry(url)`·누락 장 다시 받기 `retryMissing(url)`·삭제 `remove(url)`
+  - 누락 장/부분 실패 안내와 「누락 장 다시 받기」, `ErrorUiModel`/`ViewerErrorCard`(다시 시도·브라우저로 열기·진단 요약 복사)
+  - 도메인 변경 안내(「새 주소로 계속」/「나중에」), 저장 공간 부족 경고(「공간 확보 후 다시 시작」), 복원 경고
+- 연결:
+  - `download/DownloadCenter.kt` — `siteParsers: SiteParserRegistry`·`digQueue: DigDownloadQueue` 노출, `ComicExtractor`와 파서 공유, `status`·`isBusy`·`cancelEverything`에 큐 포함, `enqueueDig`·`pauseDigQueue`/`resumeDigQueue`·`setDigChapterConcurrency`·`cancelDigItem`·`retryDigItem`·`retryMissingDigItem`·`removeDigItem`·`reportDigImageDecodeFailure` 래퍼(포그라운드 서비스 깨움).
+  - `download/DownloadSnapshot.kt` — `Kind.DIG_QUEUE`·`DownloadSnapshots.of(..., digSnapshot)`(기본값 하위 호환)·`digQueue(snapshot)` 요약.
+  - `ui/ReaderViewModel.kt` — `digQueue`·`digSnapshot` 노출, `events`를 `viewModelScope`에서 `DigNotice`로 변환(`digNotice`), 큐 제어 메서드, `enqueueDigChapter`, `reportDigImageDecodeFailure`, `onApiOriginChanged`(ApiSettings origin 변경 시 대기 항목 도메인 안내), `requestBrowserForDigQueue`/`retryDigAfterBrowser`.
+  - `ui/home/HomeScreen.kt` — 머리말 큐 배지(`DigQueueBadge`), `DigNoticeCard` 배너, 설정 시트에서 큐 시트 열기, `DigQueueSheet` 연결, 브라우저 창을 닫으면 `retryDigAfterBrowser`.
+  - `ui/home/HomeSettingsSheet.kt`·`ApiSettingsSection.kt` — 주소 저장/복원·전체 백업 복원 뒤 `originRevision` 변화를 `vm.onApiOriginChanged()`로 전달, 설정 시트에 `DigQueueEntryRow`.
+  - `ui/viewer/ReaderScreen.kt`·`ViewSettingsSheet.kt` — 상단 바 `DigQueueBadge`→`DigQueueSheet`, 보기 설정에 「이 화를 저장 큐에 넣기」·큐 진입 행, 오프라인 저장본 이미지 디코딩 실패 시 `reportDigImageDecodeFailure(chapter.url, index)`(자동 재시도 1회 뒤·이미지당 1회·`file:` 이미지일 때만).
+  - `ui/viewer/ChapterImage.kt`·`PagedReader.kt`·`WebtoonReader.kt` — `onDecodeFailure`/`onImageDecodeFailure` 콜백 배관(기본값 null, 기존 호출 불변).
+- 테스트: `app/src/test/java/com/kkabi/comicviewer/ui/dig/DigUiModelTest.kt`(신규 34건) — 확정/불확정 진행, 부분 완료·`missingPageNumbers` 포맷, 페이지 표시 장 수 불일치, 429 대기, 동시성 2~3, 도메인 변경(직접/`pendingDomainChanges`), 저장 공간 부족, 이벤트 안내 전종, `ErrorUiModel` 연동, 큐 요약·제어 상태, `DigUiStrings` 문구·`UiStrings` 무수정, `DownloadSnapshots` `DIG_QUEUE`, `DownloadCenter`/`DigDownloadQueue` 시그니처·컴파일 계약, 홈/뷰어/설정 화면 연결·누수 계약.
+
+## Files
+
+- 신규: `ui/dig/DigUiModel.kt`, `ui/dig/DigQueueSheet.kt`, `ui/i18n/DigUiStrings.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/ui/dig/DigUiModelTest.kt`
+- 수정: `download/DownloadCenter.kt`, `download/DownloadSnapshot.kt`, `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `ui/home/HomeSettingsSheet.kt`, `ui/home/ApiSettingsSection.kt`, `ui/viewer/ReaderScreen.kt`, `ui/viewer/ViewSettingsSheet.kt`, `ui/viewer/ChapterImage.kt`, `ui/viewer/PagedReader.kt`, `ui/viewer/WebtoonReader.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `core/`(`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `core/`·`UiStrings`·`build.gradle.kts`·워크플로·매니페스트·`res/values/strings.xml`·`pr12.diff` 수정 금지
+- 새 권한·새 라이브러리 도입 금지
+- 기존 저장 칩·묶음 저장·P0-2 오류 안내·P0-1 백업 동작 변경 금지
+- 자동 병합 금지(PR 단계 APK 없음)
+
+## Acceptance Criteria
+
+- [x] 순수 Kotlin `DigUiModel` + `DigUiStrings` 분리(`UiStrings` 무수정)
+- [x] 확정/불확정 진행("N장 수집됨"), 부분 완료(`PARTIAL`은 완료 아님), `missingPageNumbers` 표시·「누락 장 다시 받기」
+- [x] 동시성 2~3 선택, 일시정지/재개, 항목별 취소·재시도·누락 재시도·삭제 연결
+- [x] `DomainChangeNotice`/`originRevision()` 도메인 변경 안내 + 「새 주소로 계속」/「나중에」, 저장 공간 부족 안내
+- [x] `ErrorUiModel`/`ViewerErrorCard` 재사용(브라우저로 열기·진단 요약 복사)
+- [x] 홈·뷰어에서 큐 배지·시트 열기/제어, 오프라인 이미지 디코딩 실패 → `reportImageDecodeFailure`
+- [x] `DownloadCenter.digQueue`·`DownloadService` 스냅샷(`DIG_QUEUE`)·`isBusy`·알림 취소 연결
+- [x] `testDebugUnitTest` **868건 통과(실패 0, 오류 0, 85 스위트)** — 기존 834 + 신규 34 · `assembleDebug` 성공
+- [ ] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` → **868 tests, 0 failed, 0 errors (85 suites)**
+- 신규 `ui/dig/DigUiModelTest.kt` 34건
+- `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,376,484 bytes
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `DigUiModel`·`DigUiStrings`·`DigNotice`·`DigQueueActions`는 순수 Kotlin 불변 값·문자열이며 Activity·View·Context·Composable 상태를 참조하지 않는다(컴파일 클래스 검사: `Landroid/app/Activity;` 0건, Compose UI/Composable/MutableState 0건). `DigQueueSheet`의 `LocalContext`·클립보드는 기존 패턴처럼 콜백에서만 쓰고 remember·정적 필드에 저장하지 않는다. `DownloadCenter`·`ReaderViewModel`은 기존처럼 `applicationContext`만 보관한다. |
+| WebView | 새 WebView 없음. `DigQueueSheet`·`DigUiModel`·화면 연결에 WebView 참조 0건(컴파일 검사). `WebViewDomCollector`는 이번 PR 범위 밖(core 참고 구현 유지). |
+| 코루틴·스코프 | 새 전역 스코프·스레드 없음(`GlobalScope` 0건 — 컴파일 검사). `ReaderViewModel`은 기존 `viewModelScope`에서 `digQueue.events`를 수집하고 `onCleared` 시 함께 취소된다. `rememberDigClock`은 `LaunchedEffect` 안에서만 1초 지연 루프를 돌며 화면이 사라지면 취소된다(대기 항목 없으면 즉시 종료). `DownloadCenter.digQueue`는 기존 `DownloadCenter.scope`(SupervisorJob+IO)를 공유한다. |
+| 스트림·파일 | UI는 파일·네트워크 스트림을 열지 않는다. 큐 파일 I/O는 기존 `DigDownloadQueue` core가 소유·정리한다(무수정). `DigUiModel.notice`의 `URI(urlOrId).host`는 `runCatching`으로 감싸 예외를 누수하지 않는다. |
+| Bitmap | 새 Bitmap 없음. `ChapterImage`의 디코딩 실패 콜백은 Boolean 상태 하나(`decodeFailureReported`)만 들고 이미지·페인터를 보관하지 않는다. |
+| 정적 상태 | `DigUiStrings`는 `const val`/읽기 전용 문자열만, `DigUiModel`은 상태 없는 object. `DigQueueModel`에 가변 정적 상태·리스너 없음. `DownloadCenter.digQueue`/`siteParsers`는 기존 싱글턴의 `val`로만 추가. |
+| 화면 상태 정리 | `ReaderViewModel.digNotice`는 `dismissDigNotice`/재개·재시도 성공 시 지워지고 ViewModel과 함께 사라진다. `digSheetOpen`·`hiddenDomainKey`·`restoreHidden`은 Compose `remember`/`rememberSaveable`로 화면 생명주기에 묶인다. `browserRetryDigChapter`는 브라우저 닫힘 시 `retryDigAfterBrowser`가 한 번 쓰고 지운다. |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- **PR**: [#31](https://github.com/narcionv-dev/comic-viewer-android/pull/31) — `feat/p1-dig-ui` → `main` (**자동 병합 금지**)
+- **브랜치**: `feat/p1-dig-ui` (기준 `main` `8271eee`) · **커밋**: 구현 `a2106a0` + 이 Final Result 문서 커밋
+- **로컬 검증**: `testDebugUnitTest` **868/868 통과(실패 0, 85 스위트, 신규 34건)** · `assembleDebug` 성공(13,376,484 bytes debug APK)
+- **남은 것**: PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+
+---
+
 ## Task (2026-12-21) — P1 core: 3사 통합 파서 · 영속 다운로드 큐 (`feat/p1-core-parsers`)
 
 - 기준: `main` `ffd945d`(PR #29 스펙 PR 병합 = `AI/specs/P1_IMAGE_DIGGING_PARSER.md` P1 확정 스펙) → 브랜치 `feat/p1-core-parsers`

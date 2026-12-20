@@ -13,6 +13,11 @@ import com.kkabi.comicviewer.core.download.DownloadEngine
 import com.kkabi.comicviewer.core.download.DownloadSettingsStore
 import com.kkabi.comicviewer.core.download.MutableCookieBridge
 import com.kkabi.comicviewer.core.download.MutableDownloadConfig
+import com.kkabi.comicviewer.core.dig.DigDownloadQueue
+import com.kkabi.comicviewer.core.dig.DigEnqueueRequest
+import com.kkabi.comicviewer.core.dig.DigItemState
+import com.kkabi.comicviewer.core.dig.EnqueueResult
+import com.kkabi.comicviewer.core.parser.SiteParserRegistry
 import com.kkabi.comicviewer.core.NovelBatchDownloader
 import com.kkabi.comicviewer.core.NovelChapter
 import com.kkabi.comicviewer.core.NovelExtractor
@@ -73,6 +78,23 @@ class DownloadCenter private constructor(context: Context) {
     /** 이미지 한 장을 받는 엔진(전역·호스트 동시성, 재시도, 응답 검증, 추적 로그). */
     private val engine = DownloadEngine(cookieBridge = cookieBridge, configProvider = downloadConfig)
 
+    /** P1 3사 통합 파서(쿡마나·kmana·마루마루). 큐·회차 열기가 같은 config.js 캐시를 공유한다. */
+    val siteParsers: SiteParserRegistry = SiteParserRegistry.default()
+
+    /**
+     * P1 영속 다운로드 큐(`filesDir/download_queue/queue_v1.json`).
+     *
+     * 홈·뷰어가 [snapshot]을 구독해 진행률·부분 완료·누락 장을 보여 주고, [events]로 도메인 변경·
+     * 저장 공간 부족·브라우저 필요를 받는다. 액션은 [pauseDigQueue]·[resumeDigQueue]·
+     * [cancelDigItem]·[retryDigItem]·[retryMissingDigItem]·[removeDigItem]·[setDigChapterConcurrency]를 쓴다.
+     */
+    val digQueue: DigDownloadQueue = DigDownloadQueue(
+        context = appContext,
+        parsers = siteParsers,
+        engine = engine,
+        scope = scope
+    )
+
     /** 오프라인 회차 저장소(만화). */
     val chapterStore = ChapterDownloadStore(
         File(appContext.filesDir, ChapterDownloadStore.DIR_NAME),
@@ -81,7 +103,7 @@ class DownloadCenter private constructor(context: Context) {
 
     /** 저장본을 먼저 보는 만화 통로(페이지 요청에도 브라우저 세션을 쓴다). */
     val comicRepository = ComicRepository(
-        extractor = ComicExtractor(cookieBridge = cookieBridge),
+        extractor = ComicExtractor(cookieBridge = cookieBridge, siteParsers = siteParsers),
         downloadStore = chapterStore
     )
 
@@ -110,16 +132,18 @@ class DownloadCenter private constructor(context: Context) {
     val status: StateFlow<DownloadSnapshot> = combine(
         comicBatch.progress,
         novelBatch.progress,
-        chapterStore.states
-    ) { comic, novel, chapters ->
-        DownloadSnapshots.of(comic, novel, chapters)
+        chapterStore.states,
+        digQueue.snapshot
+    ) { comic, novel, chapters, dig ->
+        DownloadSnapshots.of(comic, novel, chapters, dig)
     }.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
         initialValue = DownloadSnapshots.of(
             comicBatch.progress.value,
             novelBatch.progress.value,
-            chapterStore.states.value
+            chapterStore.states.value,
+            digQueue.snapshot.value
         )
     )
 
@@ -130,7 +154,17 @@ class DownloadCenter private constructor(context: Context) {
     fun isBusy(): Boolean =
         comicBatch.progress.value?.running == true ||
             novelBatch.progress.value?.running == true ||
-            chapterStore.states.value.values.any { it is DownloadState.Downloading }
+            chapterStore.states.value.values.any { it is DownloadState.Downloading } ||
+            digQueue.snapshot.value.running ||
+            digQueue.snapshot.value.items.any {
+                it.state == DigItemState.QUEUED || it.state == DigItemState.EXTRACTING ||
+                    it.state == DigItemState.DOWNLOADING || it.state == DigItemState.WAITING_RETRY
+            }
+
+    init {
+        // 앱을 다시 켰을 때 queue_v1.json에서 되살아난 항목이 바로 돌면 포그라운드 서비스도 함께 깨운다.
+        if (digQueue.snapshot.value.running) DownloadService.ensureRunning(appContext)
+    }
 
     // ---------------------------------------------------------------- 만화
 
@@ -183,7 +217,7 @@ class DownloadCenter private constructor(context: Context) {
 
     /**
      * 도는 저장을 모두 멈춘다(알림의 「취소」 버튼).
-     * 만화·소설 묶음과 따로 받던 화를 함께 멈추고, 받다 만 임시 파일은 각 저장소가 지운다.
+     * 만화·소설 묶음과 따로 받던 화, P1 저장 큐를 함께 멈추고, 받다 만 임시 파일은 각 저장소가 지운다.
      */
     fun cancelEverything() {
         comicBatch.cancel()
@@ -192,7 +226,64 @@ class DownloadCenter private constructor(context: Context) {
             .filterValues { it is DownloadState.Downloading }
             .keys
         for (url in downloading) chapterStore.cancelDownload(url)
+        digQueue.pause()
+        val activeDig = digQueue.snapshot.value.items.filter {
+            it.state == DigItemState.QUEUED || it.state == DigItemState.EXTRACTING ||
+                it.state == DigItemState.DOWNLOADING || it.state == DigItemState.WAITING_RETRY
+        }
+        for (item in activeDig) digQueue.cancel(item.url)
     }
+
+    // ---------------------------------------------------------------- P1 영속 다운로드 큐
+
+    /** 회차들을 저장 큐에 넣고(중복은 건너뛴다) 포그라운드 서비스를 깨운다. */
+    fun enqueueDig(requests: List<DigEnqueueRequest>): EnqueueResult {
+        val result = digQueue.enqueue(requests)
+        if (result.enqueued.isNotEmpty()) DownloadService.ensureRunning(appContext)
+        return result
+    }
+
+    /** 저장 큐를 일시정지한다(지금 진행 중인 회차의 현재 패스는 끝낸다). */
+    fun pauseDigQueue() {
+        digQueue.pause()
+    }
+
+    /** 저장 큐를 재개하고(저장 공간 부족으로 멈춘 항목 포함) 서비스를 깨운다. */
+    fun resumeDigQueue() {
+        digQueue.resume()
+        DownloadService.ensureRunning(appContext)
+    }
+
+    /** 회차 동시성(화면 선택지 2~3)을 바꾼다. */
+    fun setDigChapterConcurrency(value: Int) {
+        digQueue.setChapterConcurrency(value)
+    }
+
+    /** 항목 하나를 취소한다(받은 검증 파일은 남는다). */
+    fun cancelDigItem(url: String) {
+        digQueue.cancel(url)
+    }
+
+    /** 실패·차단·취소된 항목을 다시 시도한다(검증된 파일은 건너뛴다). */
+    fun retryDigItem(url: String): Boolean {
+        val ok = digQueue.retry(url)
+        if (ok) DownloadService.ensureRunning(appContext)
+        return ok
+    }
+
+    /** 누락·손상 장만 다시 받는다(정상 파일은 건너뛴다). */
+    fun retryMissingDigItem(url: String): Boolean {
+        val ok = digQueue.retryMissing(url)
+        if (ok) DownloadService.ensureRunning(appContext)
+        return ok
+    }
+
+    /** 큐에서 항목을 없앤다(완료된 최종 폴더는 남긴다). */
+    fun removeDigItem(url: String): Boolean = digQueue.remove(url)
+
+    /** 이미지 디코딩 실패(손상 파일)를 알려 그 장만 다시 받게 한다(인덱스는 0부터). */
+    fun reportDigImageDecodeFailure(url: String, index: Int): Boolean =
+        digQueue.reportImageDecodeFailure(url, index)
 
     companion object {
 

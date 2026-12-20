@@ -87,6 +87,7 @@ fun WebtoonReader(
     hideSmallImages: Boolean,
     onToggleBars: () -> Unit,
     onReportSize: (Int, ImageSize) -> Unit,
+    onImageDecodeFailure: ((Int) -> Unit)? = null,
     refreshNonce: Int = 0,
     sharpening: SharpeningLevel = SharpeningLevel.OFF,
     restored: Boolean = true,
@@ -264,7 +265,8 @@ fun WebtoonReader(
                     hideWhenTiny = hideSmallImages,
                     refreshNonce = refreshNonce,
                     sharpening = sharpening,
-                    onSize = { size -> onReportSize(index, size) }
+                    onSize = { size -> onReportSize(index, size) },
+                    onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(index) } }
                 )
             }
             if (footer) {

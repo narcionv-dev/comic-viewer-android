@@ -55,6 +55,7 @@ fun PagedReader(
     reversed: Boolean,
     onToggleBars: () -> Unit,
     onReportSize: (Int, ImageSize) -> Unit,
+    onImageDecodeFailure: ((Int) -> Unit)? = null,
     refreshNonce: Int = 0,
     sharpening: SharpeningLevel = SharpeningLevel.OFF,
     hasNextChapter: Boolean = false,
@@ -148,7 +149,8 @@ fun PagedReader(
                         hideSmallImages = hideSmallImages,
                         refreshNonce = refreshNonce,
                         sharpening = sharpening,
-                        onReportSize = onReportSize
+                        onReportSize = onReportSize,
+                        onImageDecodeFailure = onImageDecodeFailure
                     )
 
                     ReaderMode.SPLIT -> SplitViewPage(
@@ -158,7 +160,8 @@ fun PagedReader(
                         hideSmallImages = hideSmallImages,
                         refreshNonce = refreshNonce,
                         sharpening = sharpening,
-                        onReportSize = onReportSize
+                        onReportSize = onReportSize,
+                        onImageDecodeFailure = onImageDecodeFailure
                     )
 
                     else -> SingleViewPage(
@@ -167,7 +170,8 @@ fun PagedReader(
                         hideSmallImages = hideSmallImages,
                         refreshNonce = refreshNonce,
                         sharpening = sharpening,
-                        onReportSize = onReportSize
+                        onReportSize = onReportSize,
+                        onImageDecodeFailure = onImageDecodeFailure
                     )
                 }
             }
@@ -182,7 +186,8 @@ private fun SingleViewPage(
     hideSmallImages: Boolean,
     refreshNonce: Int,
     sharpening: SharpeningLevel,
-    onReportSize: (Int, ImageSize) -> Unit
+    onReportSize: (Int, ImageSize) -> Unit,
+    onImageDecodeFailure: ((Int) -> Unit)? = null
 ) {
     val image = chapter.images.getOrNull(page) ?: return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -193,7 +198,8 @@ private fun SingleViewPage(
             hideWhenTiny = hideSmallImages,
             refreshNonce = refreshNonce,
             sharpening = sharpening,
-            onSize = { size -> onReportSize(page, size) }
+            onSize = { size -> onReportSize(page, size) },
+            onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(page) } }
         )
     }
 }
@@ -206,7 +212,8 @@ private fun SpreadPage(
     hideSmallImages: Boolean,
     refreshNonce: Int,
     sharpening: SharpeningLevel,
-    onReportSize: (Int, ImageSize) -> Unit
+    onReportSize: (Int, ImageSize) -> Unit,
+    onImageDecodeFailure: ((Int) -> Unit)? = null
 ) {
     val firstIndex = page * 2
     val first = chapter.images.getOrNull(firstIndex)
@@ -227,6 +234,7 @@ private fun SpreadPage(
             refreshNonce = refreshNonce,
             sharpening = sharpening,
             onReportSize = onReportSize,
+            onImageDecodeFailure = onImageDecodeFailure,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -238,6 +246,7 @@ private fun SpreadPage(
             refreshNonce = refreshNonce,
             sharpening = sharpening,
             onReportSize = onReportSize,
+            onImageDecodeFailure = onImageDecodeFailure,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -253,6 +262,7 @@ private fun SpreadSlot(
     refreshNonce: Int,
     sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit,
+    onImageDecodeFailure: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -264,7 +274,8 @@ private fun SpreadSlot(
                 hideWhenTiny = hideSmallImages,
                 refreshNonce = refreshNonce,
                 sharpening = sharpening,
-                onSize = { size -> onReportSize(index, size) }
+                onSize = { size -> onReportSize(index, size) },
+                onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(index) } }
             )
         }
     }
@@ -278,7 +289,8 @@ private fun SplitViewPage(
     hideSmallImages: Boolean,
     refreshNonce: Int,
     sharpening: SharpeningLevel,
-    onReportSize: (Int, ImageSize) -> Unit
+    onReportSize: (Int, ImageSize) -> Unit,
+    onImageDecodeFailure: ((Int) -> Unit)? = null
 ) {
     val halfPage = halfPages.getOrNull(page) ?: return
     val image = chapter.images.getOrNull(halfPage.imgIdx) ?: return
@@ -290,7 +302,8 @@ private fun SplitViewPage(
             hideWhenTiny = hideSmallImages,
             refreshNonce = refreshNonce,
             sharpening = sharpening,
-            onSize = { size -> onReportSize(halfPage.imgIdx, size) }
+            onSize = { size -> onReportSize(halfPage.imgIdx, size) },
+            onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(halfPage.imgIdx) } }
         )
     }
 }

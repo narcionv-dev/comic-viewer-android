@@ -16,10 +16,10 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | P0-1 | 버전 관리형 전체 백업/복원 — `core/backup/` 엔진(PR #24 `a8e5dac`) + `ui/home/BackupSection`(SAF 저장/열기·미리보기·병합/덮어쓰기, 이 PR) | 🟡 core·ui 완료, 병합·실기기 확인 대기 |
 | P0-2 | 오류 원인별 안내·재시도 — 도메인 오류 타입(네트워크/타임아웃/401·403/429/404/5xx/파싱/이미지), `Retry-After`, 사이트 접속·회차 이미지 분리 진단, 실패 요청만 재시도 | 🟡 core 완료(PR #27 `ad17eea` — `core/error/` `ViewerError`·`ErrorClassifier`·`RetryPolicy`, `DownloadIssue.viewerError`) + ui 완료(PR #28 `feat/p0-2-error-ui` — `ui/error/ErrorUiModel`·`ui/i18n/ErrorUiStrings`·`ui/components/ViewerErrorCard`, Home·Reader·Novel 연결, 테스트 28건), 검수·병합·실기기 대기 |
 | P0-3 | Firecrawl 외부 전송 사전 고지 — 최초 동의 다이얼로그, 기본 꺼짐, 동의 전 요청 0건, 철회 가능 — `FirecrawlConsent`·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection` 고지/검토 대화상자(PR #26) | 🟡 PR #26, 검수·병합·실기기 대기 |
-| P1-1 | 다운로드 큐 — 대기열·일시정지/재개·앱 재시작 후 이어받기·중복 스킵·Wi-Fi 전용·100화 목록 수집 0% 고착 해소 | 🟡 core 완료(PR `feat/p1-core-parsers` — `core/dig/DigDownloadQueue`: `queue_v1.json` 영속·회차 동시성 2(1~3)·이미지 동시성 3(2~3)·`.partial/progress.json` 검증 지점·누락/손상 장만 재다운로드·429 `Retry-After` 대기·저장 공간 체크·형식 3 `meta.json`). ui·Wi-Fi 전용·100화 목록 0% 고착은 후속 |
+| P1-1 | 다운로드 큐 — 대기열·일시정지/재개·앱 재시작 후 이어받기·중복 스킵·Wi-Fi 전용·100화 목록 수집 0% 고착 해소 | 🟡 core 완료(PR #30 `8271eee` — `core/dig/DigDownloadQueue`: `queue_v1.json` 영속·회차 동시성 2(1~3)·이미지 동시성 3(2~3)·`.partial/progress.json` 검증 지점·누락/손상 장만 재다운로드·429 `Retry-After` 대기·저장 공간 체크·형식 3 `meta.json`) + ui 완료(PR #31 `feat/p1-dig-ui` — `ui/dig/DigUiModel`·`DigQueueSheet`, `DownloadCenter.digQueue`·`DIG_QUEUE` 알림·홈/뷰어 배지·시트, 테스트 34건). Wi-Fi 전용·100화 목록 0% 고착은 후속 |
 | P1-2 | 파서 분리 + 선언형 JSON 규칙 — `SiteParser`/`SourceParser`, 사이트별 구현 분리, 규칙 JSON(`ruleVersion`·해시/서명 검증·롤백), 샘플 HTML 픽스처 | 🟡 core 3사 파서 완료(PR `feat/p1-core-parsers` — `core/parser/` `SiteParser` 3함수·`CookManaSiteParser`·`KmanaSiteParser`·`MarumaruSpaParser`·`ConfigJsParser`/`SiteConfigCache`·`PageFetcher`·`ApiSettings.originRevision()`). 선언형 규칙 JSON 편집기·서명 검증은 후속 |
 | P1-3 | 네트워크·이미지 안정화 — OkHttp 타임아웃·멱등 재시도·single-flight, WebView 쿠키 공유, Coil 캐시 상한·프리페치·OOM 복구 | ⬜ 예정 |
-| P1 후속 | SPA 이미지 디깅 파서 & 다운로드 큐 통합 — 3사(쿡마나·kmana·마루마루) `SiteParser`·도메인/CDN 호출 시점 추적·3단 폴백(정적 HTML→API/JSON→WebView 스크롤 DOM)·영속 큐·장 수 대조·누락 보고·부분 실패 복구 → 상세: `AI/specs/P1_IMAGE_DIGGING_PARSER.md`(까바 PR #29) | 🟡 core 완료(PR `feat/p1-core-parsers`) — 까바 `ui/dig/`(진행·부분 완료·누락 재시도·도메인 변경 안내·WebView 수집기) 연결 대기 |
+| P1 후속 | SPA 이미지 디깅 파서 & 다운로드 큐 통합 — 3사(쿡마나·kmana·마루마루) `SiteParser`·도메인/CDN 호출 시점 추적·3단 폴백(정적 HTML→API/JSON→WebView 스크롤 DOM)·영속 큐·장 수 대조·누락 보고·부분 실패 복구 → 상세: `AI/specs/P1_IMAGE_DIGGING_PARSER.md`(까바 PR #29) | 🟡 core 완료(PR #30 `8271eee`) + ui 완료(PR #31 `feat/p1-dig-ui` — `ui/dig/` 진행·부분 완료·누락 재시도·도메인 변경 안내·오류 카드 연동). `WebViewDomCollector` ui 교체·실기기 확인은 후속 |
 | P2-1 | 리더 UX — 자동 스크롤 속도, 터치 영역 설정, 야간 색온도(0%는 원본과 픽셀 동일) | ⬜ 예정 |
 | P2-2 | 보관함 검색·필터 — 제목/작가 검색, 읽음/안 읽음/다운로드 완료/즐겨찾기 필터, 정렬 | ⬜ 예정 |
 | P2-3 | 빌드·품질 — R8 축소·keep 규칙, 16KB 페이지 정렬(`zipalign -c -P 16`), Bitmap/WebView/CoroutineScope 누수 0건, 핵심 로직 단위 테스트 | ⬜ 예정 |
@@ -33,6 +33,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | `core/parser/` | **P1 3사 통합 파서** — `SiteParser` 3함수(`listWorks`·`listEpisodes`·`extractImageUrls`)·`SiteParserRegistry`·`CookManaSiteParser`·`KmanaSiteParser`·`MarumaruSpaParser`·`MarumaruDomParser`·`KmanaUrlBuilder`/`CookManaUrlBuilder`·`ConfigJsParser`/`SiteConfigCache`·`PageFetcher`/`OkHttpPageFetcher`·`SiteOrigins`(`ApiSettingsOrigins`)·`EphemeralWebViewDomCollector`(`DynamicDomCollector` core 참고 구현) |
 | `core/dig/` | **P1 공통 영속 다운로드 큐** — `DigDownloadQueue`(`snapshot`·`events`·`enqueue`·`pause`/`resume`·`cancel`/`retry`/`retryMissing`/`remove`·`reportImageDecodeFailure`·`setChapterConcurrency`)·`DigQueueModels`(`DigItemState`·`DigQueueItem`·`DigQueueSnapshot`·`DigQueueEvent`·`DigEnqueueRequest`·`MissingImagesReport`·`DomainChangeNotice`·`StorageShortfall`·`StorageSpaceChecker`)·`DigQueueJson`(`queue_v1.json`·`progress.json`·형식 3 `meta.json`) |
 | `ui/error/` | **P0-2 오류 안내 UI 모델** — `ErrorUiModel`·`ErrorUi`(원인 9종×범위 2종 문구, `showRetry`/`showBrowser`/`showCopy`, `retryWaitText`, `safeBrowserUrl`, `diagnostics`, `viewerErrorOf`/`downloadFailureMessage`) |
+| `ui/dig/` | **P1 다운로드 큐 UI(이 PR)** — `DigUiModel`(`DigQueueUi`·`DigItemUi`·`DigNotice`·`DomainChangeUi`·`StorageShortfallUi`·`MissingListUi`; 확정/불확정 진행·부분 완료·`missingPageNumbers`·동시성 2~3·도메인 변경·저장 공간·`ErrorUiModel` 연동)·`DigQueueSheet`(`DigQueueSheet`·`DigQueueSection`·`DigQueueItemCard`·`DigQueueBadge`·`DigQueueEntryRow`·`DigNoticeCard`·`DigQueueActions`·`rememberDigClock`) |
 | `core/FavoritesStore.kt` | 즐겨찾기·보관함 DataStore(`comic_favorites`: `favorites_json`·`library_json`) |
 | `core/ReaderPositionStore.kt` | 이어보기 위치·최근 기록 DataStore(`reader_positions`: `pos_<sha1>`·`recent_json`) |
 | `core/ChapterDownloadStore.kt`·`ChapterBatchDownloader.kt` | 오프라인 저장(회차 폴더·파일), 묶음 저장(5~100화) |
@@ -42,18 +43,19 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | `core/` 소설 | `NovelModels`·`NovelExtractor`·`NovelRepository`·`NovelStore`·`MarumaruNovelSource`·`NovelJson`·`TxtExporter`·`NovelBatchDownloader` |
 | `core/` 기타 | `ComicExtractor`·`ComicRepository`·`ComicModels`·`ReadPurgeController`·`HalfSplitHelper`·`ImageFilter`·`SeriesFolders`·`SeriesInfo`·`NextChapterPreloader` |
 | `localapi/` (Java 14+1) | 1.0.82 기준선 — `ApiSettings`(주소 4개 `kkabi_api_settings_v1`·이전값·백업/복원·설정 행, P1에서 `cookOrigin`·`kmanaOrigin`·`marumaruOrigin`·`originRevision()` 공개 헬퍼 추가), `Origin`(HTTPS 정규화), `ComicRoute`(cookmana↔kmana10), `CookLink`/`CookTap`/`CookWeb`/`CookViewer`/`CookDiagnostic`/`SafeReport`, `NovelLink`/`NovelSite`/`NovelWeb`, `FirecrawlCore`/`FirecrawlUi`/`FirecrawlConsent` |
-| `ui/home/` | `HomeScreen`(만화/소설 탭·목록)·`HomeSettingsSheet`(설정 시트)·`ApiSettingsSection`(Material 3 Compose UI, PR #23)·`BackupSection`(P0-1 전체 백업/복원 SAF·미리보기)·`BackupUiModel`·`HomeTabNavigation`·`FolderExpansion` |
+| `ui/home/` | `HomeScreen`(만화/소설 탭·목록·저장 큐 배지·안내 배너)·`HomeSettingsSheet`(설정 시트·`DigQueueEntryRow`)·`ApiSettingsSection`(Material 3 Compose UI, PR #23 · `onOriginChanged`)·`BackupSection`(P0-1 전체 백업/복원 SAF·미리보기)·`BackupUiModel`·`HomeTabNavigation`·`FolderExpansion` |
 | `ui/viewer/` | `ReaderScreen`·`PagedReader`·`WebtoonReader`·`ZoomBox`·`ReaderMode`·`ReaderModePreference`·`AutoNextChapter`·`ImageSharpening`·`SharpeningSettings`·`ScreenOrientationSetting`·`ViewSettingsSheet`·`ChapterImage`·`ComicImages` |
 | `ui/novel/` | `NovelHome`·`NovelReaderScreen`·`NovelViewModel`·`NovelService`·`NovelRecentStore`·`NovelSettingsStore`·`NovelExport`·`NovelPageReader`·`NovelPaginator` |
 | `ui/browser/` | `BrowserState`·`BrowserWindow`·`BrowserUrl`·`BrowserTeardown`·`DownloadSession`·`SessionCookieBridge`·`RenderedHtml` |
 | `ui/share/` | `QuickShare`(FileProvider `ACTION_SEND`)·`ShareDialogs` |
 | `ui/data/SettingsStore.kt` | 테마·언어·읽기 기본값 DataStore(`ui_settings` 9키) |
-| `ui/i18n/` | `Strings.kt`(`UiStrings` **245항목 — 새 문구 추가 금지**, JVM 인자 255 한도), `ShareStrings.kt`·`ApiSettingsStrings.kt`(PR #23, P0-3 Firecrawl 고지 문구 포함)·`BackupUiStrings.kt`(P0-1 백업/복원 문구)·`ErrorUiStrings.kt`(P0-2 오류 안내 문구) |
+| `ui/i18n/` | `Strings.kt`(`UiStrings` **245항목 — 새 문구 추가 금지**, JVM 인자 255 한도), `ShareStrings.kt`·`ApiSettingsStrings.kt`(PR #23, P0-3 Firecrawl 고지 문구 포함)·`BackupUiStrings.kt`(P0-1 백업/복원 문구)·`ErrorUiStrings.kt`(P0-2 오류 안내 문구)·`DigUiStrings.kt`(P1 다운로드 큐 문구) |
 | `ui/theme/`·`ui/components/`·`ui/viewer/BatchSaveModel` 등 | Material 3 테마, 공용 UI 키트·카드·글리프 — `ViewerErrorCard`(P0-2 원인별 오류 카드·행동 버튼)·`NeedsBrowserCard` |
-| `download/` | `DownloadCenter`·`DownloadService`·`DownloadNotifications`·`DownloadSnapshot` |
+| `download/` | `DownloadCenter`(`digQueue: DigDownloadQueue`·`siteParsers`·큐 제어 래퍼)·`DownloadService`·`DownloadNotifications`·`DownloadSnapshot`(`Kind.DIG_QUEUE`) |
 | `app/src/test/.../core/backup/` | P0-1 엔진 테스트 4파일 38건 — 왕복·보안·깨진 백업/롤백·스트림/주소 규칙 |
 | `app/src/test/.../ui/home/BackupUiTest.kt` | P0-1 ui 테스트 18건 — 파일 이름·미리보기 모델·오류/결과 문장·문구·컴파일 클래스 SAF/IO/누수 계약 |
 | `app/src/test/.../ui/error/ErrorUiModelTest.kt` | P0-2 ui 테스트 28건 — 9종×2종 문구·재시도/브라우저/대기 포맷·`safeSummary` 진단 복사·`http(s)` 검증·예외/다운로드 연결·컴파일 계약 |
+| `app/src/test/.../ui/dig/DigUiModelTest.kt` | P1-dig-ui 테스트 34건 — 확정/불확정 진행·부분 완료·`missingPageNumbers`·페이지 표시 불일치·429 대기·동시성 2~3·도메인 변경·저장 공간·이벤트 안내·`ErrorUiModel` 연동·`DigUiStrings`/`UiStrings` 무수정·`DownloadCenter`/`DigDownloadQueue`/화면 연결·누수 계약 |
 | `app/src/test/.../localapi/FirecrawlConsentTest.kt` | P0-3 테스트 10건 — 고지 필수 문구·문구 일치·동의/거절 상태 전이·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection`/`CookViewer` 연결 |
 | `app/src/test/.../core/parser/` | P1 파서 테스트 58건 — `ConfigJsTest` 13(파싱·CDN 정규화·캐시 무효) · `CookKmanaParserTest` 21(API/HTML/folder3/folder2/dnsSrc2→3·도메인 변경·오류 분류·목록) · `MarumaruParserTest` 15(정적 HTML→API→DOM 폴백) · `ApiSettingsBindingTest` 5(리플렉션 도메인 추적) · `WebViewCollectorContractTest` 4(정리·누수 계약) |
 | `app/src/test/.../core/dig/DigDownloadQueueTest.kt` | P1 큐 테스트 23건 — 완료·형식 3 meta·동시성 상한·장 수 대조/누락·빠진 장 재시도·RetryPolicy/429·CDN 폴백·NEEDS_BROWSER·중복 스킵·`.partial` 이어받기/손상 복구·재시작 복원·저장 공간·손상 장 재다운로드·도메인 변경·`ComicExtractor` 연동 |
@@ -101,6 +103,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 - 즐겨찾기·이어보기 키 → `FavoritesStore.kt`·`ReaderPositionStore.kt` (DataStore 인스턴스 `internal` 접근자 포함)
 - Firecrawl → `localapi/FirecrawlCore.java`·`FirecrawlUi.java`·`FirecrawlConsent.java` (P0-3 고지·동의 `consent_v1`, 닫힘 가드 적용) / `ui/home/ApiSettingsSection.kt`의 `FirecrawlNoticeDialog`·`FirecrawlNoticeReviewDialog`
 - 오류 원인별 안내·재시도·브라우저 열기·진단 요약 → `ui/error/ErrorUiModel.kt` · `ui/i18n/ErrorUiStrings.kt` · `ui/components/ViewerErrorCard.kt` (화면은 `errorInfo`(=`ViewerError`)를 모델로 바꿔 카드에 넘긴다)
+- P1 다운로드 큐 UI → `ui/dig/DigUiModel.kt`(상태·이벤트→화면 모델) · `ui/dig/DigQueueSheet.kt`(배지·시트·항목 카드·안내 카드) · `ui/i18n/DigUiStrings.kt` · `DownloadCenter.digQueue` · `ReaderViewModel`의 `digSnapshot`·`digNotice`·큐 제어 메서드 · `HomeScreen`/`ReaderScreen`/`SettingsSheet` 연결
 - 오류 문구는 `UiStrings`가 아니라 별도 파일(예: `ShareStrings.kt`)에 — 255 인자 한도 주의
 
 ## 갱신 규칙

@@ -84,7 +84,8 @@ fun ChapterImage(
     refreshNonce: Int = 0,
     errorAlignment: Alignment = Alignment.Center,
     sharpening: SharpeningLevel = SharpeningLevel.OFF,
-    onSize: ((ImageSize) -> Unit)? = null
+    onSize: ((ImageSize) -> Unit)? = null,
+    onDecodeFailure: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -92,6 +93,8 @@ fun ChapterImage(
     // 이 이미지만 다시 받기 위한 값. 새로고침(화 전체)이나 이미지가 바뀌면 처음부터 다시 센다.
     var retryNonce by remember(image.url, image.referer, refreshNonce) { mutableIntStateOf(0) }
     var autoRetried by remember(image.url, image.referer, refreshNonce) { mutableStateOf(false) }
+    // 자동 재시도 뒤에도 실패하면 한 번만 알린다(오프라인 저장본의 손상 장 복구 신고).
+    var decodeFailureReported by remember(image.url, image.referer, refreshNonce) { mutableStateOf(false) }
 
     val request = remember(image.url, image.referer, refreshNonce, retryNonce) {
         ImageRequest.Builder(context)
@@ -114,11 +117,17 @@ fun ChapterImage(
     }
 
     // 한 번은 스스로 다시 받아 본다. 네트워크가 잠깐 흔들린 경우가 많기 때문이다.
+    // 자동 재시도 뒤에도 실패하면(오프라인 파일이면 손상) 한 번만 [onDecodeFailure]로 알린다.
     LaunchedEffect(state) {
-        if (state is AsyncImagePainter.State.Error && !autoRetried) {
-            autoRetried = true
-            delay(AutoRetryDelayMs)
-            retryNonce++
+        if (state is AsyncImagePainter.State.Error) {
+            if (!autoRetried) {
+                autoRetried = true
+                delay(AutoRetryDelayMs)
+                retryNonce++
+            } else if (!decodeFailureReported) {
+                decodeFailureReported = true
+                onDecodeFailure?.invoke()
+            }
         }
     }
 
@@ -256,7 +265,8 @@ fun HalfPageImage(
     hideWhenTiny: Boolean = true,
     refreshNonce: Int = 0,
     sharpening: SharpeningLevel = SharpeningLevel.OFF,
-    onSize: ((ImageSize) -> Unit)? = null
+    onSize: ((ImageSize) -> Unit)? = null,
+    onDecodeFailure: (() -> Unit)? = null
 ) {
     if (side == HalfSide.FULL) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -267,7 +277,8 @@ fun HalfPageImage(
                 hideWhenTiny = hideWhenTiny,
                 refreshNonce = refreshNonce,
                 sharpening = sharpening,
-                onSize = onSize
+                onSize = onSize,
+                onDecodeFailure = onDecodeFailure
             )
         }
         return
@@ -283,7 +294,8 @@ fun HalfPageImage(
             // 두 배 너비로 그린 그림의 가운데는 두 반쪽의 경계라, 실패 안내는 보이는 쪽 반에 놓는다.
             errorAlignment = if (side == HalfSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
             sharpening = sharpening,
-            onSize = onSize
+            onSize = onSize,
+            onDecodeFailure = onDecodeFailure
         )
     }
 }
