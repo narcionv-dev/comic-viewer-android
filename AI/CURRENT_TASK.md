@@ -70,7 +70,11 @@
 
 ## Final Result
 
-- (PR 제출 후 갱신 예정)
+- **PR**: [#25](https://github.com/narcionv-dev/comic-viewer-android/pull/25) — `feat/p0-1-backup-ui` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/p0-1-backup-ui` · **커밋**: `30fd927`(기준 `main` `a8e5dac`) + 문서 Final Result 갱신 커밋
+- **로컬 검증**: `testDebugUnitTest --offline --max-workers=1` **656건 통과(실패 0, 72 파일)** · `assembleDebug --offline --max-workers=1` 성공(12.2MiB debug APK)
+- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → CI(`Unit test core` + `assembleDebug`) 통과 → `main` 병합 → CI APK로 실기기 SAF 저장/선택·복원 확인
+- **참고**: P0-1 엔진 허용 목록에 다운로드 목록 메타데이터는 없어(즐겨찾기·보관함·이어보기 위치·최근 기록·화면 설정·주소 설정만) 화면 안내에도 제외로 적었다. 다운로드 목록 메타데이터 포함은 후속 확장 후보다.
 
 ---
 
