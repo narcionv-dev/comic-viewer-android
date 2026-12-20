@@ -90,9 +90,10 @@
 
 ## Final Result
 
-- **PR**: (생성 뒤 갱신) — `feat/p1-dig-ui` → `main` (**자동 병합 금지**)
-- **브랜치**: `feat/p1-dig-ui` (기준 `main` `8271eee`)
-- **남은 것**: PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+- **PR**: [#31](https://github.com/narcionv-dev/comic-viewer-android/pull/31) — `feat/p1-dig-ui` → `main` (**자동 병합 금지**)
+- **브랜치**: `feat/p1-dig-ui` (기준 `main` `8271eee`) · **커밋**: 구현 `a2106a0` + 이 Final Result 문서 커밋
+- **로컬 검증**: `testDebugUnitTest` **868/868 통과(실패 0, 85 스위트, 신규 34건)** · `assembleDebug` 성공(13,177,970 bytes debug APK)
+- **남은 것**: PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
 
 ---
 
