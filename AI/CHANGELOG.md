@@ -12,6 +12,23 @@
 
 ---
 
+## 2026-12-21 (P0-1 백업/복원 UI — SAF·미리보기·병합/덮어쓰기, `feat/p0-1-backup-ui`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `ui/home/BackupSection.kt`(신규) — 홈 설정 시트에 「전체 데이터 백업 및 복원」 구역 추가. `ActivityResultContracts.CreateDocument("application/zip")`로 `clickviewer-backup-YYYYMMDD-HHmm.zip` 저장, `OpenDocument()`(`application/zip`·`application/octet-stream`·`*/*`)로 복원 파일 선택. `rememberCoroutineScope()` + `Dispatchers.IO`에서 `AndroidBackup.engine(appContext)`의 `exportTo`/`inspect`/`restore`를 실행하고 스트림은 `use { }`로 닫는다. 진행 중 로딩 인디케이터·버튼 비활성화
+  - 복원 미리보기 대화상자 — 항목 6개(즐겨찾기·보관함·이어보기 위치·최근 기록·화면 설정·주소 설정) 개수, 만든 날짜·형식 버전, `warnings`, `hasCurrentData` 경고와 현재 개수 요약, 덮어쓰기 주의 문구. 「병합 복원 (MERGE)」/「덮어쓰기 복원 (OVERWRITE)」 선택, 덮어쓰기는 2차 확인 대화상자. `Invalid`·`Failure`는 AlertDialog로 사유 안내, `Success`는 모드별 결과 문장+토스트
+  - `ui/home/BackupUiModel.kt`(신규) — 파일 이름·미리보기 행/요약·모드 라벨/힌트·오류/결과 문장·SAF MIME 상수(순수 JVM)
+  - `ui/i18n/BackupUiStrings.kt`(신규) — 이 구역 한국어 문구(`UiStrings` 무수정, 255 인자 한도 회피). 「API·링크 수정」의 주소 설정 백업과 포함/제외 항목·제목을 명확히 구분
+  - `ui/home/HomeSettingsSheet.kt` — `key(restoreRevision) { ApiSettingsSection() }` 아래 `BackupSection(onRestored = { restoreRevision++; vm.reloadAfterBackup() })` 배치
+  - `ui/ReaderViewModel.kt` — `reloadAfterBackup()` 추가(복원 뒤 최근 기록 재읽기). 설정·즐겨찾기·보관함은 DataStore 흐름으로 자동 반영
+  - 테스트: `ui/home/BackupUiTest.kt`(신규 18건)
+- **변경 파일**: 신규 `ui/home/BackupSection.kt`, `ui/home/BackupUiModel.kt`, `ui/i18n/BackupUiStrings.kt`, `app/src/test/java/com/kkabi/comicviewer/ui/home/BackupUiTest.kt`; 수정 `ui/home/HomeSettingsSheet.kt`, `ui/ReaderViewModel.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P0-1 버전 관리형 전체 백업/복원 엔진(PR #24, `a8e5dac`) 위에 ui 흐름(SAF 저장/열기·항목 수 미리보기·병합/덮어쓰기 선택·결과 안내) 연결
+- **테스트 결과**: `testDebugUnitTest --offline --max-workers=1` **656건 통과(실패 0, 72 파일)** — 기존 638 + 신규 18, `assembleDebug --offline --max-workers=1` 성공(12.2MiB debug APK, 12,801,726 bytes)
+- **주의사항**: `core/backup/`·`UiStrings`·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정. P0-1 엔진 허용 목록에 다운로드 목록 메타데이터는 없어(즐겨찾기·보관함·이어보기·최근 기록·화면 설정·주소 설정만) 화면 안내에도 다운로드 파일·목록은 제외로 적었다. 실기기 SAF 확인은 병합 후 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
+---
+
 ## 2026-12-21 (ApiSettings Compose UI 정리 + P1 이미지 디깅 파서 사양 정리)
 - **날짜**: 2026-12-21
 - **작업 내용**:

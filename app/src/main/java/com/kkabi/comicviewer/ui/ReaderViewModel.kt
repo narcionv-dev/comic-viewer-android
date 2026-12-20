@@ -529,6 +529,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         downloadConfig = downloads.downloadConfig.current()
     }
 
+    /**
+     * P0-1 전체 데이터 백업/복원이 끝난 뒤 화면 상태를 다시 읽는다.
+     *
+     * 설정·즐겨찾기·보관함은 DataStore 흐름([settings]·[favorites]·[library])이 자동 반영되지만,
+     * 최근 기록([recent])은 따로 읽어야 해서 여기서 한 번 새로 읽는다.
+     */
+    fun reloadAfterBackup() {
+        viewModelScope.launch { refreshRecent() }
+    }
+
     /** 저장해 둔 화를 지운다. */
     fun deleteDownload(url: String) {
         downloadStore.deleteChapter(url)
