@@ -68,6 +68,13 @@
 | 스레드·폴링 | 새 스레드·코루틴·폴링 없음. Firecrawl 실행은 기존 `FirecrawlUi` 그대로(기존 스레드 정리 위험 기록 유지) |
 | 정적 상태 | `ApiSettings.Target.origin` 문자열 4개만 유지. 새 헬퍼는 Context를 필드에 남기지 않는다 |
 
+## Final Result
+
+- **PR**: [#23](https://github.com/narcionv-dev/comic-viewer-android/pull/23) — `feat/api-settings-compose-ui` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/api-settings-compose-ui` · **커밋**: `f8f03ca`(기준 `main` `0ec8a8b`) + 문서 Final Result 갱신 커밋
+- **로컬 검증**: `testDebugUnitTest --offline --max-workers=1` 600건 통과(실패 0) · `assembleDebug --offline` 성공(12.1MB APK)
+- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → `main` 병합 → CI APK로 실기기 확인
+
 ---
 
 ## Task (2026-12-21) — P0-0 클릭뷰어 1.0.82 기준선 이식 (`feat/p0-0-clickviewer-baseline`)
