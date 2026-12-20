@@ -16,7 +16,8 @@ import org.json.JSONObject
 import java.io.IOException
 
 // 앱 전체에서 하나만 쓰는 DataStore. 이어보기(reader_positions)와 파일을 따로 둔다.
-private val Context.favoritePreferences: DataStore<Preferences> by preferencesDataStore(name = "comic_favorites")
+// P0-1 백업(core/backup)도 같은 DataStore 인스턴스를 읽고 쓴다(같은 파일에 두 번째 DataStore를 만들면 안 됨).
+internal val Context.favoritePreferences: DataStore<Preferences> by preferencesDataStore(name = "comic_favorites")
 
 /**
  * 즐겨찾기와 보관함(완독 표시)을 저장한다.
