@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-21 (P1 core: 3사 통합 파서 · 영속 다운로드 큐 — `core/parser/`, `core/dig/`, `feat/p1-core-parsers`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `core/parser/`(신규) — 스펙 §1.1 `SiteParser` 3함수(`listWorks`·`listEpisodes`·`extractImageUrls`)·`ParserContext`·`ParseOutcome`·`ExtractionStage`·`CountSource`·`DigImage`·`ExtractedEpisode`·`DynamicDomCollector` 계약
+    - `SiteOrigins`(호출 시점 `ApiSettings` origin), `PageFetcher`/`OkHttpPageFetcher`(OkHttp+CookieBridge+`RetryPolicy.viewer()` 3회·300→800ms+`ErrorClassifier`+2MiB 상한)
+    - `ConfigJs`/`ConfigJsParser`/`SiteConfigCache`(`{origin}/js/config.js` `dnsSrc`·`dnsSrc2`·`dnsSrc3`, 주석 무시, 프로토콜 상대→절대, https 아님·사설/로컬 호스트 거부, origin+`originRevision()` 키 캐시·origin 변경 즉시 무효)
+    - `CookManaSiteParser`(API `/api/detail/{id}` → `urls`·`folder3`·`dnsSrc2 kr` + `dnsSrc3` 폴백 → 정적 HTML → WebView DOM; `detail-paging` 회차 목록), `KmanaSiteParser`(실측 HTML 임베드 변수 + `KmanaUrlBuilder` `dealSrc(url, folder, folder2)` + `dnsSrc2→dnsSrc3` 폴백 → WebView DOM; 작품 페이지 링크 회차 목록), `MarumaruSpaParser`+`MarumaruDomParser`(정적 HTML·임베드 JSON → 스크립트가 부른 API/JSON → WebView DOM, 차단 감지)
+    - `EphemeralWebViewDomCollector` — `applicationContext`만 보관, 호출 안에서만 WebView 생성, `finally`에서 `stopLoading()`·`removeView`·`removeJavascriptInterface`·`destroy()`
+    - `SiteParserRegistry`(주소별 파서 선택·호출 시점 문맥·기본 3사 파서)
+  - `core/dig/`(신규) — `DigDownloadQueue`·`DigQueueModels`·`DigQueueJson`: 회차 동시성 2(1~3)·이미지 동시성 3(2~3), `RetryPolicy.download()`·`ErrorClassifier` 위 `.tmp`→검증→`%03d.<ext>` rename, `.partial/progress.json` 검증 지점·이어받기·목록 변경/손상 장만 재다운로드, `reportImageDecodeFailure`, 장 수 대조(`missingIndices` 0부터·`MissingImagesReport`)·`retryMissing`, 429 `Retry-After`(최대 300초) `WAITING_RETRY`·회차 재시도 3회, `dnsSrc2→dnsSrc3` 폴백(5xx/연결/시간 초과만), 401/403/캡차/Cloudflare `NEEDS_BROWSER`+`BrowserChallenge`, 시작 전 저장 공간 체크(`StatFs`)·저장 공간 부족 `StorageBlocked`/`PAUSED`, `queue_v1.json` 원자적 영속·복원·깨진 JSON 백업, `meta.json` 형식 3(기존 `ChapterDownloadStore` 호환), 도메인 변경 `DomainChangeNotice`/`DomainChanged`
+  - `localapi/ApiSettings.java` — `cookOrigin()` 공개화 + `kmanaOrigin()`·`marumaruOrigin()`·`originRevision()`(AtomicLong, init/save/restore에서 +1)만 추가(기존 시그니처 유지)
+  - `core/ComicExtractor.kt` — P1 파서가 맞는 주소는 `extractImageUrls`를 먼저 쓰고 `ParseOutcome.Failure`를 `ComicExtractException(message, viewerError)`로 옮긴다(회귀 없음, `RetryPolicy.viewer()` 이중 재시도 없음)
+  - 테스트 6파일 81건: `core/parser/{ConfigJsTest,CookKmanaParserTest,MarumaruParserTest,ApiSettingsBindingTest,WebViewCollectorContractTest}.kt`, `core/dig/DigDownloadQueueTest.kt`. `LocalHttpServer`에 경로별 상태·503 횟수·Content-Type 설정만 추가(기본 동작 불변)
+- **변경 파일**: 신규 `core/parser/*.kt` 11개, `core/dig/*.kt` 3개, 테스트 7파일; 수정 `localapi/ApiSettings.java`, `core/ComicExtractor.kt`, `app/src/test/.../core/LocalHttpServer.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P1 확정 스펙(PR #29 `AI/specs/P1_IMAGE_DIGGING_PARSER.md`)의 P1-parser-core + P1-queue-core — 쿡마나·kmana·마루마루 3사 통합 파서(도메인·CDN 호출 시점 추적), 3단 추출 폴백, 영속 다운로드 큐·부분 실패 복구·장 수 검증
+- **테스트 결과**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **834건 통과(실패 0, 오류 0, 84 스위트)** — 기존 753 + 신규 81, `assembleDebug` 성공(13,010,471 bytes debug APK)
+- **주의사항**: `ui/`·`AI/specs/P1_IMAGE_DIGGING_PARSER.md`·`UiStrings`·`build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정. 실측 전 API 경로·셀렉터 하드코딩 없음(마루마루 API·작품 목록은 `UNSUPPORTED_SITE`). 실기기 확인은 까바 `ui/dig/` 연결 후 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
 ## 2026-12-21 (P1 3사 통합 파서·영속 다운로드 큐 확정 스펙 최신화 — `AI/specs/`, `docs/p1-3site-parser-spec`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

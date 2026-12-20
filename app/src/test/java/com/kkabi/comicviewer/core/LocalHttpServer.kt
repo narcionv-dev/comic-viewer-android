@@ -56,6 +56,18 @@ internal class LocalHttpServer {
     /** 경로별 이미지 지연(밀리초). 있으면 [imageDelayMs]보다 우선한다(장마다 다른 속도 흉내). */
     val imageDelayByPath: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
 
+    /** 경로별 이미지 강제 상태 코드(P1 큐 테스트: 특정 장만 503·404). */
+    val imageStatusByPath: MutableMap<String, Int> = Collections.synchronizedMap(HashMap())
+
+    /** 경로별 이미지 503 실패 횟수(소진되면 정상 응답). */
+    val imageFailuresByPath: MutableMap<String, AtomicInteger> = Collections.synchronizedMap(HashMap())
+
+    /** 경로별 페이지 강제 상태 코드(JSON API 404 흉내 등). */
+    val pageStatusByPath: MutableMap<String, Int> = Collections.synchronizedMap(HashMap())
+
+    /** 경로별 페이지 Content-Type(기본 `text/html; charset=utf-8`). */
+    val pageContentTypeByPath: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
+
     /** 페이지 응답을 이만큼 늦춘다(소설 묶음 취소 테스트용). */
     @Volatile
     var pageDelayMs = 0L
@@ -166,8 +178,23 @@ internal class LocalHttpServer {
                         try {
                             val delayMs = imageDelayByPath[path] ?: imageDelayMs
                             if (delayMs > 0L) Thread.sleep(delayMs)
+                            val forcedPerPath = imageStatusByPath[path]
+                            val pathFailures = imageFailuresByPath[path]
                             when {
                                 dropImages -> return
+                                forcedPerPath != null -> respond(
+                                    output,
+                                    forcedPerPath,
+                                    "forced:$forcedPerPath".toByteArray(),
+                                    "text/plain",
+                                    retryAfterHeader()
+                                )
+                                pathFailures != null && consume(pathFailures) -> respond(
+                                    output,
+                                    503,
+                                    "busy".toByteArray(),
+                                    "text/plain"
+                                )
                                 imageHtml != null -> respond(
                                     output,
                                     imageHtmlStatus,
@@ -202,6 +229,12 @@ internal class LocalHttpServer {
                         }
                     }
                     path == "/missing" -> respond(output, 404, "not found".toByteArray(), "text/plain")
+                    pageStatusByPath[path] != null -> respond(
+                        output,
+                        pageStatusByPath[path]!!,
+                        pageHtml.toByteArray(),
+                        pageContentTypeByPath[path] ?: "text/html; charset=utf-8"
+                    )
                     pageStatus != null -> respond(
                         output,
                         pageStatus!!,
@@ -212,7 +245,12 @@ internal class LocalHttpServer {
                     consume(pageFailures) -> respond(output, 503, "busy".toByteArray(), "text/plain")
                     else -> {
                         if (pageDelayMs > 0L) Thread.sleep(pageDelayMs)
-                        respond(output, 200, (pageHtmlByPath[path] ?: pageHtml).toByteArray(), "text/html; charset=utf-8")
+                        respond(
+                            output,
+                            200,
+                            (pageHtmlByPath[path] ?: pageHtml).toByteArray(),
+                            pageContentTypeByPath[path] ?: "text/html; charset=utf-8"
+                        )
                     }
                 }
             } catch (ignored: IOException) {
