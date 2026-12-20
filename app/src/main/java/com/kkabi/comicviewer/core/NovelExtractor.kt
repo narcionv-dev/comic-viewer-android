@@ -1,5 +1,9 @@
 package com.kkabi.comicviewer.core
 
+import com.kkabi.comicviewer.core.error.ClassifiedError
+import com.kkabi.comicviewer.core.error.ErrorClassifier
+import com.kkabi.comicviewer.core.error.RetryPolicy
+import com.kkabi.comicviewer.core.error.ViewerError
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
@@ -13,8 +17,14 @@ import java.io.IOException
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 
-/** 웹소설 페이지를 열거나 본문을 찾지 못했을 때 던진다. message는 사용자에게 그대로 보여 줄 수 있는 문장이다. */
-class NovelExtractException(message: String) : Exception(message)
+/**
+ * 웹소설 페이지를 열거나 본문을 찾지 못했을 때 던진다. message는 사용자에게 그대로 보여 줄 수 있는 문장이다.
+ * P0-2 분류([viewerError])를 함께 들고 있어 화면(까바)이 원인별 안내·재시도를 고를 수 있다.
+ */
+class NovelExtractException(
+    message: String,
+    override val viewerError: ViewerError = ErrorClassifier.fromMessage(message)
+) : Exception(message), ClassifiedError
 
 /**
  * 웹소설 한 화의 HTML에서 제목·본문 문단·이전/다음 화 주소·작품명을 뽑는다.
@@ -33,12 +43,17 @@ class NovelExtractException(message: String) : Exception(message)
  * 네트워크 작업이므로 IO 스레드에서 부른다. 일시적인 실패(연결·읽기 오류, HTTP 502/503/504)는
  * 잠깐 쉬었다가 최대 [MAX_RETRIES]번 다시 시도하고, 403/404 같은 4xx는 곧바로 실패한다.
  */
-class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
+class NovelExtractor(
+    private val client: OkHttpClient = defaultClient(),
+    /** P0-2 재시도 정책(기본: 최대 3번 시도, 300ms→800ms). */
+    private val retryPolicy: RetryPolicy = RetryPolicy.viewer()
+) {
 
     /**
      * [rawUrl]의 화를 열어 [NovelChapter]를 만든다. 네트워크 작업이므로 IO 스레드에서 호출한다.
      *
-     * 다시 해 볼 만한 실패는 최대 [MAX_RETRIES]번 재시도하고, 끝내 실패하면
+     * 분류([NovelExtractException.viewerError])가 재시도 가능하다고 한 실패(연결·시간 초과·429·일부 5xx)는
+     * [retryPolicy]에 따라 최대 [RetryPolicy.maxAttempts]번까지 다시 시도하고, 끝내 실패하면
      * 사용자에게 그대로 보여 줄 수 있는 한국어 `message`를 가진 [NovelExtractException]을 던진다.
      */
     fun extract(rawUrl: String): NovelChapter {
@@ -47,15 +62,19 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
         while (true) {
             try {
                 return extractOnce(url)
-            } catch (transient: TransientFailure) {
-                val message = transient.message ?: "페이지를 열지 못했어요."
-                if (attempt >= MAX_RETRIES) throw NovelExtractException(message)
-                attempt++
-                try {
-                    Thread.sleep(RETRY_DELAY_MS)
-                } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw NovelExtractException(message)
+            } catch (e: NovelExtractException) {
+                val error = e.viewerError
+                val attemptsDone = attempt + 1
+                if (!retryPolicy.shouldRetry(error, attemptsDone)) throw e
+                attempt = attemptsDone
+                val wait = retryPolicy.delayFor(error, attempt) ?: 0L
+                if (wait > 0L) {
+                    try {
+                        Thread.sleep(wait)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw e
+                    }
                 }
             }
         }
@@ -80,21 +99,37 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
      */
     fun parseHtml(html: String, url: String): NovelChapter {
         val source = html.trim()
-        if (source.isEmpty()) throw NovelExtractException("화면 내용을 읽지 못했어요.")
+        if (source.isEmpty()) {
+            throw NovelExtractException(
+                "화면 내용을 읽지 못했어요.",
+                ErrorClassifier.parseOrEmpty(url = url, causeCode = "EMPTY_HTML", retryPolicy = retryPolicy)
+            )
+        }
         if (source.length > MAX_RENDERED_HTML_CHARS) {
-            throw NovelExtractException("페이지가 너무 커서 열지 못했어요.")
+            throw NovelExtractException(
+                "페이지가 너무 커서 열지 못했어요.",
+                ErrorClassifier.parseOrEmpty(url = url, causeCode = "TOO_LARGE", retryPolicy = retryPolicy)
+            )
         }
         val target = normalizeUrl(url)
         // 사이트 전용 소스가 있는 곳은 그 소스로 열어야 이전/다음 화·작품명이 맞는다(화면 DOM보다 정확하다).
         if (MarumaruUrls.isMarumaruHost(target.toHttpUrlOrNull()?.host.orEmpty())) {
-            throw NovelExtractException(SITE_HAS_OWN_SOURCE_MESSAGE)
+            throw NovelExtractException(
+                SITE_HAS_OWN_SOURCE_MESSAGE,
+                ErrorClassifier.unsupportedSite(url = target, causeCode = "OWN_SOURCE")
+            )
         }
         val chapter = parsePage(source, target)
-        if (chapter.charCount < MIN_BODY_CHARS) throw NovelExtractException(RENDERED_TOO_SHORT_MESSAGE)
+        if (chapter.charCount < MIN_BODY_CHARS) {
+            throw NovelExtractException(
+                RENDERED_TOO_SHORT_MESSAGE,
+                ErrorClassifier.parseOrEmpty(url = target, causeCode = "TOO_SHORT", retryPolicy = retryPolicy)
+            )
+        }
         return chapter
     }
 
-    /** [extract]의 한 번의 시도. 다시 해 볼 만한 실패는 [TransientFailure]로 알린다. */
+    /** [extract]의 한 번의 시도. 실패는 분류([ViewerError])를 붙인 [NovelExtractException]으로 알린다. */
     private fun extractOnce(url: String): NovelChapter {
         val request = Request.Builder()
             .url(url)
@@ -106,50 +141,68 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            throw TransientFailure("페이지를 열지 못했어요: ${e.message}")
+            throw NovelExtractException(
+                "페이지를 열지 못했어요: ${e.message}",
+                ErrorClassifier.classifyThrowable(e, url = url, retryPolicy = retryPolicy)
+            )
         }
 
         response.use { resp ->
-            if (!resp.isSuccessful) {
-                val message = "페이지를 열지 못했어요 (HTTP ${resp.code})"
-                if (resp.code in RETRYABLE_CODES) throw TransientFailure(message)
-                throw NovelExtractException(message)
-            }
             val finalUrl = resp.request.url.toString()
+            if (!resp.isSuccessful) {
+                val hint = runCatching { resp.peekBody(ERROR_BODY_HINT_BYTES).string() }.getOrDefault("")
+                val viewerError = ErrorClassifier.classifyHttp(
+                    statusCode = resp.code,
+                    url = finalUrl,
+                    retryAfterMillis = ErrorClassifier.parseRetryAfter(
+                        resp.header("Retry-After"),
+                        maxMillis = retryPolicy.maxSuggestedWaitMs
+                    ),
+                    bodyHint = hint,
+                    retryPolicy = retryPolicy,
+                    isCloudflare = resp.header("Server")?.contains("cloudflare", ignoreCase = true) == true
+                )
+                throw NovelExtractException("페이지를 열지 못했어요 (HTTP ${resp.code})", viewerError)
+            }
             val contentType = resp.header("Content-Type").orEmpty()
             if (contentType.startsWith("image/", ignoreCase = true)) {
-                throw NovelExtractException("이미지 주소예요. 소설 화면의 주소를 넣어 주세요.")
+                throw NovelExtractException(
+                    "이미지 주소예요. 소설 화면의 주소를 넣어 주세요.",
+                    ErrorClassifier.unsupportedSite(url = finalUrl, causeCode = "IMAGE_URL")
+                )
             }
 
-            val body = resp.body ?: throw NovelExtractException("페이지 내용을 읽지 못했어요.")
+            val body = resp.body ?: throw NovelExtractException(
+                "페이지 내용을 읽지 못했어요.",
+                ErrorClassifier.parseOrEmpty(finalUrl, causeCode = "EMPTY_BODY", retryPolicy = retryPolicy)
+            )
             val bytes = try {
                 body.bytes()
             } catch (e: IOException) {
-                throw TransientFailure("페이지 내용을 읽지 못했어요: ${e.message}")
+                throw NovelExtractException(
+                    "페이지 내용을 읽지 못했어요: ${e.message}",
+                    ErrorClassifier.classifyThrowable(e, url = finalUrl, retryPolicy = retryPolicy)
+                )
             }
             if (bytes.size > MAX_HTML_BYTES) {
-                throw NovelExtractException("페이지가 너무 커서 열지 못했어요.")
+                throw NovelExtractException(
+                    "페이지가 너무 커서 열지 못했어요.",
+                    ErrorClassifier.parseOrEmpty(finalUrl, causeCode = "TOO_LARGE", retryPolicy = retryPolicy)
+                )
             }
 
             return parsePage(decode(bytes, body.contentType()), finalUrl)
         }
     }
 
-    /** 다시 시도하면 성공할 수 있는 실패. [message]는 사용자에게 보여 줄 문장이다. */
-    private class TransientFailure(message: String) : Exception(message)
-
     companion object {
         /** 사이트들이 모바일 브라우저가 아니면 다른 페이지를 주는 경우가 많아 모바일 UA를 쓴다. */
         const val UA = ComicExtractor.UA
 
-        /** 일시적인 실패를 다시 시도하는 횟수(처음 시도 말고 추가로). */
-        private const val MAX_RETRIES = 2
+        /** 일시적인 실패를 다시 시도하는 기본 최대 횟수(처음 시도 말고 추가로, [RetryPolicy.viewer]와 같은 값). */
+        internal const val MAX_RETRIES = 2
 
-        /** 다시 시도하기 전에 쉬는 시간. 사이트에 부담을 주지 않을 만큼만 짧게. */
-        private const val RETRY_DELAY_MS = 300L
-
-        /** 잠시 뒤 다시 부르면 성공할 수 있는 서버 오류. */
-        private val RETRYABLE_CODES = setOf(502, 503, 504)
+        private const val ERROR_BODY_HINT_BYTES = 16L * 1024
 
         private const val MAX_HTML_BYTES = 3 * 1024 * 1024
 
@@ -339,12 +392,20 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
         /** 사용자가 넣은 주소를 정리한다. 스킴이 없으면 https로 붙인다. */
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim()
-            if (trimmed.isEmpty()) throw NovelExtractException("인터넷 주소를 입력해 주세요.")
+            if (trimmed.isEmpty()) {
+                throw NovelExtractException(
+                    "인터넷 주소를 입력해 주세요.",
+                    ErrorClassifier.unsupportedSite(causeCode = "EMPTY_URL")
+                )
+            }
             val withScheme =
                 if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
                 else "https://$trimmed"
             val parsed = withScheme.toHttpUrlOrNull()
-                ?: throw NovelExtractException("인터넷 주소를 확인해 주세요: $raw")
+                ?: throw NovelExtractException(
+                    "인터넷 주소를 확인해 주세요: $raw",
+                    ErrorClassifier.unsupportedSite(url = trimmed, causeCode = "INVALID_URL")
+                )
             return parsed.toString()
         }
 
@@ -379,16 +440,30 @@ class NovelExtractor(private val client: OkHttpClient = defaultClient()) {
             val content = pickContent(doc, rule)
             if (content == null) {
                 if (looksScriptOnly(doc)) {
-                    throw NovelExtractException(SCRIPT_ONLY_MESSAGE)
+                    throw NovelExtractException(
+                        SCRIPT_ONLY_MESSAGE,
+                        ErrorClassifier.unsupportedSite(url = finalUrl, causeCode = "SCRIPT_ONLY")
+                    )
                 }
-                throw NovelExtractException("이 페이지에서 소설 본문을 찾지 못했어요.")
+                throw NovelExtractException(
+                    "이 페이지에서 소설 본문을 찾지 못했어요.",
+                    ErrorClassifier.classifyHtml(html, finalUrl, fallbackCauseCode = "NO_CONTENT")
+                )
             }
 
             val title = pickTitle(doc, rule, finalUrl)
             val paragraphs = stripTitleEcho(paragraphsOf(content), title)
             if (paragraphs.isEmpty()) {
-                if (looksScriptOnly(doc)) throw NovelExtractException(SCRIPT_ONLY_MESSAGE)
-                throw NovelExtractException("이 페이지에서 소설 본문을 찾지 못했어요.")
+                if (looksScriptOnly(doc)) {
+                    throw NovelExtractException(
+                        SCRIPT_ONLY_MESSAGE,
+                        ErrorClassifier.unsupportedSite(url = finalUrl, causeCode = "SCRIPT_ONLY")
+                    )
+                }
+                throw NovelExtractException(
+                    "이 페이지에서 소설 본문을 찾지 못했어요.",
+                    ErrorClassifier.classifyHtml(html, finalUrl, fallbackCauseCode = "NO_CONTENT")
+                )
             }
 
             return NovelChapter(

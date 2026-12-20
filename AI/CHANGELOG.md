@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-21 (P0-2 오류 분류·재시도 코어 — `core/error/`, `feat/p0-2-core-errors`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `core/error/ViewerError.kt`(신규) — `ViewerErrorCategory`(CONNECTION_FAILED·TIMEOUT·RATE_LIMITED_OR_BLOCKED·AUTH_OR_CAPTCHA·UNSUPPORTED_SITE·SERVER_ERROR·PARSE_OR_EMPTY + NOT_FOUND·UNKNOWN), `ViewerErrorScope`(SITE_CONNECTION·CHAPTER_IMAGE), `ClassifiedError`, `ViewerError`(category·retryable·suggestedWaitMs·safeSummary·causeCode·httpStatus·scope·host, `isBlocked`·`suggestsBrowser`), `ErrorSanitizer`(호스트만 남기는 `safeHost`/`safeUrl`, Authorization/Bearer/토큰/API 키 마스킹 `maskSecrets`, 분류별 한국어 `safeSummary`)
+  - `core/error/RetryPolicy.kt`(신규) — 기존 `core/download/RetryPolicy`를 옮겨 확장(`shouldRetry`·`delayFor`·`maxSuggestedWaitMs`). `RetryPolicy.download()`은 기존 6회·지터 0.2 유지, `RetryPolicy.viewer()`는 3회·300ms→800ms. `core/download/DownloadEngine.kt`는 클래스를 지우고 `typealias RetryPolicy`만 남겨 기존 호출·테스트 호환
+  - `core/error/ErrorClassifier.kt`(신규) — `classifyHttp`(429 `Retry-After`·403 차단/캡차/로그인/Cloudflare·401·404/410·408·451·400·5xx, 501/505만 영구), `classifyThrowable`(SocketTimeout·InterruptedIO·DNS·Connect·NoRoute·Socket·TLS·IllegalArgument/MalformedURL·원인 체인), `classifyHtml`, `parseRetryAfter`(초·RFC 1123 날짜·상한), `parseOrEmpty`·`unsupportedSite`·`fromMessage`, `fromDownloadResult`(+`DownloadResult.toViewerError`)
+  - `ComicExtractor`·`NovelExtractor`·`MarumaruNovelSource` — `RetryPolicy` 기반 재시도 루프로 통일(429·일부 5xx·시간 초과·연결 오류 재시도, 403/404/캡차/로그인/파싱 실패 즉시 실패). 기존 메시지 문장 유지, `ComicExtractException`·`NovelExtractException`에 `viewerError` 추가. `MarumaruNovelSource` `SiteHttpResponse.headers`(기본 빈 맵) 추가
+  - `ChapterDownloadStore.DownloadIssue` — `viewerError: ViewerError? = null` 추가(이미지 범위 `CHAPTER_IMAGE`, `ErrorClassifier.fromDownloadResult`로 채움). 기존 필드·`DownloadState` 불변
+  - 테스트: `core/error/{ErrorSanitizerTest,RetryPolicyTest,ErrorClassifierTest,CoreErrorIntegrationTest}.kt` 신규 59건, `LocalHttpServer`에 페이지 상태·`Retry-After` 설정 추가(기본 동작 불변)
+- **변경 파일**: 신규 `core/error/{ViewerError,RetryPolicy,ErrorClassifier}.kt`, 테스트 `core/error/{ErrorSanitizerTest,RetryPolicyTest,ErrorClassifierTest,CoreErrorIntegrationTest}.kt`; 수정 `core/ComicExtractor.kt`, `core/NovelExtractor.kt`, `core/MarumaruNovelSource.kt`, `core/ChapterDownloadStore.kt`, `core/download/DownloadEngine.kt`, `app/src/test/java/com/kkabi/comicviewer/core/LocalHttpServer.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P0-2 오류 원인별 안내·재시도 — 문자열 하나로 뭉개던 실패를 분류·재시도 가능 여부·권장 대기·가려진 요약으로 나눠 까바 `ui/`가 원인별 안내·재시도 버튼·부가 행동을 고를 수 있게 함
+- **테스트 결과**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **725건 통과(실패 0, 77 스위트)** — P0-2 신규 59건 포함(P0-3 병합 뒤 리베이스), `assembleDebug` 성공(debug APK)
+- **주의사항**: `ui/`·`localapi/ApiSettingsSection.kt`·`localapi/FirecrawlUi.java`·`localapi/CookViewer.java`(까바 P0-3 영역)·`UiStrings`·`build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml` 무수정. 기존 예외 메시지·`DownloadResult`·`DownloadState` 시그니처 유지(하위 호환). `safeSummary`에는 경로·쿼리·사용자 정보·API 키가 들어가지 않는다(호스트·HTTP 상태만). 실기기 P0-2 `ui/` 연결 확인은 까바 작업 뒤.
+
 ## 2026-12-21 (P0-3 Firecrawl 외부 전송 사전 고지·동의 + FirecrawlUi 닫힘 가드, `feat/p0-3-firecrawl-notice`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

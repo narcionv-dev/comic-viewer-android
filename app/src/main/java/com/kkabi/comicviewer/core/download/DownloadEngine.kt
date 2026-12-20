@@ -671,35 +671,10 @@ class DownloadEngine(
 }
 
 /**
- * 재시도 정책.
- *
- * 기본값은 최대 6번 시도(처음 1번 + 재시도 5번)이고, 다시 시도하기 전에
- * 300ms → 800ms → 2초 → 4초 → 8초(+지터)만큼 쉰다. 429의 `Retry-After`가 있으면 그 값을 먼저 쓴다.
+ * P0-2에서 재시도 정책을 [com.kkabi.comicviewer.core.error.RetryPolicy]로 옮겼다.
+ * 기존 `core/download` 코드·테스트가 쓰던 이름은 이 별칭으로 그대로 유지한다.
  */
-class RetryPolicy(
-    /** 최대 시도 횟수(처음 시도 포함). */
-    val maxAttempts: Int = 6,
-    private val stepsMillis: List<Long> = listOf(300L, 800L, 2_000L, 4_000L, 8_000L),
-    /** ±비율만큼 흔들어 같은 순간에 몰리지 않게 한다. 0이면 정확히 [stepsMillis]. */
-    val jitterRatio: Double = 0.2,
-    private val random: Random = Random.Default
-) {
-
-    init {
-        require(maxAttempts >= 1) { "maxAttempts는 1 이상이어야 해요." }
-    }
-
-    /** [retryIndex]번째 재시도(1부터) 전에 쉴 시간. */
-    fun backoffMillis(retryIndex: Int): Long {
-        if (stepsMillis.isEmpty()) return 0L
-        val base = stepsMillis[(retryIndex - 1).coerceIn(0, stepsMillis.size - 1)]
-        if (jitterRatio <= 0.0) return base
-        val low = (base * (1.0 - jitterRatio)).toLong().coerceAtLeast(0L)
-        val high = (base * (1.0 + jitterRatio)).toLong()
-        if (high <= low) return base
-        return low + random.nextLong(high - low + 1)
-    }
-}
+typealias RetryPolicy = com.kkabi.comicviewer.core.error.RetryPolicy
 
 /** 실패 이유를 사용자에게 보여 줄 한국어 문장으로 바꾼다. */
 object DownloadMessages {

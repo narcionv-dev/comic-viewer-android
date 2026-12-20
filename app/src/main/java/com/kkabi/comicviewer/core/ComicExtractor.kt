@@ -1,6 +1,10 @@
 package com.kkabi.comicviewer.core
 
 import com.kkabi.comicviewer.core.download.CookieBridge
+import com.kkabi.comicviewer.core.error.ClassifiedError
+import com.kkabi.comicviewer.core.error.ErrorClassifier
+import com.kkabi.comicviewer.core.error.RetryPolicy
+import com.kkabi.comicviewer.core.error.ViewerError
 import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
 import com.kkabi.comicviewer.localapi.ApiSettings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -12,8 +16,14 @@ import java.io.IOException
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 
-/** 페이지를 열거나 이미지를 찾지 못했을 때 던진다. message는 사용자에게 그대로 보여 줄 수 있는 문장이다. */
-class ComicExtractException(message: String) : Exception(message)
+/**
+ * 페이지를 열거나 이미지를 찾지 못했을 때 던진다. message는 사용자에게 그대로 보여 줄 수 있는 문장이다.
+ * P0-2 분류([viewerError])를 함께 들고 있어 화면(까바)이 원인별 안내·재시도를 고를 수 있다.
+ */
+class ComicExtractException(
+    message: String,
+    override val viewerError: ViewerError = ErrorClassifier.fromMessage(message)
+) : Exception(message), ClassifiedError
 
 /** [ComicExtractor.parsePage]의 결과. 이미지 주소는 모두 절대 주소다. */
 data class ParsedPage(
@@ -40,14 +50,17 @@ class ComicExtractor(
     /** 사이트별 추출 규칙. 주소에 맞는 소스가 없으면 범용 소스가 맡는다. */
     private val registry: ComicSiteSourceRegistry = ComicSiteSourceRegistry.default(),
     /** 브라우저가 이미 통과한 세션(없으면 익명 요청). */
-    private val cookieBridge: CookieBridge = CookieBridge.None
+    private val cookieBridge: CookieBridge = CookieBridge.None,
+    /** P0-2 재시도 정책(기본: 최대 3번 시도, 300ms→800ms). */
+    private val retryPolicy: RetryPolicy = RetryPolicy.viewer()
 ) {
 
     /**
      * [rawUrl]을 열어 [ComicChapter]를 만든다. 네트워크 작업이므로 IO 스레드에서 호출한다.
      *
-     * 일시적인 실패(연결·읽기 오류, HTTP 502/503/504)는 잠깐 쉬었다가 최대 [MAX_RETRIES]번 다시 시도한다.
-     * 403/404 같은 4xx는 다시 시도해도 달라지지 않으므로 곧바로 [ComicExtractException]을 던진다.
+     * 분류([ComicExtractException.viewerError])가 재시도 가능하다고 한 실패(연결·시간 초과·429·일부 5xx)는
+     * [retryPolicy]에 따라 잠깐 쉬었다가 최대 [RetryPolicy.maxAttempts]번까지 다시 시도한다.
+     * 403/404·캡차/로그인·파싱 실패처럼 다시 해도 달라지지 않는 실패는 곧바로 던진다.
      */
     fun extract(rawUrl: String): ComicChapter {
         val url = normalizeUrl(rawUrl)
@@ -55,21 +68,25 @@ class ComicExtractor(
         while (true) {
             try {
                 return extractOnce(url)
-            } catch (e: TransientFailure) {
-                val message = e.message ?: "페이지를 열지 못했어요."
-                if (attempt >= MAX_RETRIES) throw ComicExtractException(message)
-                attempt++
-                try {
-                    Thread.sleep(RETRY_DELAY_MS)
-                } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw ComicExtractException(message)
+            } catch (e: ComicExtractException) {
+                val error = e.viewerError
+                val attemptsDone = attempt + 1
+                if (!retryPolicy.shouldRetry(error, attemptsDone)) throw e
+                attempt = attemptsDone
+                val wait = retryPolicy.delayFor(error, attempt) ?: 0L
+                if (wait > 0L) {
+                    try {
+                        Thread.sleep(wait)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw e
+                    }
                 }
             }
         }
     }
 
-    /** [extract]의 한 번의 시도. 다시 해 볼 만한 실패는 [TransientFailure]로 알린다. */
+    /** [extract]의 한 번의 시도. 실패는 분류([ViewerError])를 붙인 [ComicExtractException]으로 알린다. */
     private fun extractOnce(rawUrl: String): ComicChapter {
         val resolved = registry.resolve(rawUrl)
         val source = registry.forUrl(resolved)
@@ -90,16 +107,29 @@ class ComicExtractor(
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            throw TransientFailure("페이지를 열지 못했어요: ${e.message}")
+            throw ComicExtractException(
+                "페이지를 열지 못했어요: ${e.message}",
+                ErrorClassifier.classifyThrowable(e, url = url, retryPolicy = retryPolicy)
+            )
         }
 
         response.use { resp ->
-            if (!resp.isSuccessful) {
-                val message = "페이지를 열지 못했어요 (HTTP ${resp.code})"
-                if (resp.code in RETRYABLE_CODES) throw TransientFailure(message)
-                throw ComicExtractException(message)
-            }
             val finalUrl = resp.request.url.toString()
+            if (!resp.isSuccessful) {
+                val hint = runCatching { resp.peekBody(ERROR_BODY_HINT_BYTES).string() }.getOrDefault("")
+                val viewerError = ErrorClassifier.classifyHttp(
+                    statusCode = resp.code,
+                    url = finalUrl,
+                    retryAfterMillis = ErrorClassifier.parseRetryAfter(
+                        resp.header("Retry-After"),
+                        maxMillis = retryPolicy.maxSuggestedWaitMs
+                    ),
+                    bodyHint = hint,
+                    retryPolicy = retryPolicy,
+                    isCloudflare = resp.header("Server")?.contains("cloudflare", ignoreCase = true) == true
+                )
+                throw ComicExtractException("페이지를 열지 못했어요 (HTTP ${resp.code})", viewerError)
+            }
             val contentType = resp.header("Content-Type").orEmpty()
 
             // 주소 자체가 이미지인 경우
@@ -111,14 +141,23 @@ class ComicExtractor(
                 )
             }
 
-            val body = resp.body ?: throw ComicExtractException("페이지 내용을 읽지 못했어요.")
+            val body = resp.body ?: throw ComicExtractException(
+                "페이지 내용을 읽지 못했어요.",
+                ErrorClassifier.parseOrEmpty(finalUrl, causeCode = "EMPTY_BODY", retryPolicy = retryPolicy)
+            )
             val bytes = try {
                 body.bytes()
             } catch (e: IOException) {
-                throw TransientFailure("페이지 내용을 읽지 못했어요: ${e.message}")
+                throw ComicExtractException(
+                    "페이지 내용을 읽지 못했어요: ${e.message}",
+                    ErrorClassifier.classifyThrowable(e, url = finalUrl, retryPolicy = retryPolicy)
+                )
             }
             if (bytes.size > MAX_HTML_BYTES) {
-                throw ComicExtractException("페이지가 너무 커서 열지 못했어요.")
+                throw ComicExtractException(
+                    "페이지가 너무 커서 열지 못했어요.",
+                    ErrorClassifier.parseOrEmpty(finalUrl, causeCode = "TOO_LARGE", retryPolicy = retryPolicy)
+                )
             }
 
             val html = decode(bytes, body.contentType())
@@ -126,7 +165,15 @@ class ComicExtractor(
             val parsed = parsePage(html, finalUrl, dns.first, dns.second, registry)
 
             if (parsed.images.isEmpty()) {
-                throw ComicExtractException("이 페이지에서 불러올 수 있는 이미지를 찾지 못했어요.")
+                throw ComicExtractException(
+                    "이 페이지에서 불러올 수 있는 이미지를 찾지 못했어요.",
+                    ErrorClassifier.classifyHtml(
+                        html = html,
+                        url = finalUrl,
+                        retryPolicy = retryPolicy,
+                        fallbackCauseCode = "NO_IMAGES"
+                    )
+                )
             }
 
             return ComicChapter(
@@ -151,16 +198,8 @@ class ComicExtractor(
         const val DEFAULT_DNS2 = "https://www.pl3040.com"
 
         private const val MAX_HTML_BYTES = 2 * 1024 * 1024
+        private const val ERROR_BODY_HINT_BYTES = 16L * 1024
         private const val MAX_IMAGES = 120
-
-        /** 일시적인 실패를 다시 시도하는 횟수(처음 시도 말고 추가로). */
-        private const val MAX_RETRIES = 2
-
-        /** 다시 시도하기 전에 쉬는 시간. 사이트에 부담을 주지 않을 만큼만 짧게. */
-        private const val RETRY_DELAY_MS = 300L
-
-        /** 잠시 뒤 다시 부르면 성공할 수 있는 서버 오류. */
-        private val RETRYABLE_CODES = setOf(502, 503, 504)
 
         /** 광고·아이콘·로고처럼 만화 이미지가 아닌 것들을 거른다. */
         val SKIP_PATTERNS = Regex(
@@ -220,12 +259,20 @@ class ComicExtractor(
         /** 사용자가 넣은 주소를 정리한다. 스킴이 없으면 https로 붙인다. */
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim()
-            if (trimmed.isEmpty()) throw ComicExtractException("인터넷 주소를 입력해 주세요.")
+            if (trimmed.isEmpty()) {
+                throw ComicExtractException(
+                    "인터넷 주소를 입력해 주세요.",
+                    ErrorClassifier.unsupportedSite(causeCode = "EMPTY_URL")
+                )
+            }
             val withScheme =
                 if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
                 else "https://$trimmed"
             val parsed = withScheme.toHttpUrlOrNull()
-                ?: throw ComicExtractException("인터넷 주소를 확인해 주세요: $raw")
+                ?: throw ComicExtractException(
+                    "인터넷 주소를 확인해 주세요: $raw",
+                    ErrorClassifier.unsupportedSite(url = trimmed, causeCode = "INVALID_URL")
+                )
             return parsed.toString()
         }
 
@@ -434,9 +481,6 @@ class ComicExtractor(
             return String(bytes, charset ?: Charsets.UTF_8)
         }
     }
-
-    /** 다시 시도하면 성공할 수 있는 실패. [message]는 사용자에게 보여 줄 문장이다. */
-    private class TransientFailure(message: String) : Exception(message)
 
     /** 스크립트형 뷰어의 이미지 서버 주소를 /js/config.js에서 읽는다. 실패하면 기본값. */
     private fun resolveViewerDns(pageUrl: String): Pair<String, String> {

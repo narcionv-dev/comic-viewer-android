@@ -4,6 +4,138 @@
 
 ---
 
+## Task (2026-12-21) — P0-2 오류 분류·재시도 코어 (`feat/p0-2-core-errors`)
+
+- 기준: `main` `aec1742`(PR #25 병합 뒤) → 브랜치 `feat/p0-2-core-errors`
+- 범위: **`core/` 오류 분류·재시도 정책 + 단위 테스트 + AI 문서.** `ui/`·`localapi/ApiSettingsSection.kt`·`localapi/FirecrawlUi.java`·`localapi/CookViewer.java`·`UiStrings`·`app/build.gradle.kts`·`.github/workflows/` 무수정.
+- 협업: 까바가 P0-3(Firecrawl 외부 전송 사전 고지)를 같은 시기에 작업하므로 그 파일들은 건드리지 않는다. 까바가 이어서 P0-2 `ui/`(원인별 안내·재시도 버튼·부가 행동)를 이 공개 API 위에 붙인다.
+
+## Goal
+
+- 실패를 문자열 하나로 뭉개지 않고 **원인 분류**(`CONNECTION_FAILED`·`TIMEOUT`·`RATE_LIMITED_OR_BLOCKED`·`AUTH_OR_CAPTCHA`·`UNSUPPORTED_SITE`·`SERVER_ERROR`·`PARSE_OR_EMPTY` + `NOT_FOUND`·`UNKNOWN`)로 나눈다.
+- 분류마다 **재시도 가능 여부 · 권장 대기(`Retry-After`/지수 백오프) · 가려진 요약 · HTTP 상태/원인 코드 · 사이트 접속/회차 이미지 범위**를 함께 들고 다닌다.
+- 기존 예외 메시지(`ComicExtractException`·`NovelExtractException`)와 `ui/` 동작을 그대로 유지하면서, 분류를 예외·`DownloadIssue`에 함께 실어 준다.
+
+## Requirements
+
+- `core/error/ViewerError.kt` — `ViewerErrorCategory`·`ViewerErrorScope`·`ClassifiedError`·`ViewerError`(+`isBlocked`·`suggestsBrowser`)·`ErrorSanitizer`(호스트만 남기는 `safeHost`/`safeUrl`, `Authorization`·`Bearer`·토큰·API 키 마스킹 `maskSecrets`, 분류별 한국어 `safeSummary`).
+- `core/error/RetryPolicy.kt` — 기존 `core/download/RetryPolicy`를 옮겨 확장(`maxAttempts`·`backoffMillis`·`shouldRetry`·`delayFor`·`maxSuggestedWaitMs`). `RetryPolicy.download()`은 기존 6회·지터 0.2, `RetryPolicy.viewer()`는 3회·300ms→800ms. `core/download`에는 `typealias RetryPolicy`로 기존 이름을 유지한다.
+- `core/error/ErrorClassifier.kt` — `classifyHttp`(429/403/401/404/410/408/451/400/5xx, Cloudflare·캡차·로그인 본문 힌트, 429 `Retry-After`), `classifyThrowable`(SocketTimeout/InterruptedIO/DNS/Connect/Socket/TLS/InvalidURL/원인 체인), `classifyHtml`(캡차·로그인·Cloudflare·빈 결과), `parseRetryAfter`(초·RFC 1123 날짜·상한), `parseOrEmpty`·`unsupportedSite`·`fromMessage`, `fromDownloadResult`(+`DownloadResult.toViewerError`).
+- `ComicExtractor`·`NovelExtractor`·`MarumaruNovelSource` — `RetryPolicy`로 재시도 루프를 통일(429 + 일부 5xx + 연결/시간 초과, 403/404/캡차/로그인/파싱 실패는 즉시 실패). 기존 사용자 메시지 문장은 그대로 두고 `ComicExtractException`·`NovelExtractException`에 `viewerError`를 붙인다. `MarumaruNovelSource`의 `SiteHttpResponse`에 `headers`(기본 빈 맵)를 추가해 `Retry-After`·Cloudflare 헤더를 읽는다.
+- `ChapterDownloadStore.DownloadIssue` — `viewerError: ViewerError? = null` 추가(이미지 범위 `CHAPTER_IMAGE`, `ErrorClassifier.fromDownloadResult`로 채움). 기존 필드·동작은 그대로.
+- `UiStrings` 무수정(새 문구는 화면 쪽 별도 파일에 두도록 `safeSummary`·분류만 제공).
+
+## Files
+
+- 신규: `app/src/main/java/com/kkabi/comicviewer/core/error/{ViewerError,RetryPolicy,ErrorClassifier}.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/core/error/{ErrorSanitizerTest,RetryPolicyTest,ErrorClassifierTest,CoreErrorIntegrationTest}.kt`
+- 수정: `core/ComicExtractor.kt`, `core/NovelExtractor.kt`, `core/MarumaruNovelSource.kt`, `core/ChapterDownloadStore.kt`, `core/download/DownloadEngine.kt`(`RetryPolicy` 클래스를 `typealias`로), 테스트 헬퍼 `core/LocalHttpServer.kt`(페이지 상태·`Retry-After` 설정 추가, 기본 동작 불변), `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `ui/`, `localapi/ApiSettingsSection.kt`, `localapi/FirecrawlUi.java`, `localapi/CookViewer.java`, `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/build-apk.yml`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `ui/`·P0-3 파일(`ApiSettingsSection.kt`·`FirecrawlUi.java`·`CookViewer.java`) 수정 금지
+- `UiStrings` 항목 추가 금지, 고정 서명·`applicationId`·워크플로·매니페스트 수정 금지
+- 기존 예외 메시지 문장·`DownloadState` 서브타입·`DownloadResult` 공개 시그니처 변경 금지(하위 호환 유지)
+- `pr12.diff` 건드리지 않는다
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **715건 통과(실패 0, 76 스위트)** — 기존 656 + 신규 `core.error.*` 59(ErrorSanitizer 10·RetryPolicy 6·ErrorClassifier 27·CoreErrorIntegration 16)
+- [x] `assembleDebug` 성공(12,615,481 bytes debug APK)
+- [x] 모든 분류(7종 + NOT_FOUND·UNKNOWN)·재시도 여부·HTTP 429/403/5xx·타임아웃/연결 예외·캡차/로그인 힌트·미지원 호스트·`safeSummary` 마스킹(토큰·키·경로·사용자 정보 0건)을 단위 테스트로 고정
+- [x] `ComicExtractor`·`NovelExtractor`·`MarumaruNovelSource`·`ChapterDownloadStore`가 기존 메시지·시도 횟수(503 계열 3회, 404/403 1회)를 유지하며 `viewerError`를 채우는지 통합 테스트로 고정
+- [ ] PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·`main` 병합
+- [ ] 실기기: P0-2 `ui/` 연결 뒤 원인별 안내·재시도 버튼 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `GRADLE_USER_HOME=/workspace/tools/gradle-home ANDROID_USER_HOME=/workspace/.android JAVA_HOME=/workspace/tools/jdk PATH=/workspace/tools/jdk/bin:$PATH /workspace/tools/gradle-8.9/bin/gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **715 tests, 0 failed (76 suites)**
+- 신규 `core/error/`: `ErrorSanitizerTest` 10 · `RetryPolicyTest` 6 · `ErrorClassifierTest` 27 · `CoreErrorIntegrationTest` 16 = **59건**
+- `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 12,615,481 bytes
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `core/error/`는 순수 Kotlin(문자열·enum·데이터 클래스)이며 Activity·View·Context를 참조하지 않는다 |
+| WebView/Bitmap | 오류 분류 경로에 WebView·Bitmap 없음 |
+| 코루틴·스레드 | 새 전역 CoroutineScope·새 스레드 없음. 기존 `ComicExtractor`·`NovelExtractor`·`MarumaruNovelSource`의 블로킹 호출 안에서 기존처럼 `Thread.sleep`으로 재시도 대기만 한다(호출자 IO 스레드 유지) |
+| 스트림·응답 | `Response.peekBody(16KB)`로 오류 힌트만 읽고 응답은 기존 `use { }`로 닫는다. `RetryPolicy`·`ErrorClassifier`는 상태 없는 객체/불변 값만 둔다 |
+| 정적 상태 | `ErrorSanitizer`의 정규식 상수뿐. 가변 정적 상태·리스너 없음 |
+
+## P0-2 공개 API (까바 ui 연결용)
+
+```kotlin
+package com.kkabi.comicviewer.core.error
+
+enum class ViewerErrorCategory {
+    CONNECTION_FAILED, TIMEOUT, RATE_LIMITED_OR_BLOCKED, AUTH_OR_CAPTCHA,
+    UNSUPPORTED_SITE, SERVER_ERROR, PARSE_OR_EMPTY, NOT_FOUND, UNKNOWN
+}
+enum class ViewerErrorScope { SITE_CONNECTION, CHAPTER_IMAGE }
+interface ClassifiedError { val viewerError: ViewerError }
+
+data class ViewerError(
+    val category: ViewerErrorCategory,
+    val retryable: Boolean,
+    val suggestedWaitMs: Long?,      // 429 Retry-After 또는 백오프(재시도 불가면 null)
+    val safeSummary: String,         // 민감 정보 가린 진단 요약(호스트·HTTP 상태)
+    val causeCode: String? = null,   // HTTP_429 · DNS · CAPTCHA · NO_IMAGES …
+    val httpStatus: Int? = null,
+    val scope: ViewerErrorScope = ViewerErrorScope.SITE_CONNECTION,
+    val host: String? = null
+) { val isBlocked: Boolean; val suggestsBrowser: Boolean }
+
+object ErrorSanitizer {
+    fun safeHost(rawUrl: String?): String?
+    fun safeUrl(rawUrl: String?): String?
+    fun maskSecrets(text: String?): String
+    fun safeSummary(category: ViewerErrorCategory, httpStatus: Int? = null, host: String? = null): String
+}
+
+class RetryPolicy(
+    val maxAttempts: Int = 6,
+    stepsMillis: List<Long> = DEFAULT_STEPS_MILLIS,
+    val jitterRatio: Double = 0.2,
+    random: Random = Random.Default,
+    val maxSuggestedWaitMs: Long = DEFAULT_MAX_SUGGESTED_WAIT_MS
+) {
+    val maxRetries: Int
+    fun backoffMillis(retryIndex: Int): Long
+    fun shouldRetry(error: ViewerError, attemptsDone: Int): Boolean
+    fun delayFor(error: ViewerError, retryIndex: Int): Long?
+    companion object { fun download(): RetryPolicy; fun viewer(): RetryPolicy }
+}
+
+object ErrorClassifier {
+    fun classifyHttp(statusCode: Int, url: String? = null, retryAfterMillis: Long? = null, bodyHint: String? = null,
+        scope: ViewerErrorScope = SITE_CONNECTION, retryPolicy: RetryPolicy = RetryPolicy.viewer(), isCloudflare: Boolean = false): ViewerError
+    fun classifyThrowable(throwable: Throwable, url: String? = null, scope: ViewerErrorScope = SITE_CONNECTION, retryPolicy: RetryPolicy = RetryPolicy.viewer()): ViewerError
+    fun classifyHtml(html: String?, url: String? = null, scope: ViewerErrorScope = SITE_CONNECTION, retryPolicy: RetryPolicy = RetryPolicy.viewer(), fallbackCauseCode: String = "EMPTY_RESULT"): ViewerError
+    fun parseRetryAfter(headerValue: String?, nowMillis: Long = System.currentTimeMillis(), maxMillis: Long = 300_000L): Long?
+    fun parseOrEmpty(url: String? = null, causeCode: String = "EMPTY_RESULT", scope: ViewerErrorScope = SITE_CONNECTION, retryPolicy: RetryPolicy = RetryPolicy.viewer()): ViewerError
+    fun unsupportedSite(url: String? = null, causeCode: String = "UNSUPPORTED_SITE", retryPolicy: RetryPolicy = RetryPolicy.viewer()): ViewerError
+    fun fromMessage(message: String?, httpStatus: Int? = null, url: String? = null, scope: ViewerErrorScope = SITE_CONNECTION, retryPolicy: RetryPolicy = RetryPolicy.viewer()): ViewerError
+    fun fromDownloadResult(result: DownloadResult, url: String? = null, retryPolicy: RetryPolicy = RetryPolicy.viewer()): ViewerError?
+}
+fun DownloadResult.toViewerError(url: String? = null, retryPolicy: RetryPolicy = RetryPolicy.viewer()): ViewerError?
+```
+
+- 예외 연결: `ComicExtractException(message, viewerError = …)` · `NovelExtractException(message, viewerError = …)` — 기존 `message` 문장 불변, `viewerError` 추가.
+- 이미지 실패 연결: `DownloadIssue(..., viewerError: ViewerError? = null)` — `reason`·`message`·`statusCode`·`browser` 는 그대로 두고 `viewerError`(범위 `CHAPTER_IMAGE`)만 추가.
+- 기존 `com.kkabi.comicviewer.core.download.RetryPolicy`는 `com.kkabi.comicviewer.core.error.RetryPolicy`의 `typealias`로 남아 있다(기존 import·호출 그대로 컴파일).
+- 화면 예: `issue.viewerError` 또는 `ComicExtractException.viewerError`를 받아 `category`로 문장 선택, `retryable`로 재시도 버튼, `suggestedWaitMs`로 429 대기 안내, `suggestsBrowser`로 「브라우저로 열기」, `scope`로 사이트/이미지 문제 분리.
+
+## Final Result
+
+- **PR**: [#27](https://github.com/narcionv-dev/comic-viewer-android/pull/27) — `feat/p0-2-core-errors` → `main` (merge commit 규칙)
+- **브랜치**: `feat/p0-2-core-errors` · **커밋**: `ad17eea`(기준 `main` `d0f5250` — P0-3 병합 뒤 리베이스) + 이 Final Result 문서 커밋
+- **로컬 검증**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **725건 통과(실패 0, 77 스위트)** — P0-3 10건 + P0-2 신규 `core.error.*` 59건 포함 · `assembleDebug` 성공
+- **CI `Build APK`**: 리베이스 뒤 PR CI(`Unit test core` + `assembleDebug` + 고정 서명 검증) 통과·`main` merge commit으로 병합
+- **남은 것(상대 측)**: 까바가 이 공개 API 위에 P0-2 `ui/`(원인별 안내·재시도 버튼·부가 행동) 연결 → 실기기 확인
+
+---
+
 ## Task (2026-12-21) — P0-3 Firecrawl 외부 전송 사전 고지·동의 (`feat/p0-3-firecrawl-notice`)
 
 - 기준: `main` `aec1742`(PR #25 P0-1 ui 병합) → 브랜치 `feat/p0-3-firecrawl-notice` (**자동 병합 금지**)
