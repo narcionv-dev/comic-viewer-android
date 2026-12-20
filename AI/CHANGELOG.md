@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-21 (P0-0 클릭뷰어 1.0.82 기준선 이식 — localapi 14 + 연결 5파일)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `app/src/main/java/com/kkabi/comicviewer/localapi/*.java` 14개 이식 — `ApiSettings`, `Origin`, `ComicRoute`, `CookLink`, `CookTap`, `CookWeb`, `CookViewer`, `CookDiagnostic`, `SafeReport`, `NovelLink`, `NovelSite`, `NovelWeb`, `FirecrawlCore`, `FirecrawlUi`
+  - 컴파일 호환 2건: `FirecrawlCore` `com.click.fcjsoup.*` → 기존 `org.jsoup.*`(1.17.2), `ApiSettings.row(Composer)`에 `@Composable` 추가 + Kotlin `AndroidView` 래퍼가 쓸 `createView(Context)` 공개(Java `@Composable`은 Kotlin 컴포저블에서 바로 부를 수 없어서)
+  - 연결: `MainActivity.onCreate`의 `super.onCreate` 다음·`enableEdgeToEdge` 전에 `ApiSettings.init(this)` / `HomeSettingsSheet`의 `SheetHeader` 바로 아래 `ApiSettingsSection()`(AndroidView로 **주소 4개 변경 버튼, 소설·쿡마나 회차 웹으로 열기, 주소 설정 백업 보기·복원, Firecrawl 스위치·API 키 설정** 표시) / `HomeScreen`의 만화 열기 3곳 `if (!CookTap.tryOpen(url)) vm.load(url)` / `ComicExtractor.extractOnce`의 `ApiSettings.comicPageUrl(resolved)` 요청 주소 치환 / `MarumaruNovelSource`의 Referer·작품/회차 API·회차 주소·안내 문구를 `ApiSettings` 값으로, `isMarumaruHost`는 기존 `^marumaru\d+\.com$` OR `ApiSettings.isNovelSiteHost(host)`
+  - 기본 마루마루 소설 호스트 `https://marumaru118.com`(1.0.82 기준선). 114·115 등 다른 숫자 도메인 링크도 계속 인식하며 요청·canonical 주소는 설정값(118)으로 나간다
+  - `usesCleartextTraffic="true"` 유지(전역 HTTP 차단은 P0-0에서 하지 않음 — 새 localapi 경로는 `Origin`·`CookLink`·`NovelLink`·`FirecrawlCore.safeUrl`에서 코드로 HTTPS만 허용). `applicationId`·고정 서명·`.github/workflows`·`app/build.gradle.kts`·버전 규칙(`GITHUB_RUN_NUMBER`) 무변경
+  - 테스트: `MarumaruNovelSourceTest` 기대값 118 + 115/114 입력 인식 케이스 추가, 신규 `localapi/LocalApiCoreTest`(주소·링크·진단·SafeReport·ApiSettings 기본값·연결 지점 정적 확인), `localapi/FirecrawlCoreTest`
+- **변경 파일**: 신규 `app/src/main/java/com/kkabi/comicviewer/localapi/*.java` 14개, `app/src/test/java/com/kkabi/comicviewer/localapi/{LocalApiCoreTest,FirecrawlCoreTest}.kt`; 수정 `MainActivity.kt`, `ui/home/HomeSettingsSheet.kt`, `ui/home/HomeScreen.kt`, `core/ComicExtractor.kt`, `core/MarumaruNovelSource.kt`, `core/MarumaruNovelSourceTest.kt`, `AI/CURRENT_TASK.md`
+- **변경 이유**: 사용자 승인 P0-0 — 클릭뷰어 1.0.82 기준선(Java 14개 + 연결 16지점)을 까비뷰어(`com.kkabi.comicviewer`)에 이식. 사용자 강조: "api및 링크수정탭은 넣어놔"
+- **테스트 결과**: `gradle --offline testDebugUnitTest` **590건 통과(실패 0)** — 기존 565 + 신규 25, `assembleDebug` 성공(12.3MB), `assembleRelease` 컴파일 성공(unsigned 8.4MB). debug APK DEX에서 localapi 14개 클래스와 호출 지점 확인(`ApiSettings.init` 1, `ApiSettings.createView` 1, `CookTap.tryOpen` 3, `ApiSettings.comicPageUrl` 1)
+- **주의사항**: `JVM` 단위 테스트의 `org.json`은 안드로이드 껍데기라 `FirecrawlCore`의 유효 키 200 응답 파싱·HTTP 상태 분류(401/402/429)는 단위 테스트로 실행하지 못했다(키 검사·safeUrl·필터·키 없음/형식 오류 경로만 고정). 실기기에서 홈 설정 시트의 주소/링크 수정·쿡마나 웹 진단·Firecrawl 동작 확인이 남아 있다.
+
 ## 2026-12-16 (퀵쉐어 내보내기 — 만화 ZIP · 소설 TXT/EPUB, `core/export/` + `ui/`)
 - **날짜**: 2026-12-16
 - **작업 내용**:

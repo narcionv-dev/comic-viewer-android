@@ -4,6 +4,68 @@
 
 ---
 
+## Task (2026-12-21) — P0-0 클릭뷰어 1.0.82 기준선 이식 (`feat/p0-0-clickviewer-baseline`)
+
+- 기준: `main` `80d7da5` → 브랜치 `feat/p0-0-clickviewer-baseline`
+- 범위: **localapi Java 14개 이식 + Kotlin 연결 5파일 + 테스트·AI 문서.** `applicationId`·고정 서명·`.github/workflows/build-apk.yml`·`app/build.gradle.kts`·`usesCleartextTraffic="true"`·버전 규칙 무수정.
+- 요청 근거: 사용자 승인 옵션 — 마루마루 기본 호스트 `118`(기존 `marumaru\d+.com` 정규식 유지), 전역 HTTP 차단은 보류(코드 수준 HTTPS만). 사용자 강조: **"api및 링크수정탭은 넣어놔"**.
+
+## Goal
+
+- 클릭뷰어 1.0.82의 `localapi` 기준선(주소 4개 설정, 소설/쿡마나 회차 웹 보기·진단, Firecrawl 옵션)을 까비뷰어에 그대로 들인다.
+- 홈 설정 시트에 **API·링크 수정 탭**(`ApiSettings` 행)이 실제로 보이고 동작한다.
+
+## Requirements
+
+- `app/src/main/java/com/kkabi/comicviewer/localapi/*.java` 14개: `ApiSettings`, `Origin`, `ComicRoute`, `CookLink`, `CookTap`, `CookWeb`, `CookViewer`, `CookDiagnostic`, `SafeReport`, `NovelLink`, `NovelSite`, `NovelWeb`, `FirecrawlCore`, `FirecrawlUi`.
+- `FirecrawlCore`: `com.click.fcjsoup.*` → 기존 `org.jsoup.*`(1.17.2).
+- `ApiSettings.row(Composer)`: `@Composable` 추가. Java `@Composable`은 Kotlin 컴포저블에서 직접 호출할 수 없어 `ApiSettings.createView(Context)`를 공개하고 `HomeSettingsSheet.kt`의 `ApiSettingsSection()`이 `AndroidView(factory = ...)`로 감싼다(주소 4개 변경, 소설/쿡마나 웹 열기, 주소 백업 보기/복원, Firecrawl 스위치·API 키 설정).
+- `MainActivity.onCreate`: `super.onCreate(savedInstanceState)` 다음, `enableEdgeToEdge()` 전에 `ApiSettings.init(this)`.
+- `HomeSettingsSheet`: `SheetHeader(...)` 바로 다음에 `ApiSettingsSection()`.
+- `HomeScreen`: 만화 열기 3곳(`open`, `openFromBrowser`, 재시도 `onRetry`)에 `if (!CookTap.tryOpen(url)) vm.load(url)`.
+- `ComicExtractor.extractOnce`: `val resolved = registry.resolve(rawUrl)` → `registry.forUrl(resolved)` → `val url = ApiSettings.comicPageUrl(resolved)` → `Request.Builder().url(url)`.
+- `MarumaruNovelSource`: Referer `ApiSettings.novelReferer()`, 작품 API `ApiSettings.novelWorkBase()`, 회차 API `ApiSettings.episodeBase()`, 회차 주소 `ApiSettings.novelChapterBase() + "$workId/$episodeId"`, 안내 문구 `ApiSettings.novelLinkHint()`, `isMarumaruHost = HOST.matches(bare) || ApiSettings.isNovelSiteHost(host)`. 기존 상수(`SITE_HOST`·`API_BASE`·`READER_BASE`)는 남긴다.
+- `NovelSite.DEFAULT = "https://marumaru118.com"`(1.0.82 기본값).
+
+## Files
+
+- 신규: `app/src/main/java/com/kkabi/comicviewer/localapi/*.java` 14개, `app/src/test/java/com/kkabi/comicviewer/localapi/LocalApiCoreTest.kt`, `FirecrawlCoreTest.kt`
+- 수정: `MainActivity.kt`, `ui/home/HomeSettingsSheet.kt`, `ui/home/HomeScreen.kt`, `core/ComicExtractor.kt`, `core/MarumaruNovelSource.kt`, `core/MarumaruNovelSourceTest.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`
+- 무변경 확인: `app/build.gradle.kts`, `.github/workflows/build-apk.yml`, `AndroidManifest.xml`(`usesCleartextTraffic="true"` 유지), `res/values/strings.xml`(`app_name`)
+
+## Do Not
+
+- `applicationId com.kkabi.comicviewer`·고정 서명 키·`EXPECTED_SIGNING_SHA256`·버전 규칙 변경 금지
+- `AndroidManifest.xml`의 `usesCleartextTraffic="true"`를 false로 바꾸지 않는다(기존 HTTP 사이트·이미지·브라우저 호환)
+- `app/build.gradle.kts` 의존성·`.github/workflows/` 수정 금지, `patch_manifest.py`·시험 APK·keystore·시크릿 커밋 금지
+- `UiStrings`에 항목 추가 금지, `res/values/strings.xml` 앱 이름 변경 금지
+- 추적되지 않은 `pr12.diff`는 건드리지 않는다
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest` **590건 통과(실패 0)** — 기존 565 + 신규 25
+- [x] `gradle --offline assembleDebug` 성공(12.3MB) · `assembleRelease` 컴파일 성공(8.4MB unsigned)
+- [x] `MarumaruNovelSourceTest`: 기본 canonical `https://marumaru118.com/...`, 115/114 입력 인식 유지 케이스
+- [x] 신규 테스트: `Origin`, `ComicRoute`, `CookLink`, `NovelLink`, `CookDiagnostic`, `SafeReport`, `ApiSettings`(기본값·백업·설정 행 문구·`@Composable`), `FirecrawlCore`(키 검사·safeUrl·필터·크기), 연결 지점 정적 확인
+- [x] debug APK DEX에서 localapi 14개 클래스와 `ApiSettings.init`·`ApiSettings.createView`·`CookTap.tryOpen`(3곳)·`ApiSettings.comicPageUrl` 확인
+- [ ] 실기기: v1.0.72 덮어쓰기 설치, 홈 설정 시트의 주소/링크 수정·백업·Firecrawl 행 표시, 쿡마나/소설 웹 보기, 기존 기능 회귀 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `gradle --offline testDebugUnitTest --max-workers=1` → **590 tests, 0 failed** (66 테스트 파일)
+- 참고: 이 환경에서는 `GRADLE_USER_HOME=/workspace/tools/gradle-home`, `ANDROID_USER_HOME=/workspace/.android`를 지정해야 오프라인 캐시·debug keystore를 찾는다. `assembleRelease`는 `-Dorg.gradle.jvmargs="-Xmx2g ..." -Pkotlin.compiler.execution.strategy=in-process`로 실행했다(샌드박스 메모리).
+- `FirecrawlCoreTest`는 JVM 테스트의 `org.json`이 껍데기라 유효 키의 200 응답 파싱·401/402/429 분류는 실행하지 못했다(키 없음/형식 오류·safeUrl·unwanted·dimension만 고정).
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity 보관 | `CookTap.owner`는 `WeakReference<Activity>`. `ApiSettings`는 `Target.origin` 문자열과 정적 `FACTORY`(Context 미보관)만 들고 있다. `ApiSettings.init(this)`도 Activity를 약참조로만 넘긴다 |
+| WebView 정리 | `CookViewer`·`NovelWeb`·`FirecrawlUi` 모두 `Dialog.OnDismissListener`에서 부모에서 WebView를 떼고 `destroy()`(CookViewer는 `stopLoading` 없이 콜백 제거 후 destroy, NovelWeb은 removeView+destroy, FirecrawlUi는 `stopLoading()`+`destroy()`) |
+| 콜백·폴링 | `CookViewer`는 `observer.closed`·`terminal`·`generation` 가드와 `removeCallbacks(poll)`. `FirecrawlUi` 표시 폴링은 `isAttachedToWindow()` 확인 + 최대 60초 제한. `NovelWeb`은 폴링 없음 |
+| 스레드 | `FirecrawlUi.launch`의 `new Thread`는 응답(최대 90초)까지 남고 화면 dismiss로 끊기지 않는다. 핸들러에서 `dialog.isShowing()`을 확인해 화면 갱신은 막지만, P0-3에서 취소·타임아웃 정리 필요(위험 기록) |
+| 생명주기 | `MainActivity`가 재생성돼도 `CookTap.bind(this)`가 새 Activity로 약참조를 교체한다 |
+
 ## Task (2026-12-16) — 퀵쉐어 내보내기 (만화 ZIP · 소설 TXT/EPUB)
 
 - 기준: `main` `8e884aa` (versionName 1.0.6x대) → 브랜치 `feat/quick-share-export`

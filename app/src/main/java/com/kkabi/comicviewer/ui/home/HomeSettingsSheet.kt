@@ -32,7 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.kkabi.comicviewer.core.HalfOrder
+import com.kkabi.comicviewer.localapi.ApiSettings
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.ModeGlyph
 import com.kkabi.comicviewer.ui.components.DownloadSettingsSection
@@ -83,6 +85,10 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 onClose = onDismiss,
                 closeDescription = strings.close
             )
+
+            // 주소 4개(소설 사이트·회차 API·쿡마나·K만화) 변경, 소설/쿡마나 웹 열기,
+            // 주소 백업·복원, Firecrawl 스위치·API 키 설정 (localapi 1.0.82 기준선).
+            ApiSettingsSection()
 
             SectionLabel(strings.theme)
             Row(
@@ -215,6 +221,16 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
             )
         }
     }
+}
+
+/**
+ * 홈 설정 시트의 주소·웹 열기·백업·Firecrawl 구역.
+ * localapi `ApiSettings`가 만든 Android 뷰(버튼 4개·웹 열기 2개·백업 보기/복원·Firecrawl 스위치/키)를
+ * Compose `AndroidView`로 감싼다(Java `@Composable` 메서드는 Kotlin 컴포저블에서 바로 부를 수 없어 래퍼를 둔다).
+ */
+@Composable
+private fun ApiSettingsSection() {
+    AndroidView(factory = { context -> ApiSettings.createView(context) })
 }
 
 /** 테마 한 칸. 지금 고른 테마의 종이빛·잉크빛을 견본으로 보여 준다. */
