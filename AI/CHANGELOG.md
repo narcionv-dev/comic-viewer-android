@@ -12,6 +12,23 @@
 
 ---
 
+## 2026-12-21 (P0-3 Firecrawl 외부 전송 사전 고지·동의 + FirecrawlUi 닫힘 가드, `feat/p0-3-firecrawl-notice`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `localapi/FirecrawlConsent.java`(신규) — 고지 문구·버튼 상수와 동의 상태 전이 순수 함수(`onToggle`·`afterToggleNotice`·`beforeRequest`·`afterRequestNotice`·`revoke`·`afterKeyDeleted`·`effectivelyEnabled`). 고지 본문에 「Firecrawl 사용 시 현재 열려는 페이지의 URL·경로·쿼리 파라미터가 외부 서버(api.firecrawl.dev)로 전송됩니다」와 「API 키는 기기 내 암호화 저장(KeyStore AES-GCM)되지만 요청 URL은 외부로 나갑니다」를 명시
+  - `localapi/FirecrawlUi.java` — 스위치 ON(Compose·native `addSettings`)과 실제 요청 직전(`launch`, `CookViewer` 호출부)에서 동의가 없으면 사전 고지 다이얼로그(`동의하고 사용`/`취소(사용 안 함)`)를 먼저 띄우고, 취소 시 전환·요청 중단(외부 요청 0건). 동의는 `firecrawl_options`의 `consent_v1`에 저장, `enabled()`는 저장 ON+동의일 때만 참. OFF는 동의 유지·설정에서 고지 재확인/「동의 철회」·키 삭제 시 동의 초기화+스위치 끔
+  - `localapi/FirecrawlUi.java` 닫힘 가드 — `WeakReference`(Dialog/TextView/WebView)·`AtomicBoolean open`·`isShowing`/`isFinishing`/`isDestroyed`/`isAttachedToWindow` 검사·`removeCallbacks`·`stopLoading`·`removeView`·`destroy`, 요청 스레드 daemon화, `Handler(Looper.getMainLooper())` 메인 전환
+  - `localapi/ApiSettings.java` — Compose UI용 공개 헬퍼(`firecrawlConsent`·`grantFirecrawlConsent`·`revokeFirecrawlConsent`·고지 문구 getter) 추가, 기존 시그니처 유지
+  - `ui/i18n/ApiSettingsStrings.kt` — P0-3 고지·버튼 한국어 문구 9개 추가(`UiStrings` 무수정)
+  - `ui/home/ApiSettingsSection.kt` — 스위치 ON 시 `FirecrawlNoticeDialog`, 「Firecrawl 외부 전송 안내」 행→`FirecrawlNoticeReviewDialog`(고지 재확인·동의 철회), 키 삭제 뒤 동의·스위치 상태 재동기화, `deleteFirecrawlKey` 동의 초기화 연동
+  - 테스트: `localapi/FirecrawlConsentTest.kt`(신규 10건) — 고지 필수 요소·문구 일치·동의/거절 상태 전이·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection`/`CookViewer` 연결
+- **변경 파일**: 신규 `localapi/FirecrawlConsent.java`, `app/src/test/java/com/kkabi/comicviewer/localapi/FirecrawlConsentTest.kt`; 수정 `localapi/FirecrawlUi.java`, `localapi/ApiSettings.java`, `ui/home/ApiSettingsSection.kt`, `ui/i18n/ApiSettingsStrings.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P0-3 — Firecrawl 사용 전 외부 URL 전송 고지·동의, 거절 시 요청 0건, 동의 저장·철회, `P0-0` 검수 메모의 `FirecrawlUi` 백그라운드 스레드/닫힘 가드 보강
+- **테스트 결과**: `testDebugUnitTest --offline --max-workers=1` **666건 통과(실패 0, 오류 0, 73 파일)** — 기존 656 + 신규 10, `assembleDebug --offline --max-workers=1` 성공(12.2MiB debug APK, 12,814,484 bytes)
+- **주의사항**: `core/backup/`·`core/errors/`(상대 측 P0-2 병렬 영역)·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정. 실기기 확인은 병합 후 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
+---
+
 ## 2026-12-21 (P0-1 백업/복원 UI — SAF·미리보기·병합/덮어쓰기, `feat/p0-1-backup-ui`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

@@ -15,7 +15,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | P0-0 | 클릭뷰어 1.0.82 기준선 이식 — `localapi/*.java` 14개 + Kotlin 연결 5파일(`ApiSettings.init`·`ApiSettingsSection`·`CookTap.tryOpen`·`comicPageUrl`·`MarumaruNovelSource`) | ✅ PR #22 `0ec8a8b` (v1.0.74, 590/590). 실기기 덮어쓰기·보존 확인 남음 |
 | P0-1 | 버전 관리형 전체 백업/복원 — `core/backup/` 엔진(PR #24 `a8e5dac`) + `ui/home/BackupSection`(SAF 저장/열기·미리보기·병합/덮어쓰기, 이 PR) | 🟡 core·ui 완료, 병합·실기기 확인 대기 |
 | P0-2 | 오류 원인별 안내·재시도 — 도메인 오류 타입(네트워크/타임아웃/401·403/429/404/5xx/파싱/이미지), `Retry-After`, 사이트 접속·회차 이미지 분리 진단, 실패 요청만 재시도 | ⬜ 예정 |
-| P0-3 | Firecrawl 외부 전송 사전 고지 — 최초 동의 다이얼로그, 기본 꺼짐, 동의 전 요청 0건, 철회 가능 | ⬜ 예정 |
+| P0-3 | Firecrawl 외부 전송 사전 고지 — 최초 동의 다이얼로그, 기본 꺼짐, 동의 전 요청 0건, 철회 가능 — `FirecrawlConsent`·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection` 고지/검토 대화상자(PR #26) | 🟡 PR #26, 검수·병합·실기기 대기 |
 | P1-1 | 다운로드 큐 — 대기열·일시정지/재개·앱 재시작 후 이어받기·중복 스킵·Wi-Fi 전용·100화 목록 수집 0% 고착 해소 | ⬜ 예정 |
 | P1-2 | 파서 분리 + 선언형 JSON 규칙 — `SiteParser`/`SourceParser`, 사이트별 구현 분리, 규칙 JSON(`ruleVersion`·해시/서명 검증·롤백), 샘플 HTML 픽스처 | ⬜ 예정 |
 | P1-3 | 네트워크·이미지 안정화 — OkHttp 타임아웃·멱등 재시도·single-flight, WebView 쿠키 공유, Coil 캐시 상한·프리페치·OOM 복구 | ⬜ 예정 |
@@ -37,18 +37,19 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | `core/source/` | `ComicSiteSource`·`ComicSiteSourceRegistry`·`ComicUrls`·`GenericComicSiteSource`·`ManatokiComicSiteSource` |
 | `core/` 소설 | `NovelModels`·`NovelExtractor`·`NovelRepository`·`NovelStore`·`MarumaruNovelSource`·`NovelJson`·`TxtExporter`·`NovelBatchDownloader` |
 | `core/` 기타 | `ComicExtractor`·`ComicRepository`·`ComicModels`·`ReadPurgeController`·`HalfSplitHelper`·`ImageFilter`·`SeriesFolders`·`SeriesInfo`·`NextChapterPreloader` |
-| `localapi/` (Java 14) | 1.0.82 기준선 — `ApiSettings`(주소 4개 `kkabi_api_settings_v1`·이전값·백업/복원·설정 행), `Origin`(HTTPS 정규화), `ComicRoute`(cookmana↔kmana10), `CookLink`/`CookTap`/`CookWeb`/`CookViewer`/`CookDiagnostic`/`SafeReport`, `NovelLink`/`NovelSite`/`NovelWeb`, `FirecrawlCore`/`FirecrawlUi`(키는 AndroidKeyStore AES-GCM + `noBackupFilesDir/firecrawl.bin`, 옵션 `firecrawl_options`, 기본 꺼짐) |
+| `localapi/` (Java 14+1) | 1.0.82 기준선 — `ApiSettings`(주소 4개 `kkabi_api_settings_v1`·이전값·백업/복원·설정 행), `Origin`(HTTPS 정규화), `ComicRoute`(cookmana↔kmana10), `CookLink`/`CookTap`/`CookWeb`/`CookViewer`/`CookDiagnostic`/`SafeReport`, `NovelLink`/`NovelSite`/`NovelWeb`, `FirecrawlCore`/`FirecrawlUi`(키는 AndroidKeyStore AES-GCM + `noBackupFilesDir/firecrawl.bin`, 옵션 `firecrawl_options`, 기본 꺼짐), `FirecrawlConsent`(P0-3 고지 문구·동의 상태 전이, `consent_v1`) |
 | `ui/home/` | `HomeScreen`(만화/소설 탭·목록)·`HomeSettingsSheet`(설정 시트)·`ApiSettingsSection`(Material 3 Compose UI, PR #23)·`BackupSection`(P0-1 전체 백업/복원 SAF·미리보기)·`BackupUiModel`·`HomeTabNavigation`·`FolderExpansion` |
 | `ui/viewer/` | `ReaderScreen`·`PagedReader`·`WebtoonReader`·`ZoomBox`·`ReaderMode`·`ReaderModePreference`·`AutoNextChapter`·`ImageSharpening`·`SharpeningSettings`·`ScreenOrientationSetting`·`ViewSettingsSheet`·`ChapterImage`·`ComicImages` |
 | `ui/novel/` | `NovelHome`·`NovelReaderScreen`·`NovelViewModel`·`NovelService`·`NovelRecentStore`·`NovelSettingsStore`·`NovelExport`·`NovelPageReader`·`NovelPaginator` |
 | `ui/browser/` | `BrowserState`·`BrowserWindow`·`BrowserUrl`·`BrowserTeardown`·`DownloadSession`·`SessionCookieBridge`·`RenderedHtml` |
 | `ui/share/` | `QuickShare`(FileProvider `ACTION_SEND`)·`ShareDialogs` |
 | `ui/data/SettingsStore.kt` | 테마·언어·읽기 기본값 DataStore(`ui_settings` 9키) |
-| `ui/i18n/` | `Strings.kt`(`UiStrings` **245항목 — 새 문구 추가 금지**, JVM 인자 255 한도), `ShareStrings.kt`·`ApiSettingsStrings.kt`(PR #23)·`BackupUiStrings.kt`(P0-1 백업/복원 문구) |
+| `ui/i18n/` | `Strings.kt`(`UiStrings` **245항목 — 새 문구 추가 금지**, JVM 인자 255 한도), `ShareStrings.kt`·`ApiSettingsStrings.kt`(PR #23, P0-3 Firecrawl 고지 문구 포함)·`BackupUiStrings.kt`(P0-1 백업/복원 문구) |
 | `ui/theme/`·`ui/components/`·`ui/viewer/BatchSaveModel` 등 | Material 3 테마, 공용 UI 키트·카드·글리프 |
 | `download/` | `DownloadCenter`·`DownloadService`·`DownloadNotifications`·`DownloadSnapshot` |
 | `app/src/test/.../core/backup/` | P0-1 엔진 테스트 4파일 38건 — 왕복·보안·깨진 백업/롤백·스트림/주소 규칙 |
 | `app/src/test/.../ui/home/BackupUiTest.kt` | P0-1 ui 테스트 18건 — 파일 이름·미리보기 모델·오류/결과 문장·문구·컴파일 클래스 SAF/IO/누수 계약 |
+| `app/src/test/.../localapi/FirecrawlConsentTest.kt` | P0-3 테스트 10건 — 고지 필수 문구·문구 일치·동의/거절 상태 전이·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection`/`CookViewer` 연결 |
 
 ## 저장소 키 (P0-1 백업 허용 목록 — 이 밖은 백업하지 않음)
 | 저장소 | 파일 | 백업 허용 키 |
@@ -84,7 +85,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 - 백업 미리보기·SAF 연결 → `ui/home/BackupSection.kt`(SAF `CreateDocument`/`OpenDocument`, `rememberCoroutineScope` + `Dispatchers.IO`) · `ui/home/BackupUiModel.kt`(순수 포맷터) · `ui/i18n/BackupUiStrings.kt` · `HomeSettingsSheet`의 `BackupSection(onRestored = …)`
 - 주소 4개 기본값·검증 → `localapi/ApiSettings.java`·`Origin.java` (백업 쪽 동등 규칙은 `BackupCodec.kt`의 `ApiUrlSchema`)
 - 즐겨찾기·이어보기 키 → `FavoritesStore.kt`·`ReaderPositionStore.kt` (DataStore 인스턴스 `internal` 접근자 포함)
-- Firecrawl → `localapi/FirecrawlCore.java`·`FirecrawlUi.java` (P0-3에서 동의·고지 보완 예정)
+- Firecrawl → `localapi/FirecrawlCore.java`·`FirecrawlUi.java`·`FirecrawlConsent.java` (P0-3 고지·동의 `consent_v1`, 닫힘 가드 적용) / `ui/home/ApiSettingsSection.kt`의 `FirecrawlNoticeDialog`·`FirecrawlNoticeReviewDialog`
 - 오류 문구는 `UiStrings`가 아니라 별도 파일(예: `ShareStrings.kt`)에 — 255 인자 한도 주의
 
 ## 갱신 규칙
