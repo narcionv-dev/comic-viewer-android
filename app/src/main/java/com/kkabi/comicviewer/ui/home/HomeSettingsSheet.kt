@@ -28,6 +28,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +64,8 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     val strings = LocalStrings.current
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // 전체 백업을 복원하면 주소·설정이 바뀔 수 있어, 주소 구역을 다시 읽게 만드는 열쇠다.
+    var restoreRevision by remember { mutableStateOf(0) }
 
     // 시트를 열 때마다 저장된 저장 속도를 다시 읽어, 다른 곳에서 바뀐 값도 그대로 보여 준다.
     LaunchedEffect(Unit) { vm.refreshDownloadConfig() }
@@ -86,7 +92,16 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
 
             // 주소 4개(소설 사이트·회차 API·쿡마나·K만화) 변경, 소설/쿡마나 웹 열기,
             // 주소 백업·복원, Firecrawl 스위치·API 키 설정 (localapi 1.0.82 기준선).
-            ApiSettingsSection()
+            key(restoreRevision) { ApiSettingsSection() }
+
+            // P0-1 전체 데이터 백업·복원(ZIP, SAF). 위 '주소 설정 백업'(텍스트)과 달리
+            // 즐겨찾기·보관함·이어보기·최근 기록·화면 설정·주소를 함께 담는다.
+            BackupSection(
+                onRestored = {
+                    restoreRevision++
+                    vm.reloadAfterBackup()
+                }
+            )
 
             SectionLabel(strings.theme)
             Row(

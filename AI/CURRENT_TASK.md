@@ -4,6 +4,80 @@
 
 ---
 
+## Task (2026-12-21) — P0-1 백업/복원 UI (`feat/p0-1-backup-ui`)
+
+- 기준: `main` `a8e5dac`(PR #24 `core/backup` 병합) → 브랜치 `feat/p0-1-backup-ui` (**자동 병합 금지**)
+- 범위: **`ui/`만** — 홈 설정 시트에 「전체 데이터 백업 및 복원」 구역(SAF 저장/열기·미리보기·병합/덮어쓰기·결과 안내) 추가. `core/backup/`·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정.
+- 협업: P0-1 `core/backup` 엔진(PR #24, `a8e5dac`) 위에 까바가 ui(SAF 선택·미리보기 대화상자·병합/덮어쓰기)를 붙인다.
+
+## Goal
+
+- 앱 삭제·기기 교체 전에 즐겨찾기·보관함·이어보기·최근 기록·화면 설정·주소 설정을 **ZIP 파일 하나로 백업**하고, 복원 전에 항목 수를 확인한 뒤 **병합(MERGE)·덮어쓰기(OVERWRITE)** 중 골라 되살린다.
+- 같은 시트의 「API·링크 수정」에 있는 '주소 설정 백업'(텍스트 4줄)과 제목·포함/제외 안내로 명확히 구분한다.
+
+## Requirements
+
+- `ui/home/BackupSection.kt`(신규) — 홈 설정 시트 「전체 데이터 백업 및 복원」 구역.
+  - 제목·포함/제외 안내: 포함 = 즐겨찾기·보관함 / 읽던 위치·최근 기록 / 화면 설정(테마·언어·읽기 모드 등) / 사이트 주소 설정 4개, 제외 = Firecrawl API 키·옵션, 로그인 토큰·쿠키, 다운로드한 만화·소설 파일. 「주소 설정 백업」과의 차이 안내 포함.
+  - **SAF**: `ActivityResultContracts.CreateDocument("application/zip")`로 저장(`clickviewer-backup-YYYYMMDD-HHmm.zip`), `ActivityResultContracts.OpenDocument()`로 복원 파일 선택(`arrayOf("application/zip", "application/octet-stream", "*/*")`). 새 권한 없음.
+  - **비동기**: `rememberCoroutineScope()` + `Dispatchers.IO`, `AndroidBackup.engine(appContext)`에 `applicationContext`만 전달. `contentResolver.openOutputStream`/`openInputStream`은 `use { }`로 닫고, 진행 중에는 로딩 인디케이터를 띄우고 두 버튼을 잠근다.
+  - **미리보기**: `inspect` 결과 `Invalid`는 오류 사유를 AlertDialog로 안내. `Valid`면 `BackupPreview`의 6개 개수(즐겨찾기·보관함·이어보기 위치·최근 기록·화면 설정·주소 설정)·`warnings`(있을 때)·`hasCurrentData`(현재 데이터 경고 + 현재 개수 요약)·되돌릴 수 없음 주의를 보여 주고 「병합 복원 (MERGE)」·「덮어쓰기 복원 (OVERWRITE)」를 고르게 한다. 덮어쓰기는 2차 확인 대화상자를 거친다.
+  - **결과**: `BackupRestoreResult.Success`는 결과 문장(모드별) 표시 + 토스트, `Failure`는 오류 대화상자+결과 문장. 내보내기 성공/실패도 같은 방식으로 안내.
+  - **상태 갱신**: 복원 성공 뒤 `ReaderViewModel.reloadAfterBackup()`이 최근 기록을 다시 읽고, `HomeSettingsSheet`가 `key(restoreRevision)`로 `ApiSettingsSection`을 다시 만들어 복원된 주소를 반영한다(설정·즐겨찾기·보관함은 DataStore 흐름으로 자동 반영).
+- `ui/home/BackupUiModel.kt`(신규) — Android 없는 순수 모델: 파일 이름·미리보기 행/요약·모드 라벨/설명·오류/결과 문장·SAF MIME 상수.
+- `ui/i18n/BackupUiStrings.kt`(신규) — 한국어 문구(새 문자열은 `UiStrings`에 넣지 않는다).
+- `ui/home/HomeSettingsSheet.kt` — `key(restoreRevision) { ApiSettingsSection() }` 바로 아래 `BackupSection(onRestored = { restoreRevision++; vm.reloadAfterBackup() })`.
+- `ui/ReaderViewModel.kt` — `reloadAfterBackup()` 추가(최근 기록 재읽기).
+
+## Files
+
+- 신규: `app/src/main/java/com/kkabi/comicviewer/ui/home/BackupSection.kt`, `ui/home/BackupUiModel.kt`, `ui/i18n/BackupUiStrings.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/ui/home/BackupUiTest.kt`
+- 수정: `ui/home/HomeSettingsSheet.kt`, `ui/ReaderViewModel.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `core/backup/`, `ui/i18n/Strings.kt`(`UiStrings`), `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `core/backup/` 수정 금지, `UiStrings` 항목 추가 금지, `app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 수정 금지
+- 새 권한 추가·새 라이브러리 도입 금지
+- Activity/Context 강한 참조·전역 CoroutineScope·닫지 않은 스트림 금지
+- 자동 병합 금지
+
+## Acceptance Criteria
+
+- [x] `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` **656건 통과(실패 0, 72 파일)** — 기존 638 + 신규 18
+- [x] `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` 성공(12.2MiB debug APK — `app/build/outputs/apk/debug/app-debug.apk`, 12,801,726 bytes)
+- [x] 파일 이름 `clickviewer-backup-YYYYMMDD-HHmm.zip`(0 채움)·미리보기 6항목·현재 데이터 요약·경고·모든 오류 코드 기본 문구·모드/결과 문장을 단위 테스트로 고정
+- [x] Compose 컴파일 클래스에서 SAF `CreateDocument("application/zip")`·`OpenDocument`·`OPEN_MIME_TYPES`·`applicationContext`·`Dispatchers.IO`·`openOutputStream/InputStream`·`use`·`rememberCoroutineScope`·대화상자 컴포저블 확인, `GlobalScope`·Activity 직접 참조 없음
+- [x] 「전체 데이터 백업 및 복원」 제목이 「API·링크 수정」의 주소 설정 백업 문구와 겹치지 않음
+- [ ] PR CI(`Unit test core` + `assembleDebug`) 통과·`main` 병합
+- [ ] 실기기: SAF 저장/선택·미리보기·병합/덮어쓰기 복원·화면 반영 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` → **656 tests, 0 failed (72 files)**
+- 신규 `ui/home/BackupUiTest`(18건): 파일 이름 형식·0 채움·시간대, SAF MIME 상수, 미리보기 행/합계/현재 요약/warnings/hasCurrentData, 만든 날짜 포맷·0 이하 처리, MERGE/OVERWRITE 라벨·설명, 오류 메시지 우선순위·16개 코드 기본 문구, 내보내기/복원 성공·실패 문장, `BackupUiStrings` 완전성, 제목 구분, 컴파일 클래스 SAF·API·IO·누수 계약, `HomeSettingsSheet`·`ReaderViewModel` 연결
+- 로컬: `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` 성공
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `LocalContext.current.applicationContext`만 읽어 콜백에 쓰고 `remember`·정적 필드에 Context를 저장하지 않는다. 엔진에는 `AndroidBackup.engine(appContext)`로 applicationContext만 전달. Activity 직접 참조 없음(컴파일 클래스 검사로 고정) |
+| 스코프 | `rememberCoroutineScope()`만 사용. 전역 CoroutineScope·새 스레드 없음. 시트가 닫히면 진행 중 코루틴이 취소되고, 엔진 `restore`는 `NonCancellable` 롤백으로 기존 데이터를 지킨다 |
+| 스트림 | `contentResolver.openOutputStream(uri).use { engine.exportTo(it) }`, `openInputStream(uri).use { engine.inspect(it) }` — 모두 `use`로 닫는다. null 스트림은 `IO_ERROR`로 안내만 하고 종료 |
+| WebView/Bitmap | 백업 경로에 WebView·Bitmap 없음 |
+| 정적 상태 | `BackupUi`는 상수(`MIME_ZIP`·`OPEN_MIME_TYPES`·접두어·포매터)뿐. Context·Activity·Composable 상태를 담지 않는다 |
+
+## Final Result
+
+- **PR**: [#25](https://github.com/narcionv-dev/comic-viewer-android/pull/25) — `feat/p0-1-backup-ui` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/p0-1-backup-ui` · **커밋**: `30fd927`(기준 `main` `a8e5dac`) + 문서 Final Result 갱신 커밋
+- **로컬 검증**: `testDebugUnitTest --offline --max-workers=1` **656건 통과(실패 0, 72 파일)** · `assembleDebug --offline --max-workers=1` 성공(12.2MiB debug APK)
+- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → CI(`Unit test core` + `assembleDebug`) 통과 → `main` 병합 → CI APK로 실기기 SAF 저장/선택·복원 확인
+- **참고**: P0-1 엔진 허용 목록에 다운로드 목록 메타데이터는 없어(즐겨찾기·보관함·이어보기 위치·최근 기록·화면 설정·주소 설정만) 화면 안내에도 제외로 적었다. 다운로드 목록 메타데이터 포함은 후속 확장 후보다.
+
+---
+
 ## Task (2026-12-21) — ApiSettings Compose UI 정리 + P1 이미지 디깅 파서 사양 정리 (`feat/api-settings-compose-ui`)
 
 - 기준: `main` `0ec8a8b` → 브랜치 `feat/api-settings-compose-ui` (**자동 병합 금지**)
