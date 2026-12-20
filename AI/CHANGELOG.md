@@ -12,6 +12,25 @@
 
 ---
 
+## 2026-12-21 (ApiSettings Compose UI 정리 + P1 이미지 디깅 파서 사양 정리)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `ui/home/ApiSettingsSection.kt`(신규) — 홈 설정 시트의 `ApiSettings` 영역을 `AndroidView(ApiSettings.createView)`에서 **Material 3 Compose UI**로 재구성. 주소 4개 카드, 소설/쿡마나 회차 웹 열기, 주소 설정 백업 보기(선택 복사·전체 복사)/복원, Firecrawl 스위치·API 키 설정/삭제 대화상자를 Compose `AlertDialog`·`OutlinedTextField`로 구현
+  - `ui/i18n/ApiSettingsStrings.kt`(신규) — 기존 native 화면 문구를 한국어 그대로 분리(`UiStrings` 무수정, 255 인자 한도 회피)
+  - `localapi/ApiSettings.java` — Compose가 읽고 쓰는 최소 public static 헬퍼만 추가(`target*`, `previousOrigin`, `normalizeTargetOrigin`, `isComicConflict`, `saveTargetOrigin`, `backupText`, `restoreBackup`, `novelEntry`, `cookEntry`, `cookEntryHint`, `openNovelEntry`, `openCookEntry`, Firecrawl 연동 6개). 기존 시그니처·동작 유지
+  - `localapi/FirecrawlUi.java` — `setEnabled`·`hasKey`·`deleteKey` 패키지 헬퍼 추가(기존 `addSettings`·`editKey`·`enabled`·`saveKey`·`readKey` 유지)
+  - `localapi/NovelWeb.java` — 2인자 `open(Context,String)`를 private→package-private으로 열어 `ApiSettings.openNovelEntry`가 기존 웹 보기 흐름을 그대로 타게 함(시그니처 동일)
+  - `ui/home/HomeSettingsSheet.kt` — `AndroidView`·`ApiSettings` import와 private `ApiSettingsSection` 래퍼 제거, 새 Compose `ApiSettingsSection()` 호출
+  - `AI/specs/P1_IMAGE_DIGGING_PARSER.md`(신규) — 사용자 첨부 "이미지 디깅 파서 프롬프트" 원문 그대로 + 적용 사양 교차 검증·3단 추출 전략·P1 보완 과제·한계 분석
+  - `AI/CURRENT_TASK.md` — 이번 작업·RAM 누수 점검표·P0→P1→P2 로드맵 요약 추가
+  - 테스트: `localapi/ApiSettingsComposeTest.kt`(신규 10건), `localapi/LocalApiCoreTest.kt`(P0-0 연결 지점을 Compose 구역 기준으로 갱신)
+- **변경 파일**: 신규 `ui/home/ApiSettingsSection.kt`, `ui/i18n/ApiSettingsStrings.kt`, `AI/specs/P1_IMAGE_DIGGING_PARSER.md`, `app/src/test/java/com/kkabi/comicviewer/localapi/ApiSettingsComposeTest.kt`; 수정 `ui/home/HomeSettingsSheet.kt`, `localapi/ApiSettings.java`, `localapi/FirecrawlUi.java`, `localapi/NovelWeb.java`, `localapi/LocalApiCoreTest.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`
+- **변경 이유**: 사용자 요청 — "모든 자료는 깃헙에 정리해서 갱신해" + `ApiSettings` 영역 Material 3 Compose UI 정리 + 첨부 `이미지 디깅 파서 프롬프트` 저장소 정리
+- **테스트 결과**: `testDebugUnitTest --offline --max-workers=1` **600건 통과(실패 0)** — 기존 590 + 신규 10, `assembleDebug --offline` 성공(12.1MB APK)
+- **주의사항**: `app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`ui/i18n/Strings.kt`(`UiStrings`)·`core/backup/`·`pr12.diff` 무수정. 실기기 화면 확인은 병합 후 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
+---
+
 ## 2026-12-21 (P0-0 클릭뷰어 1.0.82 기준선 이식 — localapi 14 + 연결 5파일)
 - **날짜**: 2026-12-21
 - **작업 내용**:

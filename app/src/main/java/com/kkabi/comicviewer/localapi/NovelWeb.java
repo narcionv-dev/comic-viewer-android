@@ -38,7 +38,7 @@ final class NovelWeb {
         }));
         picker.show();
     }
-    private static void open(Context c,String entry){
+    static void open(Context c,String entry){
         open(c,entry,NovelLink::sameSite,false);
     }
     interface SiteCheck { boolean allows(String entry,String next); }

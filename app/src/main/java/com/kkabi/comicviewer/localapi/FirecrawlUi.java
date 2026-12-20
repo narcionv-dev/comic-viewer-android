@@ -16,6 +16,9 @@ import org.json.JSONArray;
 final class FirecrawlUi {
  private static final String ALIAS="clickviewer_firecrawl_key_v1", FILE="firecrawl.bin", PREF="firecrawl_options";
  static boolean enabled(Context c){return c.getSharedPreferences(PREF,Context.MODE_PRIVATE).getBoolean("enabled",false);}
+ static void setEnabled(Context c,boolean on){c.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().putBoolean("enabled",on).apply();}
+ static boolean hasKey(Context c){return file(c).exists();}
+ static boolean deleteKey(Context c){java.io.File f=file(c);return !f.exists()||f.delete();}
  static void addSettings(Context c,LinearLayout list){
   Switch use=new Switch(c);use.setText("Firecrawl로 열기 사용");use.setChecked(enabled(c));
   use.setOnCheckedChangeListener((v,on)->c.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().putBoolean("enabled",on).apply());list.addView(use);
