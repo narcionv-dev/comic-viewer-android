@@ -77,7 +77,7 @@
 - [x] 저장 공간 부족 시 시작 전 `PAUSED` + `StorageBlocked` + 큐 일시정지, 공간 확보 후 `resume()` 완료
 - [x] 도메인 변경 시 `DomainChangeNotice`/`DomainChanged` 이벤트 발행 + 새 origin에서 추출·완료
 - [x] `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **834건 통과(실패 0, 오류 0, 84 스위트)** · `assembleDebug` 성공(13,010,471 bytes debug APK)
-- [ ] PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·검수·`main` 병합
+- [x] PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·검수·`main` 병합 — PR #30 CI `assembleDebug` success(2m42s) · `main` `a47e2ed` Build APK CI success(run `50692055519`) · 서명 SHA-256 `203f025e…02fc9` 일치
 - [ ] 실기기: 쿡마나/kmana/마루마루 실제 회차 열기·WebView 폴백·큐 부분 완료 화면 확인(에뮬레이터 없음 — 까바 `ui/dig/` 연결 후)
 
 ## Test Result
@@ -148,10 +148,11 @@ data class DigEnqueueRequest(val url: String, val title: String? = null, val ser
 
 ## Final Result
 
-- **PR**: (작성 예정) `feat/p1-core-parsers` → `main`
-- **브랜치**: `feat/p1-core-parsers` (기준 `main` `ffd945d`)
-- **로컬 검증**: `testDebugUnitTest` 834/834 통과(실패 0, 84 스위트, 신규 81건) · `assembleDebug` 성공(13,010,471 bytes)
-- **남은 것**: PR CI·검수·`main` 병합 · 실기기 확인(까바 `ui/dig/` 연결 후)
+- **PR**: [#30](https://github.com/narcionv-dev/comic-viewer-android/pull/30) — `feat/p1-core-parsers` → `main` (PR CI `assembleDebug` success 2m42s)
+- **커밋**: 브랜치 `6aa60f4161a2ba90d60b7de9f21f36916faab180` → `main` 병합 커밋 `a47e2ed078ba807a9ccbaa27d4a4be98a1923e9e` (2026-12-21, merge commit)
+- **main CI**: `Build APK` run `50692055519` success — `Unit test core` 성공 · `Build debug APK` 성공 · `Verify APK signing certificate` ✅ 고정 키 지문 일치 `203f025e988d96701d379bafb4e70d65a903b6e12006d8ce5407fe4015c02fc9`(V2 서명 `CN=kkabi, O=kkabi, C=KR`)
+- **로컬 검증**: `testDebugUnitTest` 834/834 통과(실패 0, 오류 0, 84 스위트, 신규 81건) · `assembleDebug` 성공(13,010,471 bytes debug APK)
+- **남은 것**: 실기기 확인(까바 `ui/dig/` 연결 후 최종 APK) · 마루마루 실측 API 경로 확인 전까지 `UNSUPPORTED_SITE`·스크롤 DOM 폴백
 
 ---
 
