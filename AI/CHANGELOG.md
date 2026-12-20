@@ -12,6 +12,19 @@
 
 ---
 
+## 2026-12-21 (P2-2 core: 보관함 검색·필터·정렬 엔진 — `core/library/`, `feat/p2-library-core`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `core/library/LibraryItem.kt`(신규) — `LibraryItem(url, title, author, isFavorite, isDownloaded, readCount, totalCount, lastReadAtMillis, addedAtMillis, tags, source, finished)`와 계산 값 `id`·`isStarted`·`isRead`·`isFinished`·`isInProgress`·`progressPercent`
+  - `core/library/LibraryFilterState.kt`(신규) — `LibraryReadFilter`(ALL·UNREAD·READ·IN_PROGRESS·FINISHED, `matches`), `LibrarySort`(RECENT_READ·TITLE_ASC), `LibraryFilterState(query, readFilter, downloadedOnly, favoritesOnly, sort)` + `DEFAULT`·`isDefault`·`toJson()`/`fromJson(raw)`(순수 Kotlin `NovelJson` 사용, 깨진 값·모르는 enum 기본값 복원, 검색어 200자 상한)
+  - `core/library/LibraryQueryEngine.kt`(신규) — `apply(items, state)`·`filter`·`sort`·`matches`. 제목·작가 대소문자 무시 부분 일치(앞뒤·연속 공백 무시, NFC, 여러 단어 AND), RECENT_READ(마지막 읽은 시각 내림차순→제목→주소), TITLE_ASC(한국어 `Collator`+숫자 자연 순→주소). 호출마다 정규화 제목·비교기를 한 번만 만들어 1,000개 300ms 이내
+  - `core/library/LibraryItemMapper.kt`(신규) — `FavoritesStore.LibraryEntry`·`Favorite`·`ReaderPositionStore.RecentChapter`·`DownloadedChapterSummary` → `LibraryItem` 매핑, 주소 기준 `merge(library, favorites, downloads, recents)`(플래그 OR·진행 최댓값·담긴 시각 최솟값), `hostOf(url)`
+  - 테스트(신규 2파일 54건): `core/library/LibraryQueryEngineTest.kt`(41) — 검색·읽음 필터 5종·다운로드/즐겨찾기 조합·정렬(가나다·영문·자연 숫자·동률)·항목 계산 값·JSON 왕복/안전 복원·1,000개 300ms 성능, `core/library/LibraryItemMapperTest.kt`(13) — 저장소 모델 매핑·`merge`·`hostOf`
+- **변경 파일**: 신규 `core/library/{LibraryItem,LibraryFilterState,LibraryQueryEngine,LibraryItemMapper}.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/core/library/{LibraryQueryEngineTest,LibraryItemMapperTest}.kt`; 수정 `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P2-2 보관함 검색·필터 코어 — 제목/작가 검색, 읽음/안 읽음/다운로드 완료/즐겨찾기 필터, 최근 읽은 순/제목 순 정렬을 화면과 분리한 순수 Kotlin 엔진으로 만들고 까바 `P2-2 ui/`가 이어 붙일 공개 API로 고정
+- **테스트 결과**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **922건 통과(실패 0, 오류 0, 87 스위트)** — 기존 868 + 신규 54, `assembleDebug` 성공(13,208,785 bytes debug APK)
+- **주의사항**: `ui/`·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/`·`localapi/`·기존 `core/` 파일 무수정, 새 권한·라이브러리 없음. 기존 저장소 키·형식 변경 없음. 새 누수 요인 0건(순수 Kotlin·정적 가변 상태 없음). 실기기 확인은 ui 연결 뒤 최종 APK에서(에뮬레이터 없음).
+
 ## 2026-12-21 (P1-dig-ui: 다운로드 큐 UI·도메인 변경 안내·오류 카드 연동 — `ui/dig/`, `feat/p1-dig-ui`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

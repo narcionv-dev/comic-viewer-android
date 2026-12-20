@@ -21,7 +21,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | P1-3 | 네트워크·이미지 안정화 — OkHttp 타임아웃·멱등 재시도·single-flight, WebView 쿠키 공유, Coil 캐시 상한·프리페치·OOM 복구 | ⬜ 예정 |
 | P1 후속 | SPA 이미지 디깅 파서 & 다운로드 큐 통합 — 3사(쿡마나·kmana·마루마루) `SiteParser`·도메인/CDN 호출 시점 추적·3단 폴백(정적 HTML→API/JSON→WebView 스크롤 DOM)·영속 큐·장 수 대조·누락 보고·부분 실패 복구 → 상세: `AI/specs/P1_IMAGE_DIGGING_PARSER.md`(까바 PR #29) | 🟡 core 완료(PR #30 `8271eee`) + ui 완료(PR #31 `feat/p1-dig-ui` — `ui/dig/` 진행·부분 완료·누락 재시도·도메인 변경 안내·오류 카드 연동). `WebViewDomCollector` ui 교체·실기기 확인은 후속 |
 | P2-1 | 리더 UX — 자동 스크롤 속도, 터치 영역 설정, 야간 색온도(0%는 원본과 픽셀 동일) | ⬜ 예정 |
-| P2-2 | 보관함 검색·필터 — 제목/작가 검색, 읽음/안 읽음/다운로드 완료/즐겨찾기 필터, 정렬 | ⬜ 예정 |
+| P2-2 | 보관함 검색·필터 — 제목/작가 검색, 읽음/안 읽음/다운로드 완료/즐겨찾기 필터, 정렬, 1,000개 300ms, 필터 상태 유지 | 🟡 core 완료(PR #32 `feat/p2-library-core` — `core/library/` `LibraryItem`·`LibraryFilterState`·`LibraryQueryEngine`·`LibraryItemMapper`, 테스트 54건). 까바 `P2-2 ui/`(검색창·필터 칩·정렬) 대기 |
 | P2-3 | 빌드·품질 — R8 축소·keep 규칙, 16KB 페이지 정렬(`zipalign -c -P 16`), Bitmap/WebView/CoroutineScope 누수 0건, 핵심 로직 단위 테스트 | ⬜ 예정 |
 
 ## 디렉토리 · 핵심 파일
@@ -32,6 +32,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | `core/error/` | **P0-2 오류 분류·재시도** — `ViewerError`(`ViewerErrorCategory`·`ViewerErrorScope`·`ErrorSanitizer`)·`ErrorClassifier`(HTTP/예외/HTML/다운로드 결과·`Retry-After`)·`RetryPolicy`(viewer 3회·download 6회, `core/download`에 `typealias`) |
 | `core/parser/` | **P1 3사 통합 파서** — `SiteParser` 3함수(`listWorks`·`listEpisodes`·`extractImageUrls`)·`SiteParserRegistry`·`CookManaSiteParser`·`KmanaSiteParser`·`MarumaruSpaParser`·`MarumaruDomParser`·`KmanaUrlBuilder`/`CookManaUrlBuilder`·`ConfigJsParser`/`SiteConfigCache`·`PageFetcher`/`OkHttpPageFetcher`·`SiteOrigins`(`ApiSettingsOrigins`)·`EphemeralWebViewDomCollector`(`DynamicDomCollector` core 참고 구현) |
 | `core/dig/` | **P1 공통 영속 다운로드 큐** — `DigDownloadQueue`(`snapshot`·`events`·`enqueue`·`pause`/`resume`·`cancel`/`retry`/`retryMissing`/`remove`·`reportImageDecodeFailure`·`setChapterConcurrency`)·`DigQueueModels`(`DigItemState`·`DigQueueItem`·`DigQueueSnapshot`·`DigQueueEvent`·`DigEnqueueRequest`·`MissingImagesReport`·`DomainChangeNotice`·`StorageShortfall`·`StorageSpaceChecker`)·`DigQueueJson`(`queue_v1.json`·`progress.json`·형식 3 `meta.json`) |
+| `core/library/` | **P2-2 보관함 검색·필터·정렬(이 PR)** — `LibraryItem`(`isStarted`·`isRead`·`isFinished`·`isInProgress`·`progressPercent`)·`LibraryFilterState`/`LibraryReadFilter`/`LibrarySort`(+JSON `toJson`/`fromJson`)·`LibraryQueryEngine`(`apply`/`filter`/`sort`/`matches`)·`LibraryItemMapper`(`fromLibraryEntry`/`fromFavorite`/`fromRecent`/`fromDownloaded`·`merge`·`hostOf`) |
 | `ui/error/` | **P0-2 오류 안내 UI 모델** — `ErrorUiModel`·`ErrorUi`(원인 9종×범위 2종 문구, `showRetry`/`showBrowser`/`showCopy`, `retryWaitText`, `safeBrowserUrl`, `diagnostics`, `viewerErrorOf`/`downloadFailureMessage`) |
 | `ui/dig/` | **P1 다운로드 큐 UI(이 PR)** — `DigUiModel`(`DigQueueUi`·`DigItemUi`·`DigNotice`·`DomainChangeUi`·`StorageShortfallUi`·`MissingListUi`; 확정/불확정 진행·부분 완료·`missingPageNumbers`·동시성 2~3·도메인 변경·저장 공간·`ErrorUiModel` 연동)·`DigQueueSheet`(`DigQueueSheet`·`DigQueueSection`·`DigQueueItemCard`·`DigQueueBadge`·`DigQueueEntryRow`·`DigNoticeCard`·`DigQueueActions`·`rememberDigClock`) |
 | `core/FavoritesStore.kt` | 즐겨찾기·보관함 DataStore(`comic_favorites`: `favorites_json`·`library_json`) |
@@ -59,6 +60,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | `app/src/test/.../localapi/FirecrawlConsentTest.kt` | P0-3 테스트 10건 — 고지 필수 문구·문구 일치·동의/거절 상태 전이·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection`/`CookViewer` 연결 |
 | `app/src/test/.../core/parser/` | P1 파서 테스트 58건 — `ConfigJsTest` 13(파싱·CDN 정규화·캐시 무효) · `CookKmanaParserTest` 21(API/HTML/folder3/folder2/dnsSrc2→3·도메인 변경·오류 분류·목록) · `MarumaruParserTest` 15(정적 HTML→API→DOM 폴백) · `ApiSettingsBindingTest` 5(리플렉션 도메인 추적) · `WebViewCollectorContractTest` 4(정리·누수 계약) |
 | `app/src/test/.../core/dig/DigDownloadQueueTest.kt` | P1 큐 테스트 23건 — 완료·형식 3 meta·동시성 상한·장 수 대조/누락·빠진 장 재시도·RetryPolicy/429·CDN 폴백·NEEDS_BROWSER·중복 스킵·`.partial` 이어받기/손상 복구·재시작 복원·저장 공간·손상 장 재다운로드·도메인 변경·`ComicExtractor` 연동 |
+| `app/src/test/.../core/library/` | P2-2 테스트 54건 — `LibraryQueryEngineTest` 41(검색 대소문자·한글/영문·공백·NFC·여러 단어, 읽음 필터 5종, 다운로드/즐겨찾기 조합, 정렬 가나다·영문·자연 숫자·동률, 항목 계산 값, JSON 왕복·안전 복원, 1,000개 300ms 성능) · `LibraryItemMapperTest` 13(저장소 모델 4종 매핑·`merge`·`hostOf`·엔진 연동) |
 
 ## 저장소 키 (P0-1 백업 허용 목록 — 이 밖은 백업하지 않음)
 | 저장소 | 파일 | 백업 허용 키 |
@@ -76,6 +78,14 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 - 모델 — `DigItemState(QUEUED·EXTRACTING·DOWNLOADING·WAITING_RETRY·PARTIAL·COMPLETED·FAILED·NEEDS_BROWSER·PAUSED·CANCELLED)` · `DigQueueItem`(스펙 필드 + `missingPageNumbers` 1부터 · `expectedCountSource` · `originAtEnqueue` · `storageShortfall`) · `DigQueueSnapshot(items, running, paused, activeChapters, chapterConcurrency, storageWarning, restoreWarning)` · `DigQueueEvent(DomainChanged·StorageBlocked·MissingReported·BrowserRequired·ItemFinished·RestoreWarning)` · `DigEnqueueRequest(url, title, seriesTitle, parserId, images, expectedCount, expectedCountSource, prevUrl, nextUrl, workId, episodeId, chapter)` · `MissingImagesReport(expected, collected, missingIndices, pageDisplayed)` · `DomainChangeNotice(siteLabel, siteTargetKey, oldOrigin, newOrigin, affectedItems)` · `StorageShortfall(requiredBytes, availableBytes)`
 - 저장: `filesDir/download_queue/queue_v1.json` · `filesDir/downloaded_chapters/{해시}.partial/{001.ext, progress.json}` → 완료 시 `{해시}/{001.ext…, meta.json(형식 3, 기존 v2 호환)}`. 회차 동시성 기본 2(1~3), 이미지 동시성 기본 3(2~3). `DigQueueItem.missingIndices`는 **0부터**, 화면 표시는 `missingPageNumbers`(1부터).
 - `DataStore`·`SharedPreferences` 변경: `kkabi_api_settings_v1`의 `previous_*`·`firecrawl_*` 무변경. `ApiSettings.originRevision()`은 메모리 `AtomicLong`(읽기 전용 헬퍼).
+
+## P2-2 `core/library/` 공개 API (까바 `ui/` 연결용)
+- `LibraryItem(url, title, author="", isFavorite=false, isDownloaded=false, readCount=0, totalCount=0, lastReadAtMillis=0L, addedAtMillis=0L, tags=emptyList(), source="", finished=false)` · 계산 값 `id`(=url)·`isStarted`·`isRead`·`isFinished`·`isInProgress`·`progressPercent`
+- `LibraryFilterState(query="", readFilter=ALL, downloadedOnly=false, favoritesOnly=false, sort=RECENT_READ)` · `LibraryFilterState.DEFAULT` · `isDefault` · `toJson()` / `LibraryFilterState.fromJson(raw: String?)`(순수 Kotlin JSON, 깨진 값·모르는 enum은 기본값)
+- `LibraryReadFilter(ALL·UNREAD·READ·IN_PROGRESS·FINISHED)`(READ=읽은 적 있음/읽는 중 포함, UNREAD=시작 전, IN_PROGRESS=읽는 중 & 미완독, FINISHED=완독) · `LibrarySort(RECENT_READ·TITLE_ASC)`
+- `LibraryQueryEngine.apply(items, state)` · `filter(items, state)` · `sort(items, sort)` · `matches(item, state)` — 제목·작가 대소문자 무시 검색(앞뒤·연속 공백 무시, NFC, 여러 단어 AND), RECENT_READ(내림차순→제목→주소)·TITLE_ASC(한국어 Collator+숫자 자연 순→주소)
+- `LibraryItemMapper.fromLibraryEntry(...)`·`fromFavorite(...)`·`fromRecent(...)`·`fromDownloaded(...)`·`merge(library, favorites, downloads, recents)`·`hostOf(url)`
+- 사용 흐름: `val items = LibraryItemMapper.merge(vm.library, vm.favorites, downloads, recents)` → `val shown = LibraryQueryEngine.apply(items, filterState)` → 저장 `filterState.toJson()` / 복원 `LibraryFilterState.fromJson(saved)`
 
 ## P0-1 `core/backup/` 공개 API (까바 ui 연결용)
 - `AndroidBackup.engine(context: Context): BackupEngine` (applicationContext만 사용)
@@ -105,6 +115,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 - 오류 원인별 안내·재시도·브라우저 열기·진단 요약 → `ui/error/ErrorUiModel.kt` · `ui/i18n/ErrorUiStrings.kt` · `ui/components/ViewerErrorCard.kt` (화면은 `errorInfo`(=`ViewerError`)를 모델로 바꿔 카드에 넘긴다)
 - P1 다운로드 큐 UI → `ui/dig/DigUiModel.kt`(상태·이벤트→화면 모델) · `ui/dig/DigQueueSheet.kt`(배지·시트·항목 카드·안내 카드) · `ui/i18n/DigUiStrings.kt` · `DownloadCenter.digQueue` · `ReaderViewModel`의 `digSnapshot`·`digNotice`·큐 제어 메서드 · `HomeScreen`/`ReaderScreen`/`SettingsSheet` 연결
 - 오류 문구는 `UiStrings`가 아니라 별도 파일(예: `ShareStrings.kt`)에 — 255 인자 한도 주의
+- 보관함 검색·필터·정렬 → `core/library/LibraryQueryEngine.kt`(검색·필터·정렬) · `LibraryFilterState.kt`(필터 상태·JSON 저장) · `LibraryItem.kt` · `LibraryItemMapper.kt`(저장소 모델 → `LibraryItem`)
 
 ## 갱신 규칙
 PR에서 디렉토리·화면·주요 심볼·저장소 키·로드맵 상태가 바뀌면 이 `AI/MAP.md`의 해당 1줄을 함께 갱신한다.
