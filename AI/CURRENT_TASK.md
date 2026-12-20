@@ -59,8 +59,9 @@
 
 ## Final Result
 
-- **PR**: (PR 생성 뒤 갱신)
-- **브랜치**: `docs/p1-3site-parser-spec` (기준 `main` `a7d333ac`)
+- **PR**: [#29](https://github.com/narcionv-dev/comic-viewer-android/pull/29) — `docs/p1-3site-parser-spec` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `docs/p1-3site-parser-spec` (기준 `main` `a7d333ac`) · **커밋**: `41afac7`(스펙·문서 최신화) + 이 Final Result 문서 커밋
+- **로컬 검증**: 문서 전용(코드 변경 0줄) — `git diff --stat` 3 files, 535 insertions, 0 deletions
 - **남은 것**: PR CI·검수·`main` 병합(까비, 자동 병합 금지) → 이후 P1-parser-core / P1-queue-core / P1-dig-ui 순 구현
 
 ---
