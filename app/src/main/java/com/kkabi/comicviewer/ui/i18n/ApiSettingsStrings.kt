@@ -89,4 +89,17 @@ object ApiSettingsStrings {
     const val firecrawlKeySaved = "키를 저장했습니다."
     const val firecrawlKeyDelete = "키 삭제"
     const val firecrawlKeyDeleteFailed = "키 삭제에 실패했습니다."
+
+    // ---- P0-3 Firecrawl 외부 전송 사전 고지·동의 ----
+    /** 설정에서 고지 문구를 다시 여는 행/버튼. */
+    const val firecrawlNoticeButton = "Firecrawl 외부 전송 안내"
+    const val firecrawlNoticeTitle = "Firecrawl 외부 전송 안내"
+    /** 필수 고지: 외부 서버·URL·경로·쿼리 파라미터 전송과 KeyStore AES-GCM 키 암호화 저장. */
+    const val firecrawlNoticeMessage = "Firecrawl 사용 시 현재 열려는 페이지의 URL·경로·쿼리 파라미터가 외부 서버(api.firecrawl.dev)로 전송됩니다.\n\nAPI 키는 기기 내 암호화 저장(KeyStore AES-GCM)되지만 요청 URL은 외부로 나갑니다. Firecrawl 이용량이 발생할 수 있습니다."
+    const val firecrawlNoticeConfirm = "동의하고 사용"
+    const val firecrawlNoticeCancel = "취소(사용 안 함)"
+    const val firecrawlNoticeRevoke = "동의 철회"
+    const val firecrawlConsentOn = "동의함"
+    const val firecrawlConsentOff = "동의 안 함"
+    const val firecrawlConsentStatusPrefix = "동의 상태: "
 }

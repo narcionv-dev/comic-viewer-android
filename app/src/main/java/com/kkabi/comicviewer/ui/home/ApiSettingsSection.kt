@@ -54,6 +54,7 @@ import com.kkabi.comicviewer.ui.i18n.ApiSettingsStrings
  * - 소설 회차 웹으로 열기 · 쿡마나 회차 웹으로 열기
  * - 주소 설정 백업 보기(선택 복사·전체 복사) · 백업에서 복원
  * - Firecrawl로 열기 사용 스위치 · API 키 설정(KeyStore 암호화 저장)·삭제
+ * - P0-3: 스위치 ON·요청 전 외부 전송 사전 고지/동의 대화상자, 설정에서 안내 다시 보기·동의 철회
  *
  * RAM: `LocalContext.current`는 버튼을 눌렀을 때 짧게 쓰는 대화상자 안에서만 읽고, remember나
  * 정적 필드에 저장하지 않는다. 웹 화면은 기존 `NovelWeb`·`CookWeb`·`CookViewer`의 약참조·정리 흐름을 그대로 탄다.
@@ -72,7 +73,10 @@ fun ApiSettingsSection() {
     var showRestore by remember { mutableStateOf(false) }
     var firecrawlOn by remember { mutableStateOf(ApiSettings.firecrawlEnabled(context)) }
     var firecrawlKeySet by remember { mutableStateOf(ApiSettings.firecrawlHasKey(context)) }
+    var firecrawlConsent by remember { mutableStateOf(ApiSettings.firecrawlConsent(context)) }
     var showFirecrawlKey by remember { mutableStateOf(false) }
+    var showFirecrawlNotice by remember { mutableStateOf(false) }
+    var showFirecrawlReview by remember { mutableStateOf(false) }
 
     SectionLabel(s.sectionTitle)
 
@@ -97,8 +101,13 @@ fun ApiSettingsSection() {
         hint = s.firecrawlHint,
         checked = firecrawlOn,
         onCheckedChange = { on ->
-            firecrawlOn = on
-            ApiSettings.setFirecrawlEnabled(context, on)
+            if (on && !ApiSettings.firecrawlConsent(context)) {
+                // P0-3: 동의 전에는 스위치를 켜지 않고 사전 고지 대화상자를 먼저 띄운다.
+                showFirecrawlNotice = true
+            } else {
+                firecrawlOn = on
+                ApiSettings.setFirecrawlEnabled(context, on)
+            }
         }
     )
     ApiActionRow(
@@ -106,6 +115,12 @@ fun ApiSettingsSection() {
         trailing = if (firecrawlKeySet) s.firecrawlKeyHas else s.firecrawlKeyNone,
         trailingStrong = firecrawlKeySet,
         onClick = { showFirecrawlKey = true }
+    )
+    ApiActionRow(
+        label = s.firecrawlNoticeButton,
+        trailing = if (firecrawlConsent) s.firecrawlConsentOn else s.firecrawlConsentOff,
+        trailingStrong = firecrawlConsent,
+        onClick = { showFirecrawlReview = true }
     )
 
     editing?.let { index ->
@@ -143,7 +158,41 @@ fun ApiSettingsSection() {
         FirecrawlKeyDialog(
             hasKey = firecrawlKeySet,
             onDismiss = { showFirecrawlKey = false },
-            onKeyState = { firecrawlKeySet = it }
+            onKeyState = {
+                firecrawlKeySet = it
+                // 키를 삭제하면 동의·스위치도 초기화된다(FirecrawlUi.deleteKey 정책).
+                firecrawlConsent = ApiSettings.firecrawlConsent(context)
+                firecrawlOn = ApiSettings.firecrawlEnabled(context)
+            }
+        )
+    }
+    if (showFirecrawlNotice) {
+        FirecrawlNoticeDialog(
+            onAgree = {
+                ApiSettings.grantFirecrawlConsent(context)
+                ApiSettings.setFirecrawlEnabled(context, true)
+                firecrawlConsent = true
+                firecrawlOn = true
+                showFirecrawlNotice = false
+            },
+            onCancel = {
+                // 「취소(사용 안 함)」: 스위치 ON 전환을 중단하고 꺼진 상태를 유지한다.
+                ApiSettings.setFirecrawlEnabled(context, false)
+                firecrawlOn = false
+                showFirecrawlNotice = false
+            }
+        )
+    }
+    if (showFirecrawlReview) {
+        FirecrawlNoticeReviewDialog(
+            consented = firecrawlConsent,
+            onDismiss = { showFirecrawlReview = false },
+            onRevoke = {
+                ApiSettings.revokeFirecrawlConsent(context)
+                firecrawlConsent = false
+                firecrawlOn = false
+                showFirecrawlReview = false
+            }
         )
     }
 }
@@ -659,5 +708,76 @@ private fun FirecrawlKeyDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(s.cancel) }
         }
+    )
+}
+
+/** P0-3 Firecrawl 외부 전송 사전 고지 — 스위치 ON 전에 동의를 묻는다. */
+@Composable
+private fun FirecrawlNoticeDialog(
+    onAgree: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val s = ApiSettingsStrings
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(s.firecrawlNoticeTitle) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = s.firecrawlNoticeMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurface
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAgree) { Text(s.firecrawlNoticeConfirm) }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text(s.firecrawlNoticeCancel) }
+        }
+    )
+}
+
+/** 설정에서 언제든 고지 문구를 다시 보고, 동의한 상태면 동의를 철회하는 대화상자. */
+@Composable
+private fun FirecrawlNoticeReviewDialog(
+    consented: Boolean,
+    onDismiss: () -> Unit,
+    onRevoke: () -> Unit
+) {
+    val s = ApiSettingsStrings
+    val colors = MaterialTheme.colorScheme
+    val revokeButton: (@Composable () -> Unit)? = if (consented) {
+        {
+            TextButton(onClick = onRevoke) {
+                Text(s.firecrawlNoticeRevoke, color = colors.error)
+            }
+        }
+    } else null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.firecrawlNoticeTitle) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = s.firecrawlNoticeMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurface
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = s.firecrawlConsentStatusPrefix +
+                        if (consented) s.firecrawlConsentOn else s.firecrawlConsentOff,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (consented) colors.primary else colors.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        },
+        dismissButton = revokeButton
     )
 }
