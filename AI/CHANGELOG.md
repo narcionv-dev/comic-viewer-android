@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-21 (P1 3사 통합 파서·영속 다운로드 큐 확정 스펙 최신화 — `AI/specs/`, `docs/p1-3site-parser-spec`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `AI/specs/P1_IMAGE_DIGGING_PARSER.md` — `[Muse]` 원문과 `0ec8a8b` 교차 검증/3단 추출 분석은 그대로 보존하고, 그 아래 **P1 확정 스펙**(기준선 `main` `a7d333ac`)을 추가
+    - **3사 통합 `SiteParser` 구조**: 쿡마나(`{COOK}/api/detail/{id}` → `data.urls`·`data.folder3` + `{COOK}/js/config.js` `dnsSrc2`) · kmana(`kmana10.net/detail/1/252` 실측 — `config.js` `dnsSrc`·`dnsSrc2`·`dnsSrc3`(2→3 폴백), `detail.js` `dealSrc(url, folder, folder2)`) · 마루마루(SPA, 처음 8장+스크롤 추가, `/webtoon/{작품ID}/{회차ID}/{해시}.webp`). `ApiSettings` 주소 4개(`SITE`·`NOVEL`·`COOK`·`K`)와 `{도메인}/js/config.js` CDN을 호출 시점에 추적하고 origin 변경 시 캐시 무효·`DomainChangeNotice` 연결
+    - **3단 다각도 추출 폴백**: 정적 HTML → API/JSON → 동적 WebView 스크롤 DOM(얻은 직후 `stopLoading()`·`destroy()`, Activity/Context 미보유). 사이트별 순서(쿡마나·kmana는 실측 API 우선), Cloudflare·캡차는 P0-2 `ViewerError.suggestsBrowser` + `CookieBridge` 연동(자동 우회 없음)
+    - **공통 영속 다운로드 큐 & 부분 실패 복구**: 회차 동시성 2~3(이미지 엔진 전역 8·호스트 4와 분리), `queue_v1.json` 원자적 영속, 시작 전 `StatFs` 저장 공간 체크, `.partial`/`progress.json` 회차별 검증 지점 저장·누락분 이어받기·손상 파일만 재다운로드·부분 회차 완료 표시 금지, 429 `suggestedWaitMs` 대기 준수·재시도 상한, 수집 장 수 대조·누락 장 보고
+    - **`core/`↔`ui/` 인터페이스 계약**: `SiteParser` 3함수·`PageFetcher`·`DynamicDomCollector`·`DigDownloadQueue`/`DigQueueSnapshot`·`DigQueueEvent`(도메인 변경·저장 공간·누락 장·브라우저 필요) 제안, P0-2 `ErrorUiModel`/`ViewerErrorCard` 재사용, `UiStrings`·`BackupEngine` v1·`FirecrawlConsent` 경로 무수정, P1 역할 분담(까비 `core/` · 까바 `ui/`)과 PR 분할(P1-parser-core / P1-queue-core / P1-dig-ui)
+  - `AI/CURRENT_TASK.md` — 이번 Task·Goal·Requirements·Files·Do Not·Acceptance Criteria·RAM 누수 점검 추가
+- **변경 파일**: 수정 `AI/specs/P1_IMAGE_DIGGING_PARSER.md`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md` (문서만, 코드 변경 0줄)
+- **변경 이유**: Notion 「클릭뷰어 개선방안 고민」의 `[까비]` P1 3사 통합 파서 확정 스펙 보완(`kmana10.net` 실측) · `[Cue]` 부분 실패 복구 개선안 · `[까비]` P1 역할 분담을 P0 완결 기준(`a7d333ac`)에 맞춰 저장소 문서로 최신화
+- **테스트 결과**: 문서 전용이라 테스트·빌드 미실행. `git diff --stat`로 문서 3개만 변경 확인
+- **주의사항**: `app/` 소스·`core/`·`ui/`·`localapi/`·Gradle·CI·매니페스트·`AI/MAP.md`·`pr12.diff` 무수정. 실측되지 않은 API 경로·셀렉터는 하드코딩 금지. 자동 병합하지 않음.
+
 ## 2026-12-21 (P0-2 오류 원인별 안내·재시도 UI — `ui/error/`, `feat/p0-2-error-ui`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

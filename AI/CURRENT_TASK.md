@@ -4,6 +4,67 @@
 
 ---
 
+## Task (2026-12-21) — P1 3사 통합 파서·영속 큐 확정 스펙 최신화 (`docs/p1-3site-parser-spec`)
+
+- 기준: `main` `a7d333ac`(PR #28 병합 = P0-0~P0-3 완결본) → 브랜치 `docs/p1-3site-parser-spec` (**자동 병합 금지**)
+- 범위: **문서만** — `AI/specs/P1_IMAGE_DIGGING_PARSER.md` 최신화, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md` 수정. `app/` 소스·`core/`·`ui/`·`localapi/`·Gradle·CI·매니페스트·`AI/MAP.md`·`pr12.diff` 무수정.
+- 협업: 까비(상대 측)가 `feat/p1-core-parsers`에서 `core/`를 병렬 진행 중 → 충돌 방지를 위해 코드 파일은 하나도 건드리지 않는다.
+- 자료: `민균의 Notion` → 「클릭뷰어 개선방안 고민」(`43c000b8-83c8-80c5-b754-ee15bf93e627`)의 `[까비]` P1 3사 통합 파서 확정 스펙 보완(`kmana10.net` 실측 포함), `[Cue]` 추가 개선안 — 부분 실패 복구와 오프라인 무결성, `[까비]` P1 역할 분담(`core/` = 까비, `ui/` = 까바).
+
+## Goal
+
+- 기존 `[Muse]` 원문과 `0ec8a8b` 교차 검증/3단 추출 분석은 보존하고, 그 아래에 P0 완결 기준(`a7d333ac` — `ViewerError`·`ErrorUiModel`·`FirecrawlConsent`·`BackupEngine` 반영)에 맞춘 **P1 확정 스펙**을 붙인다.
+- 까비 `core/` 구현과 까바 `ui/` 연결이 같은 문서를 기준으로 병렬 진행되도록 `SiteParser` 3함수·3사 실측 구조·영속 다운로드 큐·부분 실패 복구·`core/`↔`ui/` 계약을 확정한다.
+
+## Requirements
+
+1. **3사 통합 `SiteParser` 구조** — `쿡마나` · `kmana` · `마루마루`. `kmana10.net/detail/1/252` 실측 `config.js`(`dnsSrc`·`dnsSrc2`·`dnsSrc3`, 오류 시 `dnsSrc2 → dnsSrc3` 폴백)과 `detail.js` `dealSrc(url, folder, folder2)` 구조 반영. `ApiSettings` 주소 4개(`SITE`·`NOVEL`·`COOK`·`K`)와 `{도메인}/js/config.js` CDN을 호출 시점에 추적(하드코딩 금지, 도메인 변경 시 파서·CDN 동시 추적).
+2. **3단 다각도 추출 폴백** — 정적 HTML → API/JSON → 동적 WebView 스크롤 DOM(`destroy()` 즉시 정리). Cloudflare·캡차는 `P0-2` `suggestsBrowser`(`ViewerError`) + `CookieBridge` 세션 연동, 자동 우회 없음.
+3. **공통 영속 다운로드 큐 & 부분 실패 복구** — 회차 동시성 2~3 제한(이미지 엔진 전역 8·호스트 4와 분리), 시작 전 저장 공간 체크(`StatFs`), 회차별 검증된 이미지 지점(`.partial`/`progress.json`) 저장·누락분 이어받기, 429 `suggestedWaitMs` 준수·재시도 상한, 수집 장 수 대조 및 누락 장 보고, 부분 회차는 완료로 표시하지 않음.
+4. **`core/` ↔ `ui/` 인터페이스 계약** — 진행률·큐 상태(`DigQueueSnapshot`/`DigQueueItem`), 누락 장 재시도(`retryMissing`), 도메인 변경 안내(`DomainChangeNotice`), P0-2 `ErrorUiModel`/`ViewerErrorCard` 연동, `UiStrings`·`BackupEngine` v1 무수정.
+
+## Files
+
+- 수정: `AI/specs/P1_IMAGE_DIGGING_PARSER.md`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`
+- 무변경 확인: `app/` 아래 모든 소스(`core/`·`ui/`·`localapi/`·`download/`), `AI/MAP.md`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- 코드 파일(`app/`, `localapi/`, `core/`, `ui/`)·Gradle/CI/매니페스트 수정 금지
+- `UiStrings` 항목 추가 금지, `BackupEngine` v1 스키마 변경 금지
+- 실측되지 않은 API 경로·DOM 셀렉터 하드코딩 금지
+- 자동 병합 금지
+
+## Acceptance Criteria
+
+- [x] `AI/specs/P1_IMAGE_DIGGING_PARSER.md`에 `[Muse]` 원문 + `0ec8a8b` 분석 보존, 그 아래 P1 확정 스펙(3사 `SiteParser`·3단 폴백·영속 큐·부분 실패 복구·`core/`↔`ui/` 계약) 추가
+- [x] `kmana10.net` 실측(`config.js` `dnsSrc`/`dnsSrc2`/`dnsSrc3` · `detail.js` `dealSrc`)과 `ApiSettings` 도메인 4개 추적 규칙 명시
+- [x] `[Cue]` 부분 실패 복구(검증 지점 저장·누락분 이어받기·부분 완료 표시 금지·429 대기 준수·손상 파일만 재다운로드) 반영
+- [x] P0 완결 기준(`a7d333ac`)의 `ViewerError`·`ErrorUiModel`·`FirecrawlConsent`·`BackupEngine` 연계 명시
+- [x] 문서 3개 파일만 변경(코드 변경 0줄)
+- [ ] PR CI 통과·검수·`main` 병합(까비)
+
+## Test Result
+
+- 문서 전용 변경이라 코드·테스트·APK에 영향 없음. Gradle 테스트/빌드는 실행하지 않았다.
+- `git diff --stat`로 수정 파일이 `AI/specs/P1_IMAGE_DIGGING_PARSER.md`·`AI/CURRENT_TASK.md`·`AI/CHANGELOG.md` 3개뿐임을 확인.
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** 마크다운 문서 3개만 수정, 실행 코드 변경 0줄 |
+| WebView/Bitmap·코루틴·스트림 | **변경 없음.** 스펙에 WebView 즉시 `destroy()`·호출 안에서만 생성 규칙을 명시 |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- **PR**: (PR 생성 뒤 갱신)
+- **브랜치**: `docs/p1-3site-parser-spec` (기준 `main` `a7d333ac`)
+- **남은 것**: PR CI·검수·`main` 병합(까비, 자동 병합 금지) → 이후 P1-parser-core / P1-queue-core / P1-dig-ui 순 구현
+
+---
+
 ## Task (2026-12-21) — P0-2 오류 안내·재시도 UI (`feat/p0-2-error-ui`)
 
 - 기준: `main` `d57a693`(PR #27 `P0-2 core/` 병합본) → 브랜치 `feat/p0-2-error-ui` (**자동 병합 금지**)
