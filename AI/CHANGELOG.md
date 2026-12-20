@@ -31,6 +31,20 @@
 
 ---
 
+## 2026-12-21 (P0-1 코어 백업/복원 엔진 — `core/backup/`, schemaVersion 1 ZIP)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `core/backup/` 신규 6파일 — `BackupModels`(공개 모델 `BackupPreview`·`BackupCounts`·`RestoreMode`·`BackupDocument`·`BackupInspection`/`BackupExportResult`/`BackupRestoreResult`·`BackupError(Code)`), `BackupJson`(`org.json` 없는 순수 JSON), `BackupCodec`(허용 목록·검증·병합·경고·`ApiUrlSchema` HTTPS 정규화), `BackupArchive`(ZIP 컨테이너·manifest·SHA-256·EOCD 확인·경로/중복/크기 제한), `BackupEngine`(export/inspect/restore + 실패 롤백), `AndroidBackupStores`(`AndroidBackup.engine(context)` + DataStore/SharedPreferences/SettingsStore 섹션 저장소)
+  - 백업 허용 목록: `comic_favorites`(`favorites_json`·`library_json`) · `reader_positions`(`pos_*`·`recent_json`) · `ui_settings` 9키 · `kkabi_api_settings_v1` 주소 4키. 그 밖의 키(특히 `firecrawl_options`·`firecrawl.bin`·Firecrawl API 키·KeyStore·쿠키·토큰·`previous_*`)는 내보내기에서 빠지고 복원에서도 무시·경고
+  - ZIP: `manifest.json`(format `kkabi-backup`·app `com.kkabi.comicviewer`·schemaVersion 1·createdAt·files[{name,bytes,sha256}]) + `favorites.json`·`reader_positions.json`·`ui_settings.json`·`api_urls.json`. 상위 버전 거부, SHA-256 불일치·manifest 누락·여분 항목·경로(`..`)·항목 4MiB/총 8MiB 초과 거부
+  - `inspect`는 저장소를 전혀 바꾸지 않고 `BackupPreview`(schemaVersion·createdAt·counts·currentCounts·warnings·favoriteCount·readingPositionCount·apiUrlCount·hasCurrentData) 반환. `restore`는 `MERGE`(기존 유지·같은 주소/키 갱신·새 항목 추가) / `OVERWRITE`(허용 키만 교체), 실패 시 이전 스냅샷으로 롤백(`NonCancellable`)
+  - `FavoritesStore.kt`·`ReaderPositionStore.kt`의 top-level DataStore 접근자를 `private`→`internal`(같은 DataStore 싱글턴 공유, 2줄). `ui_settings`는 공개 `SettingsStore` API, 주소 4키는 SharedPreferences `commit` + `ApiSettings.init(app)` 갱신
+  - `AI/MAP.md` 신규(1장 구조 지도·P0~P2 로드맵 요약·`AI/specs/P1_IMAGE_DIGGING_PARSER.md` 참조 — 스펙 문서 자체는 PR #23에서 정리), `AI/CURRENT_TASK.md`에 P0-1·로드맵·P1 스펙 요약 추가, P0-0 완료 상태 표기
+- **변경 파일**: 신규 `core/backup/{BackupModels,BackupJson,BackupCodec,BackupArchive,BackupEngine,AndroidBackupStores}.kt`, 테스트 `core/backup/{BackupTestSupport,BackupRoundTripTest,BackupSecurityTest,BackupInvalidArchiveTest,BackupSupportRulesTest}.kt`; 수정 `core/FavoritesStore.kt`·`core/ReaderPositionStore.kt`·`AI/CURRENT_TASK.md`·`AI/CHANGELOG.md`; 신규 `AI/MAP.md`. `ui/`·`localapi/`·`UiStrings`·`build.gradle.kts`·`.github/workflows/` 무변경
+- **변경 이유**: P0-1 버전 관리형 백업/복원 — `[키링]` 스펙(복원 전 항목 수 미리보기·임시 검증 후 원자적 반영·API 키/토큰 제외)과 까바 ui 연결용 코어 계약
+- **테스트 결과**: PR #23 병합 뒤 리베이스(`b14a4dd`)에서 `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **638건 통과(실패 0, 71 suites)** — 기존 600 + 신규 38(RoundTrip 8·Security 2·InvalidArchive 22·SupportRules 6), `assembleDebug` 성공(12.6MB)
+- **주의사항**: `ui/`(SAF 선택·미리보기 대화상자·병합/덮어쓰기)는 까바 몫. `ui_settings`의 `last_reader_mode`는 공개 API에 삭제 메서드가 없어 백업에 없을 때 기존 값을 둔다. `ui_settings`는 DataStore 1회 `edit`이 아닌 공개 setter 9개로 반영(실패 시 이전 값으로 롤백). v2 스키마가 생기면 `BackupArchive.decodeEntries`에 1→2 변환을 추가. 실기기 복원 확인 남음.
+
 ## 2026-12-21 (P0-0 클릭뷰어 1.0.82 기준선 이식 — localapi 14 + 연결 5파일)
 - **날짜**: 2026-12-21
 - **작업 내용**:

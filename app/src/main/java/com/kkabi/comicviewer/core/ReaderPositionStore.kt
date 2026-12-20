@@ -12,7 +12,8 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 // 앱 전체에서 하나만 쓰는 DataStore. 파일명은 reader_positions.preferences_pb.
-private val Context.readerPositions: DataStore<Preferences> by preferencesDataStore(name = "reader_positions")
+// P0-1 백업(core/backup)도 같은 DataStore 인스턴스를 읽고 쓴다(같은 파일에 두 번째 DataStore를 만들면 안 됨).
+internal val Context.readerPositions: DataStore<Preferences> by preferencesDataStore(name = "reader_positions")
 
 /**
  * 화(챕터)별 이어보기 위치를 저장하고 복원한다.
