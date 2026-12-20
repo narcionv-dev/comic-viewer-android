@@ -14,7 +14,7 @@ Kotlin 2.0.21 · Jetpack Compose(Material 3) · AGP 8.7.3 · Gradle 8.9 · JDK 1
 | --- | --- | --- |
 | P0-0 | 클릭뷰어 1.0.82 기준선 이식 — `localapi/*.java` 14개 + Kotlin 연결 5파일(`ApiSettings.init`·`ApiSettingsSection`·`CookTap.tryOpen`·`comicPageUrl`·`MarumaruNovelSource`) | ✅ PR #22 `0ec8a8b` (v1.0.74, 590/590). 실기기 덮어쓰기·보존 확인 남음 |
 | P0-1 | 버전 관리형 전체 백업/복원 — `core/backup/` 엔진(PR #24 `a8e5dac`) + `ui/home/BackupSection`(SAF 저장/열기·미리보기·병합/덮어쓰기, 이 PR) | 🟡 core·ui 완료, 병합·실기기 확인 대기 |
-| P0-2 | 오류 원인별 안내·재시도 — 도메인 오류 타입(네트워크/타임아웃/401·403/429/404/5xx/파싱/이미지), `Retry-After`, 사이트 접속·회차 이미지 분리 진단, 실패 요청만 재시도 | 🟡 core 완료(PR #27 `f884aab` — `core/error/` `ViewerError`·`ErrorClassifier`·`RetryPolicy`, `DownloadIssue.viewerError`), 까바 `ui/` 연결 대기 |
+| P0-2 | 오류 원인별 안내·재시도 — 도메인 오류 타입(네트워크/타임아웃/401·403/429/404/5xx/파싱/이미지), `Retry-After`, 사이트 접속·회차 이미지 분리 진단, 실패 요청만 재시도 | 🟡 core 완료(PR #27 `ad17eea` — `core/error/` `ViewerError`·`ErrorClassifier`·`RetryPolicy`, `DownloadIssue.viewerError`), 까바 `ui/` 연결 대기 |
 | P0-3 | Firecrawl 외부 전송 사전 고지 — 최초 동의 다이얼로그, 기본 꺼짐, 동의 전 요청 0건, 철회 가능 — `FirecrawlConsent`·`FirecrawlUi` 닫힘 가드·`ApiSettingsSection` 고지/검토 대화상자(PR #26) | 🟡 PR #26, 검수·병합·실기기 대기 |
 | P1-1 | 다운로드 큐 — 대기열·일시정지/재개·앱 재시작 후 이어받기·중복 스킵·Wi-Fi 전용·100화 목록 수집 0% 고착 해소 | ⬜ 예정 |
 | P1-2 | 파서 분리 + 선언형 JSON 규칙 — `SiteParser`/`SourceParser`, 사이트별 구현 분리, 규칙 JSON(`ruleVersion`·해시/서명 검증·롤백), 샘플 HTML 픽스처 | ⬜ 예정 |

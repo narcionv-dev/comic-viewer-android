@@ -129,9 +129,9 @@ fun DownloadResult.toViewerError(url: String? = null, retryPolicy: RetryPolicy =
 ## Final Result
 
 - **PR**: [#27](https://github.com/narcionv-dev/comic-viewer-android/pull/27) — `feat/p0-2-core-errors` → `main` (merge commit 규칙)
-- **브랜치**: `feat/p0-2-core-errors` · **커밋**: `f884aab`(기준 `main` `aec1742`) + 이 Final Result 문서 커밋
-- **로컬 검증**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **715건 통과(실패 0, 76 스위트)** — 기존 656 + 신규 `core.error.*` 59건 · `assembleDebug` 성공(12,615,481 bytes)
-- **CI `Build APK`**: PR run [`50683622674`](https://github.com/narcionv-dev/comic-viewer-android/actions/runs/50683622674) 성공(`Unit test core` + `assembleDebug` + 고정 서명 검증). `main` 병합 뒤 `Build APK` 결과는 병합 커밋에 기록
+- **브랜치**: `feat/p0-2-core-errors` · **커밋**: `ad17eea`(기준 `main` `d0f5250` — P0-3 병합 뒤 리베이스) + 이 Final Result 문서 커밋
+- **로컬 검증**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` **725건 통과(실패 0, 77 스위트)** — P0-3 10건 + P0-2 신규 `core.error.*` 59건 포함 · `assembleDebug` 성공
+- **CI `Build APK`**: 리베이스 뒤 PR CI(`Unit test core` + `assembleDebug` + 고정 서명 검증) 통과·`main` merge commit으로 병합
 - **남은 것(상대 측)**: 까바가 이 공개 API 위에 P0-2 `ui/`(원인별 안내·재시도 버튼·부가 행동) 연결 → 실기기 확인
 
 ---

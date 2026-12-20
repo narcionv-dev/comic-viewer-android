@@ -23,7 +23,7 @@
   - 테스트: `core/error/{ErrorSanitizerTest,RetryPolicyTest,ErrorClassifierTest,CoreErrorIntegrationTest}.kt` 신규 59건, `LocalHttpServer`에 페이지 상태·`Retry-After` 설정 추가(기본 동작 불변)
 - **변경 파일**: 신규 `core/error/{ViewerError,RetryPolicy,ErrorClassifier}.kt`, 테스트 `core/error/{ErrorSanitizerTest,RetryPolicyTest,ErrorClassifierTest,CoreErrorIntegrationTest}.kt`; 수정 `core/ComicExtractor.kt`, `core/NovelExtractor.kt`, `core/MarumaruNovelSource.kt`, `core/ChapterDownloadStore.kt`, `core/download/DownloadEngine.kt`, `app/src/test/java/com/kkabi/comicviewer/core/LocalHttpServer.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
 - **변경 이유**: P0-2 오류 원인별 안내·재시도 — 문자열 하나로 뭉개던 실패를 분류·재시도 가능 여부·권장 대기·가려진 요약으로 나눠 까바 `ui/`가 원인별 안내·재시도 버튼·부가 행동을 고를 수 있게 함
-- **테스트 결과**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **715건 통과(실패 0, 76 스위트)** — 기존 656 + 신규 59, `assembleDebug` 성공(12,615,481 bytes debug APK)
+- **테스트 결과**: `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **725건 통과(실패 0, 77 스위트)** — P0-2 신규 59건 포함(P0-3 병합 뒤 리베이스), `assembleDebug` 성공(debug APK)
 - **주의사항**: `ui/`·`localapi/ApiSettingsSection.kt`·`localapi/FirecrawlUi.java`·`localapi/CookViewer.java`(까바 P0-3 영역)·`UiStrings`·`build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml` 무수정. 기존 예외 메시지·`DownloadResult`·`DownloadState` 시그니처 유지(하위 호환). `safeSummary`에는 경로·쿼리·사용자 정보·API 키가 들어가지 않는다(호스트·HTTP 상태만). 실기기 P0-2 `ui/` 연결 확인은 까바 작업 뒤.
 
 ## 2026-12-21 (P0-3 Firecrawl 외부 전송 사전 고지·동의 + FirecrawlUi 닫힘 가드, `feat/p0-3-firecrawl-notice`)
