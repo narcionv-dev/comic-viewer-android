@@ -12,6 +12,19 @@
 
 ---
 
+## 2026-12-21 (P1-dig-ui: 다운로드 큐 UI·도메인 변경 안내·오류 카드 연동 — `ui/dig/`, `feat/p1-dig-ui`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `ui/dig/DigUiModel.kt`(신규, 순수 Kotlin) — `DigQueueSnapshot`→`DigQueueUi`/`DigItemUi`, `DigQueueEvent`→`DigNotice`(`DomainChanged`·`StorageBlocked`·`RestoreWarning`·`MissingReported`·`BrowserRequired`·`ItemFinished`). 확정/불확정 진행("N장 수집됨"), `PARTIAL`은 완료가 아닌 일부 완료 + `missingPageNumbers`(1부터)·페이지 표시 장 수 불일치, 429 남은 시간(`ErrorUi.retryWaitText`), 동시성 선택지 `[2, 3]`, `DomainChangeNotice`/`pendingDomainChanges`, `StorageShortfall` MB 문구, `ErrorUiModel` 연동, 큐 요약·배지·제어 가능 상태
+  - `ui/i18n/DigUiStrings.kt`(신규) — 큐 UI 한국어 문구 분리(`UiStrings` 무수정, 255 인자 한도 유지)
+  - `ui/dig/DigQueueSheet.kt`(신규) — `DigQueueSheet`(ModalBottomSheet)·`DigQueueSection`·`DigQueueItemCard`·`DigQueueBadge`·`DigQueueEntryRow`·`DigQueueActionRow`·`DigNoticeCard`·`DigQueueActions`·`rememberDigClock`. 큐 전체 `pause()`/`resume()`/`setChapterConcurrency()`, 항목별 `cancel`/`retry`/`retryMissing`/`remove`, 누락 장 다시 받기, `ViewerErrorCard` 재사용(브라우저 열기·진단 요약 복사), 도메인 변경·저장 공간 부족·복원 경고 안내
+  - 연결 — `DownloadCenter`에 `siteParsers`·`digQueue: DigDownloadQueue` 노출, `status`·`isBusy`·`cancelEverything`에 큐 포함, 큐 제어 래퍼(서비스 깨움). `DownloadSnapshot`에 `Kind.DIG_QUEUE`·`DownloadSnapshots.of(..., digSnapshot)` 하위 호환 추가. `ReaderViewModel`이 `digSnapshot`·`digNotice`(events 수집)·큐 제어·`enqueueDigChapter`·`reportDigImageDecodeFailure`·`onApiOriginChanged`·`requestBrowserForDigQueue`/`retryDigAfterBrowser` 제공. `HomeScreen`(머리말 배지·안내 배너·큐 시트·브라우저 뒤 재시도)·`HomeSettingsSheet`(큐 진입 행·origin 변경 전달)·`ApiSettingsSection`(`originRevision` 비교)·`ReaderScreen`(상단 배지·시트·오프라인 디코딩 실패 신고)·`ViewSettingsSheet`(「이 화를 저장 큐에 넣기」·큐 진입). `ChapterImage`·`PagedReader`·`WebtoonReader`에 `onDecodeFailure`/`onImageDecodeFailure` 콜백 배관
+  - 테스트: `ui/dig/DigUiModelTest.kt`(신규 34건) — 진행률 확정/불확정, 부분 완료·`missingPageNumbers`·페이지 표시 불일치, 429 대기, 동시성 2~3, 도메인 변경, 저장 공간 부족, 이벤트 안내 전종, `ErrorUiModel` 연동, `DigUiStrings`·`UiStrings` 무수정, `DownloadSnapshots` `DIG_QUEUE`, `DownloadCenter`/`DigDownloadQueue` 시그니처·컴파일 연결·누수 계약
+- **변경 파일**: 신규 `ui/dig/{DigUiModel,DigQueueSheet}.kt`, `ui/i18n/DigUiStrings.kt`, 테스트 `ui/dig/DigUiModelTest.kt`; 수정 `download/DownloadCenter.kt`, `download/DownloadSnapshot.kt`, `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `ui/home/HomeSettingsSheet.kt`, `ui/home/ApiSettingsSection.kt`, `ui/viewer/ReaderScreen.kt`, `ui/viewer/ViewSettingsSheet.kt`, `ui/viewer/ChapterImage.kt`, `ui/viewer/PagedReader.kt`, `ui/viewer/WebtoonReader.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P1-dig-ui — PR #30 `core/dig` 공개 API 위에 다운로드 큐 UI(진행·부분 완료·누락 장 재시도·도메인 변경·저장 공간·ErrorUiModel 연동)를 올리고 홈·뷰어에서 자연스럽게 열어 제어하도록 연결
+- **테스트 결과**: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` **868건 통과(실패 0, 오류 0, 85 스위트)** — 기존 834 + 신규 34, `assembleDebug --offline --max-workers=1` 성공(13,177,970 bytes debug APK)
+- **주의사항**: `core/`·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정, 새 권한·라이브러리 없음. 기존 저장 칩·묶음 저장·P0-2 오류 안내·P0-1 백업 흐름 유지. 실기기 확인은 병합 뒤 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
 ## 2026-12-21 (P1 core: 3사 통합 파서 · 영속 다운로드 큐 — `core/parser/`, `core/dig/`, `feat/p1-core-parsers`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

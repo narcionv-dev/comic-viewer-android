@@ -103,6 +103,7 @@ import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.HalfSplitHelper
 import com.kkabi.comicviewer.core.ImageSize
+import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
@@ -111,9 +112,13 @@ import com.kkabi.comicviewer.ui.components.RoundIconButton
 import com.kkabi.comicviewer.ui.components.ViewerErrorCard
 import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.displayText
+import com.kkabi.comicviewer.ui.dig.DigQueueActions
+import com.kkabi.comicviewer.ui.dig.DigQueueBadge
+import com.kkabi.comicviewer.ui.dig.DigQueueSheet
 import com.kkabi.comicviewer.ui.error.ErrorUi
 import com.kkabi.comicviewer.ui.error.ErrorUiModel
 import com.kkabi.comicviewer.ui.home.modeShortLabel
+import com.kkabi.comicviewer.ui.i18n.DigUiStrings
 import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
@@ -183,6 +188,7 @@ fun ReaderScreen(
     // "다 봤다"로 표시돼 저장본이 곧바로 지워지는 일을 막는다([ChapterViewGuard]).
     var userInteracted by remember(chapter.url) { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
+    var digSheetOpen by remember { mutableStateOf(false) }
     var guideVisible by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.tapZoneGuide) }
     var readerError by remember { mutableStateOf<ErrorUiModel?>(null) }
     var readerErrorDetail by remember { mutableStateOf<String?>(null) }
@@ -400,6 +406,31 @@ fun ReaderScreen(
         }
     }
 
+    // P1 영속 다운로드 큐 — 상단 바 배지를 누르면 시트를 연다. 지금 화는 보기 설정에서 큐에 넣을 수 있다.
+    val digSnapshot by vm.digSnapshot.collectAsState()
+    val digActions = DigQueueActions(
+        onPause = vm::pauseDigQueue,
+        onResume = { vm.resumeDigQueue() },
+        onSetConcurrency = vm::setDigChapterConcurrency,
+        onCancel = vm::cancelDigItem,
+        onRetry = { url -> vm.retryDigItem(url) },
+        onRetryMissing = { url -> vm.retryMissingDigItem(url) },
+        onRemove = vm::removeDigItem,
+        onOpenBrowser = { chapterUrl, browserUrl ->
+            digSheetOpen = false
+            vm.requestBrowserForDigQueue(chapterUrl, browserUrl)
+            onOpenInBrowser(browserUrl)
+        },
+        onCopyDiagnostics = { text ->
+            clipboard.setText(AnnotatedString(text))
+            notify(ErrorUiStrings.copied)
+        }
+    )
+    // 오프라인 저장본(로컬 파일 이미지)을 읽다 디코딩에 실패하면 손상 장 복구를 큐에 알린다.
+    val offlineChapter = remember(chapter.url, chapter.images) {
+        chapter.images.any { it.url.startsWith("file:") }
+    }
+
     // 앱이 백그라운드로 가면(ON_STOP) 미리 받아 둔 임시 캐시를 비우고,
     // 다시 돌아오면(ON_START) 지금 화 기준으로 다음 화 미리 받기를 다시 시작한다.
     // 이웃 화로 넘어가는 것만으로는 화면이 그대로라 여기가 불리지 않으므로,
@@ -565,6 +596,9 @@ fun ReaderScreen(
                         onLastChapter = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize,
+                        onImageDecodeFailure = if (offlineChapter) {
+                            { index -> vm.reportDigImageDecodeFailure(chapter.url, index) }
+                        } else null,
                         onUserInteract = { userInteracted = true }
                     )
 
@@ -584,6 +618,9 @@ fun ReaderScreen(
                         onLastPage = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
                         onReportSize = vm::onImageSize,
+                        onImageDecodeFailure = if (offlineChapter) {
+                            { index -> vm.reportDigImageDecodeFailure(chapter.url, index) }
+                        } else null,
                         onUserInteract = { userInteracted = true }
                     )
                 }
@@ -775,7 +812,9 @@ fun ReaderScreen(
                 onRotate = { changeRotation(rotation.next()) },
                 onToggleOrientation = ::toggleOrientationQuick,
                 onOpenSettings = { sheetOpen = true },
-                onDownload = onDownloadClick
+                onDownload = onDownloadClick,
+                digSnapshot = digSnapshot,
+                onOpenDigQueue = { digSheetOpen = true }
             )
         }
 
@@ -868,7 +907,26 @@ fun ReaderScreen(
             },
             onToggleHideSmallImages = vm::setHideSmallImages,
             onSharpening = vm::chooseSharpeningLevel,
+            digSnapshot = digSnapshot,
+            onAddToDigQueue = {
+                vm.enqueueDigChapter(chapter)
+                notify(DigUiStrings.addedToQueue)
+            },
+            onOpenDigQueue = {
+                sheetOpen = false
+                digSheetOpen = true
+            },
             onDismiss = { sheetOpen = false }
+        )
+    }
+
+    if (digSheetOpen) {
+        DigQueueSheet(
+            snapshot = digSnapshot,
+            actions = digActions,
+            onDismiss = { digSheetOpen = false },
+            notice = vm.digNotice,
+            onDismissNotice = vm::dismissDigNotice
         )
     }
 }
@@ -949,7 +1007,9 @@ private fun TopReaderBar(
     onRotate: () -> Unit,
     onToggleOrientation: () -> Unit,
     onOpenSettings: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    digSnapshot: DigQueueSnapshot,
+    onOpenDigQueue: () -> Unit
 ) {
     val strings = LocalStrings.current
     Column(
@@ -1039,6 +1099,11 @@ private fun TopReaderBar(
                 onClick = onToggleOrientation
             )
             Spacer(Modifier.weight(1f))
+            DigQueueBadge(
+                snapshot = digSnapshot,
+                onClick = onOpenDigQueue,
+                dark = true
+            )
             DownloadChip(state = downloadState, onClick = onDownload)
         }
     }

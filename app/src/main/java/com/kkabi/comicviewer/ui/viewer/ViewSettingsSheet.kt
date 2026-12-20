@@ -37,14 +37,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.HalfOrder
+import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 import com.kkabi.comicviewer.ui.components.ModeGlyph
 import com.kkabi.comicviewer.ui.components.PillChoiceGrid
 import com.kkabi.comicviewer.ui.components.SectionLabel
 import com.kkabi.comicviewer.ui.components.SheetHeader
 import com.kkabi.comicviewer.ui.components.ToggleRow
+import com.kkabi.comicviewer.ui.dig.DigQueueActionRow
+import com.kkabi.comicviewer.ui.dig.DigQueueEntryRow
 import com.kkabi.comicviewer.ui.home.modeHint
 import com.kkabi.comicviewer.ui.home.modeLabel
 import com.kkabi.comicviewer.ui.home.modeShortLabel
+import com.kkabi.comicviewer.ui.i18n.DigUiStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 
 /**
@@ -80,7 +84,10 @@ fun ViewSettingsSheet(
     onToggleTapZoneGuide: (Boolean) -> Unit,
     onToggleHideSmallImages: (Boolean) -> Unit,
     onSharpening: (SharpeningLevel) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    digSnapshot: DigQueueSnapshot? = null,
+    onAddToDigQueue: (() -> Unit)? = null,
+    onOpenDigQueue: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -215,6 +222,14 @@ fun ViewSettingsSheet(
             )
 
             Spacer(Modifier.height(2.dp))
+            if (onAddToDigQueue != null) {
+                // P1 영속 저장 큐 — 지금 화를 넣거나 큐 상태를 확인한다(기존 저장 칩·묶음 저장은 그대로).
+                SectionLabel(DigUiStrings.queueTitle)
+                DigQueueActionRow(label = DigUiStrings.addCurrentChapter, onClick = onAddToDigQueue)
+                if (digSnapshot != null && onOpenDigQueue != null) {
+                    DigQueueEntryRow(snapshot = digSnapshot, onClick = onOpenDigQueue)
+                }
+            }
             FinishedRow(
                 label = strings.markFinished,
                 finished = isFinished,

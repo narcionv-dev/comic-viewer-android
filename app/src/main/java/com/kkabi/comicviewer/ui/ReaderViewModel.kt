@@ -20,8 +20,14 @@ import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.ReaderPositionStore
 import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.download.DownloadConfig
+import com.kkabi.comicviewer.core.dig.DigDownloadQueue
+import com.kkabi.comicviewer.core.dig.DigEnqueueRequest
+import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.download.DownloadCenter
+import com.kkabi.comicviewer.localapi.ApiSettings
+import com.kkabi.comicviewer.ui.dig.DigNotice
+import com.kkabi.comicviewer.ui.dig.DigUiModel
 import com.kkabi.comicviewer.ui.error.ErrorUi
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
@@ -51,6 +57,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * 이어지도록, 저장소·묶음 저장기를 프로세스 하나에 하나씩만 둔다([DownloadCenter]).
      */
     private val downloads = DownloadCenter.get(application)
+
+    /** P1 영속 다운로드 큐(DownloadCenter 공유). snapshot·events를 화면이 구독한다. */
+    val digQueue: DigDownloadQueue get() = downloads.digQueue
+
+    /** P1 저장 큐 스냅샷 흐름. 홈·뷰어가 collectAsState로 구독한다. */
+    val digSnapshot: StateFlow<DigQueueSnapshot> = downloads.digQueue.snapshot
 
     /**
      * 화 하나를 앱 내부 저장소에 받아 두는 저장소(오프라인 보관함).
@@ -160,6 +172,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      */
     private var browserRetryChapter: ComicChapter? = null
 
+    /**
+     * P1 저장 큐 항목에서 「브라우저로 열기」를 누를 때 기억해 두는 회차 주소.
+     * 브라우저 창을 닫으면 [retryDigAfterBrowser]가 그 회차를 한 번 다시 시도한다.
+     */
+    private var browserRetryDigChapter: String? = null
+
+    /**
+     * 큐에서 올라온 최근 사건 안내(도메인 변경·저장 공간 부족·누락 장·브라우저 필요·항목 종료·복원 경고).
+     * 홈·큐 시트가 배너로 보여 주고 [dismissDigNotice]로 닫는다.
+     */
+    var digNotice by mutableStateOf<DigNotice?>(null)
+        private set
+
     /** 다 본 저장 회차 자동 삭제 스위치. 바꾸면 바로 저장된다(기본값은 켜짐). */
     var autoDeleteOn by mutableStateOf(purge.autoDeleteEnabled)
         private set
@@ -184,6 +209,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             favoritesStore.libraryFlow.collect { library = it }
         }
         viewModelScope.launch { refreshRecent() }
+        // P1 저장 큐 이벤트를 화면 안내로 바꿔 들고 있는다. ViewModel 스코프에서만 돌고 끝나면 취소된다.
+        viewModelScope.launch {
+            downloads.digQueue.events.collect { event ->
+                digNotice = DigUiModel.notice(event, downloads.digQueue.snapshot.value)
+            }
+        }
     }
 
     fun onUrlChange(value: String) {
@@ -485,6 +516,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val target = url.trim().takeIf { it.isNotEmpty() } ?: chapter?.url?.trim().orEmpty()
         if (target.isEmpty()) return
         browserRetryChapter = chapter
+        browserRetryDigChapter = null
         browserRequest = target
     }
 
@@ -545,6 +577,104 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** 저장해 둔 화를 지운다. */
     fun deleteDownload(url: String) {
         downloadStore.deleteChapter(url)
+    }
+
+    // ------------------------------------------------------------ P1 영속 다운로드 큐
+
+    /** 최근 큐 안내 배너를 닫는다. */
+    fun dismissDigNotice() {
+        digNotice = null
+    }
+
+    /** 큐를 일시정지한다(지금 진행 중인 회차의 현재 패스는 끝낸다). */
+    fun pauseDigQueue() {
+        downloads.pauseDigQueue()
+    }
+
+    /** 큐를 다시 시작한다(저장 공간을 비운 뒤·도메인 변경 뒤 「계속」에서 부른다). */
+    fun resumeDigQueue() {
+        digNotice = null
+        downloads.resumeDigQueue()
+    }
+
+    /** 회차 동시성(화면 선택지 2~3)을 바꾼다. */
+    fun setDigChapterConcurrency(value: Int) {
+        downloads.setDigChapterConcurrency(value)
+    }
+
+    /** 큐 항목 하나를 취소한다(받은 검증 파일은 남는다). */
+    fun cancelDigItem(url: String) {
+        downloads.cancelDigItem(url)
+    }
+
+    /** 실패·차단·취소된 항목을 다시 시도한다. */
+    fun retryDigItem(url: String) {
+        if (downloads.retryDigItem(url)) digNotice = null
+    }
+
+    /** 누락·손상 장만 다시 받는다(정상 파일은 건너뛴다). */
+    fun retryMissingDigItem(url: String) {
+        if (downloads.retryMissingDigItem(url)) digNotice = null
+    }
+
+    /** 큐에서 항목을 없앤다(완료된 최종 폴더는 남긴다). */
+    fun removeDigItem(url: String) {
+        downloads.removeDigItem(url)
+    }
+
+    /** 지금 화를 P1 저장 큐에 넣는다(중복 회차는 코어가 건너뛴다). */
+    fun enqueueDigChapter(chapter: ComicChapter) {
+        downloads.enqueueDig(listOf(DigEnqueueRequest(url = chapter.url, chapter = chapter)))
+    }
+
+    /** 저장해 둔 이미지의 디코딩 실패(손상 파일)를 큐에 알려 그 장만 다시 받게 한다(인덱스는 0부터). */
+    fun reportDigImageDecodeFailure(url: String, index: Int) {
+        downloads.reportDigImageDecodeFailure(url, index)
+    }
+
+    /**
+     * 설정에서 주소가 바뀐 뒤, 옛 주소로 대기 중인 항목이 있으면 도메인 변경 안내를 띄운다.
+     * `ApiSettings.originRevision()`이 올라간 시점에 설정 시트가 부른다.
+     */
+    fun onApiOriginChanged() {
+        val pending = DigUiModel.pendingDomainChanges(downloads.digQueue.snapshot.value) { parserId, targetKey ->
+            when {
+                parserId.equals("cookmana", true) || targetKey == "comic_cook_page_origin" ->
+                    ApiSettings.cookOrigin()
+
+                parserId.equals("kmana", true) || targetKey == "comic_k_page_origin" ->
+                    ApiSettings.kmanaOrigin()
+
+                parserId.equals("marumaru", true) || targetKey == "novel_site_origin" ->
+                    ApiSettings.marumaruOrigin()
+
+                else -> null
+            }
+        }
+        pending.firstOrNull()?.let { digNotice = DigNotice.DomainChanged(it) }
+    }
+
+    /**
+     * 큐 항목의 「브라우저로 열기」. 브라우저 창을 연 뒤 돌아오면 같은 회차를 다시 시도하도록 기억한다.
+     * [chapterUrl]은 큐 항목 주소, [browserUrl]은 브라우저로 열어 확인을 통과할 주소다.
+     */
+    fun requestBrowserForDigQueue(chapterUrl: String, browserUrl: String) {
+        val target = browserUrl.trim().ifEmpty { chapterUrl.trim() }
+        if (target.isEmpty()) return
+        browserRetryChapter = null
+        browserRetryDigChapter = chapterUrl.trim()
+        browserRequest = target
+    }
+
+    /** 브라우저 창을 닫았을 때, 큐 항목이었으면 그 회차를 한 번 다시 시도한다. */
+    fun retryDigAfterBrowser(): String? {
+        val chapterUrl = browserRetryDigChapter ?: return null
+        browserRetryDigChapter = null
+        val item = downloads.digQueue.snapshot.value.items.firstOrNull {
+            it.url == chapterUrl || it.id == chapterUrl
+        }
+        val target = item?.url ?: chapterUrl
+        return if (downloads.retryDigItem(target)) target else null
     }
 
     /** 작품 폴더의 저장본을 한 번에 지운다. */

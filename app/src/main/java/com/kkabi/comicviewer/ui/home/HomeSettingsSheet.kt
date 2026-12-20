@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +46,9 @@ import com.kkabi.comicviewer.ui.components.SectionLabel
 import com.kkabi.comicviewer.ui.components.SheetHeader
 import com.kkabi.comicviewer.ui.components.ThemeSwatch
 import com.kkabi.comicviewer.ui.components.ToggleRow
+import com.kkabi.comicviewer.ui.dig.DigQueueEntryRow
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
+import com.kkabi.comicviewer.ui.i18n.DigUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.theme.Ink900
@@ -60,12 +63,17 @@ import com.kkabi.comicviewer.ui.viewer.ReaderMode
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
+fun HomeSettingsSheet(
+    vm: ReaderViewModel,
+    onDismiss: () -> Unit,
+    onOpenDigQueue: () -> Unit = {}
+) {
     val strings = LocalStrings.current
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // 전체 백업을 복원하면 주소·설정이 바뀔 수 있어, 주소 구역을 다시 읽게 만드는 열쇠다.
     var restoreRevision by remember { mutableStateOf(0) }
+    val digSnapshot by vm.digSnapshot.collectAsState()
 
     // 시트를 열 때마다 저장된 저장 속도를 다시 읽어, 다른 곳에서 바뀐 값도 그대로 보여 준다.
     LaunchedEffect(Unit) { vm.refreshDownloadConfig() }
@@ -92,7 +100,8 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
 
             // 주소 4개(소설 사이트·회차 API·쿡마나·K만화) 변경, 소설/쿡마나 웹 열기,
             // 주소 백업·복원, Firecrawl 스위치·API 키 설정 (localapi 1.0.82 기준선).
-            key(restoreRevision) { ApiSettingsSection() }
+            // 주소 저장·복원으로 origin이 바뀌면 대기 중인 저장 큐 항목에 도메인 변경 안내를 띄운다.
+            key(restoreRevision) { ApiSettingsSection(onOriginChanged = vm::onApiOriginChanged) }
 
             // P0-1 전체 데이터 백업·복원(ZIP, SAF). 위 '주소 설정 백업'(텍스트)과 달리
             // 즐겨찾기·보관함·이어보기·최근 기록·화면 설정·주소를 함께 담는다.
@@ -100,6 +109,8 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 onRestored = {
                     restoreRevision++
                     vm.reloadAfterBackup()
+                    // 전체 백업의 api_urls로 주소가 바뀌었을 수 있다 → 큐 도메인 변경 안내.
+                    vm.onApiOriginChanged()
                 }
             )
 
@@ -225,6 +236,10 @@ fun HomeSettingsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                     vm.updateDownloadConfig(hostRequestsPerSecond = rate)
                 }
             )
+
+            // P1 영속 다운로드 큐 — 요약·배지를 보여 주고 누르면 큐 시트를 연다.
+            SectionLabel(DigUiStrings.queueTitle)
+            DigQueueEntryRow(snapshot = digSnapshot, onClick = onOpenDigQueue)
 
             Text(
                 text = strings.settingsHint,

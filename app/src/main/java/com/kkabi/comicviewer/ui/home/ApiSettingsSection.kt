@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,14 +59,25 @@ import com.kkabi.comicviewer.ui.i18n.ApiSettingsStrings
  *
  * RAM: `LocalContext.current`는 버튼을 눌렀을 때 짧게 쓰는 대화상자 안에서만 읽고, remember나
  * 정적 필드에 저장하지 않는다. 웹 화면은 기존 `NovelWeb`·`CookWeb`·`CookViewer`의 약참조·정리 흐름을 그대로 탄다.
+ *
+ * 주소 저장·복원으로 `ApiSettings.originRevision()`이 바뀌면 [onOriginChanged]를 부른다 —
+ * 대기 중인 저장 큐 항목에 도메인 변경 안내를 띄우는 연결 지점이다.
  */
 @Composable
-fun ApiSettingsSection() {
+fun ApiSettingsSection(onOriginChanged: () -> Unit = {}) {
     val context = LocalContext.current
     val s = ApiSettingsStrings
 
     // 주소는 ApiSettings의 정적 원본이 맞고, 화면은 저장·복원 뒤 이 목록을 다시 읽어 갱신한다.
     var origins by remember { mutableStateOf(ApiSettings.targetOrigins().toList()) }
+    var originRevision by remember { mutableLongStateOf(ApiSettings.originRevision()) }
+    val noteOriginChange: () -> Unit = {
+        val next = ApiSettings.originRevision()
+        if (next != originRevision) {
+            originRevision = next
+            onOriginChanged()
+        }
+    }
     var editing by remember { mutableStateOf<Int?>(null) }
     var showNovelWeb by remember { mutableStateOf(false) }
     var showCookWeb by remember { mutableStateOf(false) }
@@ -131,6 +143,7 @@ fun ApiSettingsSection() {
             onSaved = {
                 origins = ApiSettings.targetOrigins().toList()
                 editing = null
+                noteOriginChange()
                 Toast.makeText(context, s.appliedToast, Toast.LENGTH_SHORT).show()
             }
         )
@@ -150,6 +163,7 @@ fun ApiSettingsSection() {
             onRestored = {
                 origins = ApiSettings.targetOrigins().toList()
                 showRestore = false
+                noteOriginChange()
                 Toast.makeText(context, s.restoreDone, Toast.LENGTH_LONG).show()
             }
         )
