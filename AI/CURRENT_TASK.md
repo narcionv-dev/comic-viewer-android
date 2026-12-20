@@ -77,7 +77,108 @@
 
 ---
 
+## Task (2026-12-21) — P0-1 코어 백업/복원 엔진 (`feat/p0-1-core-backup`)
+
+- 기준: `main` `0ec8a8b` (P0-0) → PR #23(`b14a4dd`) 병합 뒤 리베이스 → 브랜치 `feat/p0-1-core-backup`
+- 범위: **`core/backup/` 신규 + 단위 테스트 + AI 문서(`CURRENT_TASK`·`CHANGELOG`·`MAP`).** `ui/`·`localapi/`·`UiStrings`·`build.gradle.kts`·`.github/workflows/` 무변경.
+- 협업: 까바가 `ui/home/HomeSettingsSheet.kt`(`ApiSettings` Compose 정리) 작업 중이므로 `HomeSettingsSheet.kt`·`ui/` 파일은 건드리지 않는다. P0-1 `ui/`(SAF 선택·미리보기 대화상자·병합/덮어쓰기)는 까바가 이 엔진 API 위에 붙인다.
+
+## Goal
+
+- 앱 삭제·기기 교체·업데이트·저장소 손상에도 즐겨찾기·이어보기·설정·주소를 되살리는 **버전 관리형 ZIP 백업/복원 엔진**을 코어에 둔다.
+- 복원 전에 **아무 저장소도 바꾸지 않고** ZIP·JSON·체크섬·`schemaVersion`을 임시 구조에서 검증해 항목 수 미리보기(`BackupPreview`)를 돌려준다.
+- 병합(MERGE)·덮어쓰기(OVERWRITE)를 원자적으로 반영하고, 실패하면 이전 값으로 롤백한다.
+- **민감 키(절대 제외)**: `firecrawl_options`·`firecrawl.bin`·Firecrawl API 키·AndroidKeyStore 키·쿠키·토큰·`previous_*`.
+
+## Requirements
+
+- ZIP 컨테이너: `manifest.json`(format=`kkabi-backup`, app=`com.kkabi.comicviewer`, schemaVersion=1, createdAt, files[{name,bytes,sha256}]) + `favorites.json`·`reader_positions.json`·`ui_settings.json`·`api_urls.json`.
+- 포함(허용 목록만): `comic_favorites`(`favorites_json`·`library_json`), `reader_positions`(`pos_*`·`recent_json`), `ui_settings` 9키, `kkabi_api_settings_v1` 주소 4키.
+- 상위 `schemaVersion`(>1) 거부, 1 미만/불일치 거부, SHA-256·크기 검증, 경로(`..`·`/`)·중복 항목·여분 파일·항목 크기(4MiB)·총 크기(8MiB) 제한.
+- 검증 실패 코드: `EMPTY_ARCHIVE`·`INVALID_ZIP`·`LIMIT_EXCEEDED`·`MISSING_MANIFEST`·`INVALID_MANIFEST`·`UNSUPPORTED_SCHEMA_VERSION`·`INVALID_SCHEMA_VERSION`·`MISSING_FILE`·`UNEXPECTED_FILE`·`CHECKSUM_MISMATCH`·`INVALID_JSON`·`INVALID_CONTENT`·`INVALID_URL`·`LIVE_READ_FAILED`·`RESTORE_FAILED`·`IO_ERROR`.
+- 병합: 기존 유지 + 같은 주소/키는 백업 값으로 갱신 + 새 항목 추가(즐겨찾기·보관함·최근은 url, 위치는 `pos_*` 키, 설정·주소는 키). 덮어쓰기: 허용 키만 백업 내용으로 교체(허용 밖 키는 그대로).
+- 실패 롤백: 반영 도중 예외면 이미 쓴 저장소 + 부분 반영된 저장소를 이전 스냅샷으로 되돌린다(`NonCancellable`).
+- Android 연결: `AndroidBackup.engine(context)` — `applicationContext`만 사용. DataStore 싱글턴 공유를 위해 `FavoritesStore.kt`·`ReaderPositionStore.kt`의 top-level DataStore 접근자를 `private`→`internal`(2줄). `ui_settings`는 공개 `SettingsStore` API, 주소 4키는 `kkabi_api_settings_v1` SharedPreferences + 반영 뒤 `ApiSettings.init(app)`.
+- `UiStrings`·`localapi`·`ui/` 무변경. `AI/specs/P1_IMAGE_DIGGING_PARSER.md`는 이 PR에서 만들지 않는다(까바 PR #23에서 정리).
+
+## Files
+
+- 신규: `app/src/main/java/com/kkabi/comicviewer/core/backup/{BackupModels,BackupJson,BackupCodec,BackupArchive,BackupEngine,AndroidBackupStores}.kt`
+- 신규 테스트: `app/src/test/java/com/kkabi/comicviewer/core/backup/{BackupTestSupport,BackupRoundTripTest,BackupSecurityTest,BackupInvalidArchiveTest,BackupSupportRulesTest}.kt` (38건)
+- 수정: `core/FavoritesStore.kt`·`core/ReaderPositionStore.kt`(DataStore 접근자 `internal`만), `AI/CURRENT_TASK.md`·`AI/CHANGELOG.md`·`AI/MAP.md`(신규)
+- 무변경 확인: `ui/`·`localapi/`·`ui/i18n/Strings.kt`·`app/build.gradle.kts`·`.github/workflows/build-apk.yml`·`AndroidManifest.xml`
+
+## Do Not
+
+- `HomeSettingsSheet.kt`·`ui/` 파일 수정 금지(까바와 충돌 방지), `UiStrings` 항목 추가 금지
+- `firecrawl_options`·`firecrawl.bin`·Firecrawl 키·KeyStore·쿠키·토큰을 읽거나 저장 금지
+- `applicationId`·고정 서명·워크플로 수정 금지, `AI/specs/P1_IMAGE_DIGGING_PARSER.md` 생성 금지
+- 추적되지 않은 `pr12.diff`는 건드리지 않는다
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest` **638건 통과(실패 0)** — 기존 600(PR #22·#23 반영) + 신규 38
+- [x] `gradle --offline assembleDebug` 성공(12.6MB)
+- [x] 왕복: export → inspect(무변경) → OVERWRITE 복원이 원본과 100% 일치, MERGE가 기존 유지·갱신·추가
+- [x] 보안: 비밀값을 심은 살아 있는 저장소를 내보내도 ZIP에 0건(항목 이름·내용 모두), 복원 파일에 끼어든 비밀 키는 무시+경고, 허용 밖 키 보존
+- [x] 깨진 ZIP·빈 파일·상위 schemaVersion·manifest 누락·체크섬 불일치·경로/크기 제한·잘못된 URL·JSON·타입 거부(쓰기 0회, 기존 데이터 불변)
+- [x] 손으로 만든 v1 샘플 백업 호환, 설정 저장 실패 시 롤백
+- [ ] PR CI(`Unit test core` + `assembleDebug`) 통과·`main` 병합·`Build APK` 통과
+- [ ] 실기기: SAF로 내보낸 ZIP을 다른 기기/초기화 후 복원(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬(PR #23 병합 뒤 `b14a4dd` 리베이스): `gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **638 tests, 0 failed (71 suites)** (기존 600 + 신규 `core.backup.*` 38건: RoundTrip 8·Security 2·InvalidArchive 22·SupportRules 6)
+- `assembleDebug` 성공(12.6MB debug APK).
+- `org.json`을 쓰지 않는 `BackupJson`으로 JVM 단위 테스트에서 JSON·ZIP을 그대로 검증.
+- v1이 최초 스키마라 지금 옮길 하위 버전은 없다. `BackupArchive.decodeEntries`의 버전 검사 자리에 v2가 생기면 1→2 변환을 넣을 자리를 남겼고, 고정 v1 샘플로 호환성을 고정했다.
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity 보관 | `AndroidBackup.engine`은 `applicationContext`만 사용. 새 클래스는 Activity·View를 보관하지 않는다(DataStore/SettingsStore/SharedPreferences의 앱 수준 싱글턴만 참조) |
+| WebView/Bitmap | 백업 경로에 WebView·Bitmap 없음 |
+| 코루틴 | 전역 CoroutineScope·새 스레드 없음. 엔진은 `suspend` 함수만 제공하고 호출자 범위에서 돈다(롤백만 `NonCancellable`) |
+| 콜백·리스너 | SharedPreferences/DataStore 리스너 등록 없음 |
+
+## P0-1 공개 API (까바 ui 연결용)
+
+```kotlin
+object AndroidBackup { fun engine(context: Context): BackupEngine; fun engine(context: Context, clock: () -> Long): BackupEngine }
+class BackupEngine {
+    suspend fun exportBytes(): BackupExportResult
+    suspend fun exportTo(output: OutputStream): BackupExportResult
+    suspend fun inspect(bytes: ByteArray): BackupInspection
+    suspend fun inspect(input: InputStream): BackupInspection
+    suspend fun restore(document: BackupDocument, mode: RestoreMode): BackupRestoreResult
+    suspend fun restore(bytes: ByteArray, mode: RestoreMode): BackupRestoreResult
+    suspend fun restore(input: InputStream, mode: RestoreMode): BackupRestoreResult
+}
+sealed interface BackupInspection { data class Valid(val preview: BackupPreview, val document: BackupDocument); data class Invalid(val error: BackupError) }
+data class BackupPreview(schemaVersion, createdAt, counts: BackupCounts, currentCounts: BackupCounts, warnings: List<String>)
+      // + favoriteCount · libraryCount · readingPositionCount · recentChapterCount · uiSettingCount · apiUrlCount · hasCurrentData
+enum class RestoreMode { MERGE, OVERWRITE }
+```
+- ui 흐름: `ContentResolver.openOutputStream(uri)`→`exportTo`, `ContentResolver.openInputStream(uri)`→`inspect`→`Valid.preview` 대화상자→`restore(document, MERGE|OVERWRITE)`.
+
+## 클릭뷰어 개선 로드맵 요약 (P0~P2, GitHub 문서 기준)
+
+- **P0-0 기준선(완료)**: 클릭뷰어 1.0.82 변경분(`localapi/*.java` 14 + 연결 5파일) 이식 — PR #22, `main` `0ec8a8b` (v1.0.74, 고정 서명 일치, 단위 테스트 590/590). 실기기 덮어쓰기·데이터 보존 확인만 남음.
+- **P0-1 백업/복원**: `core/backup/` 엔진(이 PR) ↔ `ui/` SAF 선택·미리보기·병합/덮어쓰기(까바). 이번 core 범위는 보관함·이어보기·뷰어 설정·주소 4개. Notion 스펙의 다운로드 목록 메타데이터·화면 방향/선명화·소설 최근/설정 등은 후속 확장 후보(현재 엔진은 허용 목록 밖 키를 건드리지 않음).
+- **P0-2 오류 원인별 안내·재시도**: 네트워크/타임아웃/401·403/429/404/5xx/파싱/이미지 실패 도메인 오류 타입, 유형별 메시지·재시도 버튼·부가 행동(403 로그인/WebView, 429 `Retry-After`·지수 백오프·횟수 제한), '사이트 접속'과 '회차 이미지 표시' 분리 진단, 실패 요청만 재시도, MockWebServer 테스트.
+- **P0-3 Firecrawl 외부 전송 사전 고지**: 최초 사용 동의 다이얼로그(무엇·어디·왜), 거절 시 Firecrawl 호출 0건·기본 파서 동작, 기본 꺼짐, 동의 저장·철회, 키 암호화·로그 마스킹.
+- **P1-1 다운로드 큐**: 대기열(순서)·일시정지/재개·앱 재시작 후 이어받기·중복 회차 스킵·동시 상한·Wi-Fi 전용, 100화 목록 수집 중 0% 고착 해소(미확정 진행 + "N개 수집됨"), 임시 이름→rename, 저장 공간 사전 확인, Android 13+ 알림 권한.
+- **P1-2 파서 분리 + 선언형 JSON 규칙**: `SiteParser`/`SourceParser` 3함수(작품·회차·이미지 URL), 사이트별 구현 분리, 규칙 JSON(셀렉터·정규식·페이지네이션·`ruleVersion`), 서명/해시 검증·마지막 정상 롤백, 임의 코드 실행 금지, 샘플 HTML 픽스처.
+- **P1-3 네트워크·이미지 안정화**: OkHttp 타임아웃 명시·멱등 재시도·429 `Retry-After`·동일 URL single-flight·요청 취소, WebView↔OkHttp 쿠키 공유, Coil 캐시 상한·프리페치·OOM 1회 복구.
+- **P1 후속 — SPA 이미지 디깅 파서 & 다운로드 큐 통합**: 초기 8장 DOM·스크롤 추가 SPA, 별도 이미지 도메인 `/webtoon/{작품ID}/{회차ID}/{해시}.webp`, `SiteParser` 3함수, (1) 페이지 API/JSON 응답 URL 배열 → (2) 없으면 WebView 스크롤 DOM `img`(추출 직후 `destroy()`), 회차 큐 동시 2~3·재시도 3회·진행률·중단/재개·순번 저장(`001.webp`)+메타 JSON·중복 스킵·저장 공간 사전 안내·요청 간격/UA/세션 공유, 수집 장 수 vs 표시 장 수 일치 검증·누락 목록 보고. **상세 스펙: `AI/specs/P1_IMAGE_DIGGING_PARSER.md` (까바 PR #23에서 정리).**
+- **P2-1 리더 UX**: 자동 스크롤(속도·탭 일시정지·회차 변경 초기화), 터치 영역 설정(기본값=현재 동작), 야간 색온도(0%=원본), 방향 고정과 충돌 없음, TalkBack·확대 제스처 충돌 방지.
+- **P2-2 보관함 검색·필터**: 제목·작가 검색, 읽음/안 읽음/다운로드 완료/즐겨찾기 필터, 정렬(최근 읽은 순·제목 순), 1,000개 300ms 이내, 필터 상태 유지, 로직 분리 테스트.
+- **P2-3 빌드·품질**: R8 축소·keep 규칙(Jsoup·Coil·직렬화 모델), 16KB 페이지 정렬(`zipalign -c -P 16`), Bitmap/WebView/CoroutineScope 누수 0건, 핵심 로직 단위 테스트·샘플 HTML 픽스처.
+
 ## Task (2026-12-21) — P0-0 클릭뷰어 1.0.82 기준선 이식 (`feat/p0-0-clickviewer-baseline`)
+
+> ✅ **완료**: PR #22 병합 — `main` `0ec8a8b` (v1.0.74, 고정 서명 `203f025e…02fc9` 일치, 단위 테스트 590/590). 실기기 덮어쓰기·데이터 보존 확인은 남음.
 
 - 기준: `main` `80d7da5` → 브랜치 `feat/p0-0-clickviewer-baseline`
 - 범위: **localapi Java 14개 이식 + Kotlin 연결 5파일 + 테스트·AI 문서.** `applicationId`·고정 서명·`.github/workflows/build-apk.yml`·`app/build.gradle.kts`·`usesCleartextTraffic="true"`·버전 규칙 무수정.
