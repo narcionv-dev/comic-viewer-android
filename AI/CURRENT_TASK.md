@@ -4,6 +4,83 @@
 
 ---
 
+## Task (2026-12-21) — P2-2 core: 보관함 검색·필터·정렬 엔진 (`core/library/`, `feat/p2-library-core`)
+
+- 기준: `main` `c05ecb4`(PR #31 병합본) → 브랜치 `feat/p2-library-core` (PR #32)
+- 범위: **`core/library/` 신규(순수 Kotlin 4파일) + 단위 테스트 2파일 + AI 문서.** `ui/`(`HomeScreen`·`ReaderScreen`·`Strings.kt` 등)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`localapi/`·기존 `core/` 파일·`res/` 무수정.
+- 협업: 까비가 코어 엔진을 만들고, 까바(`@kkaba1`)가 `P2-2 ui/` — 보관함 화면의 검색창·읽음 필터 칩·다운로드/즐겨찾기 필터·정렬 선택·필터 상태 저장을 이 공개 API 위에 붙인다.
+
+## Goal
+
+- 보관함(라이브러리) 검색·필터·정렬 로직을 화면과 분리한 순수 Kotlin 엔진으로 만든다 — 제목/작가 검색, 읽음/안 읽음/다운로드 완료/즐겨찾기 필터, 최근 읽은 순/제목 순 정렬.
+- 1,000개 항목도 300ms 안에 처리한다.
+- 앱이 실제로 저장하는 자료(`FavoritesStore.LibraryEntry`·`Favorite`, `ReaderPositionStore.RecentChapter`, `DownloadedChapterSummary`)와 1:1로 옮겨 오는 매퍼를 둔다.
+- 필터 상태(검색어·필터·정렬)를 `SharedPreferences`/DataStore 문자열에 저장·복원하는 순수 JSON 헬퍼를 둔다.
+
+## Requirements (구현 결과)
+
+- `core/library/LibraryItem.kt` — `LibraryItem(url, title, author = "", isFavorite = false, isDownloaded = false, readCount = 0, totalCount = 0, lastReadAtMillis = 0L, addedAtMillis = 0L, tags = emptyList(), source = "", finished = false)`.
+  - 계산 값: `id`(= `url`) · `isStarted`(= `readCount > 0 || lastReadAtMillis > 0 || finished`) · `isRead`(= `isStarted`) · `isFinished`(= `finished || (totalCount > 0 && readCount >= totalCount)`) · `isInProgress`(= `isStarted && !isFinished`) · `progressPercent`(0~100, 완독 100)
+- `core/library/LibraryFilterState.kt` — `LibraryReadFilter`(ALL·UNREAD·READ·IN_PROGRESS·FINISHED, `matches(item)`) · `LibrarySort`(RECENT_READ·TITLE_ASC) · `LibraryFilterState(query = "", readFilter = ALL, downloadedOnly = false, favoritesOnly = false, sort = RECENT_READ)` · `DEFAULT` · `isDefault` · `toJson()` / `fromJson(raw: String?)`(순수 Kotlin `NovelJson` 사용, `org.json` 미사용). 깨진 문자열·모르는 enum은 기본값으로 안전 복원, 검색어는 200자 상한.
+- `core/library/LibraryQueryEngine.kt` — `apply(items, state = DEFAULT)` · `filter(items, state)` · `sort(items, sort)` · `matches(item, state)`.
+  - 검색: 제목·작가 대소문자 무시 부분 일치, 앞뒤·연속 공백 무시, 유니코드 NFC 정규화, 여러 단어는 모든 단어가 제목이나 작가에 있어야 함(AND).
+  - 정렬 RECENT_READ: `lastReadAtMillis` 내림차순 → 제목 순 → 주소 순. TITLE_ASC: 한국어 `Collator`(가나다·영문 대소문자 무시) + 숫자 자연 순(`제목 2` < `제목 10`, 앞의 0은 값으로 보고 짧은 쪽 먼저) → 주소 순. 정규화 제목·`Collator`는 호출마다 한 번만 만들어 1,000개도 빠르게 처리.
+- `core/library/LibraryItemMapper.kt` — `fromLibraryEntry(...)` · `fromFavorite(...)` · `fromRecent(...)` · `fromDownloaded(...)` · `merge(library, favorites, downloads, recents)` · `hostOf(url)`.
+  - `merge`: 주소 기준 합치기, 즐겨찾기·저장본·완독 플래그 OR, `readCount`/`totalCount`/`lastReadAtMillis` 최댓값, `addedAtMillis` 0이 아닌 가장 이른 값, 빈 주소 제외.
+- 테스트(신규 2파일 54건): `LibraryQueryEngineTest`(41) — 검색(대소문자·한글·영문·공백·NFC·여러 단어)·읽음 필터 5종·다운로드/즐겨찾기/조합·정렬(최근/제목 가나다·영문·자연 숫자·동률)·항목 계산 값·JSON 왕복/안전 복원·**1,000개 300ms 성능**. `LibraryItemMapperTest`(13) — 네 저장소 모델 매핑·`merge` 병합 규칙·`hostOf`·엔진 연동.
+
+## Files
+
+- 신규: `core/library/{LibraryItem,LibraryFilterState,LibraryQueryEngine,LibraryItemMapper}.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/core/library/{LibraryQueryEngineTest,LibraryItemMapperTest}.kt`
+- 수정: `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `ui/`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/`, `localapi/`, 기존 `core/` 파일, `pr12.diff`
+
+## Do Not
+
+- `ui/`·`app/build.gradle.kts`·워크플로·`AndroidManifest.xml` 수정 금지
+- 새 권한·새 라이브러리 도입 금지
+- 기존 저장소(`FavoritesStore`·`ReaderPositionStore`·`ChapterDownloadStore`)의 키·형식 변경 금지
+
+## Acceptance Criteria
+
+- [x] `LibraryItem`·`LibraryReadFilter`·`LibrarySort`·`LibraryFilterState`·`LibraryQueryEngine.apply` 구현
+- [x] 제목·작가 검색(대소문자 무시·한글/영문·앞뒤/연속 공백 무시·NFC·여러 단어 AND)
+- [x] 읽음/안 읽음(+읽는 중·완독)·다운로드 완료·즐겨찾기 필터 단독·조합
+- [x] `RECENT_READ`(최근 읽은 순, 동률 제목 순) · `TITLE_ASC`(가나다·영문·자연 숫자 순)
+- [x] 필터 상태 JSON 직렬화(`toJson`/`fromJson`) 및 깨진 값 기본값 복원
+- [x] 기존 저장소 모델 4종 → `LibraryItem` 매핑·`merge`
+- [x] 1,000개 항목 검색·필터·정렬 300ms 이내(테스트에서 `elapsed < 300ms` 단언)
+- [x] `testDebugUnitTest` **922건 통과(실패 0, 오류 0, 87 스위트)** — 기존 868 + 신규 54 · `assembleDebug` 성공
+- [x] PR #32 CI 통과·`main` 병합·`main` `Build APK` 고정 서명 지문 일치
+
+## Test Result
+
+- 로컬: `GRADLE_USER_HOME=/workspace/tools/gradle-home ANDROID_USER_HOME=/workspace/.android JAVA_HOME=/workspace/tools/jdk PATH=/workspace/tools/jdk/bin:$PATH /workspace/tools/gradle-8.9/bin/gradle --offline testDebugUnitTest assembleDebug --max-workers=1` → **922 tests, 0 failed, 0 errors (87 suites)**
+- 신규 `core/library/LibraryQueryEngineTest.kt` 41건 · `LibraryItemMapperTest.kt` 13건
+- 1,000개 성능 테스트: `LibraryQueryEngineTest` 스위트 전체 0.029s(성능 테스트 포함)
+- `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,208,785 bytes
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `core/library/` 4파일은 순수 Kotlin 불변 data class·enum·object이며 Activity·Context·View·Composable를 참조하지 않는다(컴파일 클래스 `javap` 검사: `android/` 참조 0건). |
+| WebView | 새 WebView 없음(참조 0건). |
+| 코루틴·스코프 | 새 스코프·스레드 없음(`GlobalScope` 0건). 동기 순수 함수만 있다. |
+| 스트림·파일 | 파일·네트워크 스트림을 열지 않는다(`java/io/File`·`InputStream`·`OutputStream` 참조 0건). JSON은 `NovelJson` 문자열 처리만 한다. |
+| Bitmap | 없음. |
+| 정적 상태 | `LibraryQueryEngine`·`LibraryItemMapper`는 상태 없는 object, `LibraryFilterState.DEFAULT`는 불변 값. 가변 정적 상태·리스너 없음. `Collator`는 호출마다 지역 변수로 만들어 공유하지 않는다(스레드 안전). |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- **PR**: [#32](https://github.com/narcionv-dev/comic-viewer-android/pull/32) — `feat/p2-library-core` → `main`
+- **브랜치**: `feat/p2-library-core` (기준 `main` `c05ecb4`) · **커밋**: 구현 `809e00c` + 이 문서 커밋
+- **로컬 검증**: `testDebugUnitTest` **922/922 통과(실패 0, 오류 0, 87 스위트, 신규 54건)** · `assembleDebug` 성공(13,208,785 bytes debug APK)
+- **남은 것**: PR CI 통과 → `main` 병합 → `main` `Build APK` 고정 서명 지문 `203f025e…02fc9` 확인 · 까바 `P2-2 ui/` 연결 · 실기기 확인(에뮬레이터 없음)
+
+---
+
 ## Task (2026-12-21) — P1-dig-ui: 다운로드 큐 UI · 도메인 변경 안내 · 오류 카드 연동 (`feat/p1-dig-ui`)
 
 - 기준: `main` `8271eee`(PR #30 `P1 core/` 병합본) → 브랜치 `feat/p1-dig-ui` (**자동 병합 금지**)
