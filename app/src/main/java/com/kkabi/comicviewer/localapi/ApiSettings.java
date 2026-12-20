@@ -161,6 +161,20 @@ public final class ApiSettings {
     public static boolean validFirecrawlKey(String key){return FirecrawlCore.validKey(key);}
     public static boolean saveFirecrawlKey(Context c,String key){return FirecrawlUi.saveKey(c,key);}
     public static boolean deleteFirecrawlKey(Context c){return FirecrawlUi.deleteKey(c);}
+    // ---- P0-3 Firecrawl 외부 전송 사전 고지·동의(Compose UI가 읽고 쓰는 최소 공개 헬퍼) ----
+    public static boolean firecrawlConsent(Context c){return FirecrawlUi.consented(c);}
+    public static void grantFirecrawlConsent(Context c){FirecrawlUi.grantConsent(c);}
+    public static void revokeFirecrawlConsent(Context c){FirecrawlUi.revokeConsent(c);}
+    public static String firecrawlNoticeTitle(){return FirecrawlConsent.NOTICE_TITLE;}
+    public static String firecrawlNoticeMessage(){return FirecrawlConsent.NOTICE_MESSAGE;}
+    public static String firecrawlNoticeConfirm(){return FirecrawlConsent.CONFIRM;}
+    public static String firecrawlNoticeCancel(){return FirecrawlConsent.CANCEL;}
+    public static String firecrawlNoticeReviewButton(){return FirecrawlConsent.REVIEW_BUTTON;}
+    public static String firecrawlNoticeRevoke(){return FirecrawlConsent.REVOKE;}
+    public static String firecrawlNoticeClose(){return FirecrawlConsent.CLOSE;}
+    public static String firecrawlConsentOnLabel(){return FirecrawlConsent.CONSENT_ON;}
+    public static String firecrawlConsentOffLabel(){return FirecrawlConsent.CONSENT_OFF;}
+    public static String firecrawlConsentStatusPrefix(){return FirecrawlConsent.CONSENT_STATUS_PREFIX;}
     private static int dp(Context c,int value){return (int)(value*c.getResources().getDisplayMetrics().density+0.5f);}
     private static void edit(Context c,Target target){
         boolean comic=target==Target.COOK||target==Target.K;

@@ -4,6 +4,86 @@
 
 ---
 
+## Task (2026-12-21) — P0-3 Firecrawl 외부 전송 사전 고지·동의 (`feat/p0-3-firecrawl-notice`)
+
+- 기준: `main` `aec1742`(PR #25 P0-1 ui 병합) → 브랜치 `feat/p0-3-firecrawl-notice` (**자동 병합 금지**)
+- 범위: **`localapi/` Firecrawl 고지·동의와 `FirecrawlUi` 닫힘 가드 + `ui/home/ApiSettingsSection.kt`·`ui/i18n/ApiSettingsStrings.kt` 연결 + 테스트·AI 문서.**
+  `core/backup/`·`core/errors/`(상대 측 P0-2 병렬 영역)·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정.
+- 협업: 까비(상대 측)가 `feat/p0-2-core-errors`에서 `P0-2 core/`를 병렬 진행 중이므로 코어 오류·백업 모듈과 `UiStrings`는 건드리지 않는다.
+
+## Goal
+
+- 사용자가 Firecrawl을 **실제로 쓰기 전에** 현재 페이지의 URL·경로·쿼리 파라미터가 외부 서버(`api.firecrawl.dev`)로 나간다는 점과 API 키는 기기 내 암호화(KeyStore AES-GCM) 저장되지만 요청 URL은 외부로 나간다는 점을 분명히 알리고 동의를 받는다.
+- 동의 전에는 스위치 ON·외부 요청이 모두 0건이며, 취소하면 전환이나 요청을 중단한다.
+- 동의를 저장해 매번 막지 않되, 설정에서 언제든 고지 문구를 다시 보고 동의를 철회할 수 있게 한다.
+- `P0-0` 검수 메모의 `FirecrawlUi` 백그라운드 스레드·닫힘 가드를 전수 보강한다.
+
+## Requirements
+
+- `localapi/FirecrawlConsent.java`(신규) — 순수 JVM 규칙·문구
+  - 고지 본문: 「Firecrawl 사용 시 현재 열려는 페이지의 URL·경로·쿼리 파라미터가 외부 서버(api.firecrawl.dev)로 전송됩니다.」 + 「API 키는 기기 내 암호화 저장(KeyStore AES-GCM)되지만 요청 URL은 외부로 나갑니다.」
+  - 버튼: 「동의하고 사용」/「취소(사용 안 함)」, 설정 검토「Firecrawl 외부 전송 안내」·「동의 철회」
+  - 상태 전이 순수 함수(스위치 ON·요청 전·고지 선택·철회·키 삭제 재동의·`effectivelyEnabled`)
+- `localapi/FirecrawlUi.java`
+  - 스위치 ON 전환(Compose·native `addSettings` 모두)과 실제 요청 직전(`launch`)에서 동의가 없으면 사전 고지 다이얼로그를 띄우고, 취소 시 ON 전환·요청 중단(외부 요청 0건)
+  - 동의 기록 `firecrawl_options`/`consent_v1`. `enabled()` = 저장 ON && 동의. OFF는 동의 유지, 키 삭제 시 동의 초기화+스위치 끔, 설정에서 고지 재확인·동의 철회
+  - 닫힘 가드: `WeakReference`·`AtomicBoolean open`·`isShowing`/`isFinishing`/`isDestroyed`/`isAttachedToWindow`·`removeCallbacks`·`stopLoading`·`removeView`·`destroy`·daemon 스레드·메인 핸들러 전환
+- `localapi/ApiSettings.java` — Compose UI용 공개 헬퍼(`firecrawlConsent`·`grantFirecrawlConsent`·`revokeFirecrawlConsent`·고지 문구 getter)만 추가, 기존 시그니처 유지
+- `ui/i18n/ApiSettingsStrings.kt` — P0-3 한국어 문구 9개(`UiStrings` 무수정)
+- `ui/home/ApiSettingsSection.kt` — `FirecrawlNoticeDialog`(스위치 ON 시)·「Firecrawl 외부 전송 안내」 행(동의함/동의 안 함)·`FirecrawlNoticeReviewDialog`(고지 재확인·동의 철회)·키 삭제 뒤 동의/스위치 상태 재동기화
+- `CookViewer` — 기존 `FirecrawlUi.enabled(c)`(동의 포함)·`launch` 호출로 동의 전 요청 0건 보장(호출부 변경 불필요, 정적 테스트로 확인)
+
+## Files
+
+- 신규: `app/src/main/java/com/kkabi/comicviewer/localapi/FirecrawlConsent.java`, 테스트 `app/src/test/java/com/kkabi/comicviewer/localapi/FirecrawlConsentTest.kt`
+- 수정: `localapi/FirecrawlUi.java`, `localapi/ApiSettings.java`, `ui/home/ApiSettingsSection.kt`, `ui/i18n/ApiSettingsStrings.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `CookViewer.java`, `core/backup/`, `core/errors/`, `ui/i18n/Strings.kt`(`UiStrings`), `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `core/backup/`·`core/errors/`(상대 측 병렬 작업 영역) 수정 금지, `UiStrings` 항목 추가 금지
+- `app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 수정 금지
+- 새 권한·새 라이브러리 추가 금지, 자동 병합 금지
+- 동의 전 Firecrawl 외부 요청·동의 없는 ON 저장 금지
+
+## Acceptance Criteria
+
+- [x] `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` **666건 통과(실패 0, 오류 0, 건너뜀 0, 73 파일)** — 기존 656 + 신규 10
+- [x] `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` 성공(12.2MiB debug APK — `app/build/outputs/apk/debug/app-debug.apk`, 12,814,484 bytes)
+- [x] 고지 문구 필수 요소(외부 서버 api.firecrawl.dev·URL·경로·쿼리 파라미터·KeyStore AES-GCM·암호화) 단위 테스트로 고정
+- [x] 동의/거절 상태 전이(스위치 ON·요청 전·취소 시 중단·OFF 뒤 동의 유지·철회·키 삭제 재동의) 단위 테스트로 고정
+- [x] `FirecrawlUi` 닫힘 가드(WeakReference·AtomicBoolean·isFinishing/isDestroyed/isShowing/isAttachedToWindow·removeCallbacks·stopLoading·destroy·setDaemon) 컴파일 클래스 검사로 고정
+- [x] `ApiSettingsSection` Compose UI 연결(고지 다이얼로그·동의 헬퍼·문구 인라인) 컴파일 클래스 검사로 고정
+- [ ] PR CI(`Unit test core` + `assembleDebug`) 통과·`main` 병합
+- [ ] 실기기: 스위치 ON 고지·동의/취소, 요청 직전 고지, 설정 안내 보기·동의 철회, 키 삭제 후 재동의, Firecrawl 화면 닫는 중 응답 도착 안전 종료(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` → **666 tests, 0 failed, 0 errors (73 files)**
+- 신규 `localapi/FirecrawlConsentTest`(10건): 고지 필수 요소·`FirecrawlCore.ENDPOINT` 호스트 일치, Java↔`ApiSettingsStrings`↔`ApiSettings` 문구 일치, 상태 전이 5건, `FirecrawlUi` 닫힘 가드·`CookViewer`/`ApiSettingsSection` 정적 연결
+- 로컬: `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` 성공
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `FirecrawlConsent`는 상수·순수 값만. `FirecrawlUi` 요청 스레드·메인 콜백은 `Dialog`/`TextView`/`WebView`를 `WeakReference`로만 참조하고 `Context` 필드를 남기지 않음. Compose 상태는 Boolean·List·Int뿐 |
+| 스레드 | 요청은 `daemon` 스레드 1개(최대 90초 타임아웃), 응답 후 종료. `open` 확인으로 닫힌 화면의 UI 작업을 메인 큐에 남기지 않음. 전역 스코프·새 코루틴 없음 |
+| 닫힘 가드 | 표시 전 `isFinishing`/`isDestroyed`, 갱신 전 `isShowing`/`isAttachedToWindow`/`open` 확인. `OnDismissListener`에서 `open=false`·`removeCallbacks`·`stopLoading`·`removeView`·`destroy` |
+| WebView/Bitmap | 다이얼로그 닫힘에서 WebView 부모 분리·`destroy()`. 앱이 Bitmap을 직접 만들지 않음(WebView 내부 이미지) |
+| 스트림 | `saveKey`의 `FileOutputStream`·`readKey`의 `FileInputStream`/`ByteArrayOutputStream` 모두 try-with-resources. 실패한 임시 파일 삭제 |
+| 정적 상태 | `FirecrawlConsent` 문구·키 이름 상수와 `PREF` 이름만. Context·View·Activity 저장 없음 |
+| 대화상자 | Compose `AlertDialog`는 `ApiSettingsSection` 컴포지션 안에서만 존재, native `AlertDialog`는 로컬 변수·버튼 리스너로만 참조 |
+
+## Final Result
+
+- **PR**: [#26](https://github.com/narcionv-dev/comic-viewer-android/pull/26) — `feat/p0-3-firecrawl-notice` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/p0-3-firecrawl-notice` · **커밋**: `f891ce9`(기준 `main` `aec1742`) + 문서 Final Result 갱신 커밋
+- **로컬 검증**: `testDebugUnitTest --offline --max-workers=1` 666건 통과(실패 0, 73 파일) · `assembleDebug --offline --max-workers=1` 성공(12.2MiB debug APK)
+- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → CI(`Unit test core` + `assembleDebug`) 통과 → `main` 병합 → CI APK로 실기기 동의 흐름·닫힘 가드 확인
+
+---
+
 ## Task (2026-12-21) — P0-1 백업/복원 UI (`feat/p0-1-backup-ui`)
 
 - 기준: `main` `a8e5dac`(PR #24 `core/backup` 병합) → 브랜치 `feat/p0-1-backup-ui` (**자동 병합 금지**)
