@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.HudOutline
@@ -54,7 +55,9 @@ fun NeedsBrowserCard(
     onOpenBrowser: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    diagnostics: String? = null,
+    onCopyDiagnostics: ((String) -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     Surface(
@@ -113,12 +116,36 @@ fun NeedsBrowserCard(
                         primary = false
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                CardAction(
-                    label = strings.close,
-                    onClick = onDismiss,
-                    primary = false
-                )
+                if (diagnostics == null) {
+                    Spacer(Modifier.weight(1f))
+                    CardAction(
+                        label = strings.close,
+                        onClick = onDismiss,
+                        primary = false
+                    )
+                }
+            }
+            if (diagnostics != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onCopyDiagnostics != null) {
+                        CardAction(
+                            label = ErrorUiStrings.copyDiagnostics,
+                            onClick = { onCopyDiagnostics(diagnostics) },
+                            primary = false
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    CardAction(
+                        label = strings.close,
+                        onClick = onDismiss,
+                        primary = false
+                    )
+                }
             }
         }
     }

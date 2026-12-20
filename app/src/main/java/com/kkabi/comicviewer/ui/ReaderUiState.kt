@@ -1,6 +1,7 @@
 package com.kkabi.comicviewer.ui
 
 import com.kkabi.comicviewer.core.ComicChapter
+import com.kkabi.comicviewer.core.error.ViewerError
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 
 /**
@@ -8,12 +9,15 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
  *
  * [loading]이 true인 동안은 진행 표시를, [error]가 있으면 오류 문구를 보여 준다.
  * [chapter]가 null이고 loading도 아니면 아직 아무것도 열지 않은 상태다.
+ * [errorInfo]는 P0-2 오류 분류(원인·재시도 가능 여부·권장 대기·가려진 요약)로,
+ * 화면이 원인별 안내·행동 버튼을 고르는 데 쓴다(오류가 없으면 null).
  */
 data class ReaderUiState(
     val urlInput: String = "",
     val loading: Boolean = false,
     val chapter: ComicChapter? = null,
-    val error: ReaderError? = null
+    val error: ReaderError? = null,
+    val errorInfo: ViewerError? = null
 ) {
     val hasChapter: Boolean get() = chapter != null
 }

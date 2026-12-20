@@ -12,6 +12,19 @@
 
 ---
 
+## 2026-12-21 (P0-2 오류 원인별 안내·재시도 UI — `ui/error/`, `feat/p0-2-error-ui`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `ui/error/ErrorUiModel.kt`(신규) — 순수 Kotlin `ErrorUiModel`·`ErrorUi`: `ViewerErrorCategory` 9종 × `ViewerErrorScope` 2종 한국어 문구 선택, `showRetry`(`retryable`), `showBrowser`(`suggestsBrowser || isBlocked`, 미지원 사이트 폴백 옵션), `showCopy`, `retryWaitText`("약 N초/분 후 재시도 권장"), `safeBrowserUrl`(기존 `BrowserUrl`로 `http(s)`만 통과), `diagnostics`(`safeSummary`+분류·범위·원인 코드·HTTP 상태·호스트, 토큰 한 번 더 마스킹), `withWaitHint`·`downloadFailureMessage`, `viewerErrorOf`/`viewerErrorOfMessage`
+  - `ui/i18n/ErrorUiStrings.kt`(신규) — 오류 안내 한국어 문구·9종×2종 문구 표·진단 요약 형식(`UiStrings` 무수정, 255 인자 한도 유지)
+  - `ui/components/ViewerErrorCard.kt`(신규) — 원인별 제목·설명·추천 행동·대기 안내·행동 버튼(다시 시도 / 브라우저로 열기 / 진단 요약 복사 / 닫기), 홈용·뷰어 HUD용(`dark`) 스타일
+  - 연결 — `ReaderUiState`·`ReaderViewModel`·`NovelUiState`·`NovelViewModel`에 `errorInfo: ViewerError?` 추가(로드 시작·성공·오류 닫기에서 정리), `NovelViewModel.retryFailed()` 추가. `HomeScreen`·`NovelHome`·`ReaderScreen`·`NovelReaderScreen`의 오류 배너를 `ViewerErrorCard`로 교체하고 클립보드 복사·기존 브라우저 창 열기(`onOpenBrowser`·`openBrowserWindow`·`requestBrowserForDownload(null, url)`) 연결. `NeedsBrowserHint.viewerError`·`NeedsBrowserCard`에 진단 요약 복사 버튼 추가. 이미지 저장 실패 스낵바에 권장 대기 시간 덧붙임
+  - 테스트: `ui/error/ErrorUiModelTest.kt`(신규 28건) — 9종×2종 문구·범위 구분, 재시도/브라우저/대기 포맷, `http(s)` 검증, `safeSummary` 진단 복사·토큰 마스킹, 예외·다운로드 결과 연결, Compose·ViewModel 컴파일 계약
+- **변경 파일**: 신규 `ui/error/ErrorUiModel.kt`, `ui/i18n/ErrorUiStrings.kt`, `ui/components/ViewerErrorCard.kt`, 테스트 `ui/error/ErrorUiModelTest.kt`; 수정 `ui/ReaderUiState.kt`, `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `ui/novel/NovelViewModel.kt`, `ui/novel/NovelHome.kt`, `ui/novel/NovelReaderScreen.kt`, `ui/viewer/ReaderScreen.kt`, `ui/viewer/NeedsBrowserHint.kt`, `ui/components/NeedsBrowserCard.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P0-2 `ui/` — PR #27 `core/error/` 공개 API 위에 원인별 안내·재시도 버튼·권장 대기·브라우저로 열기·진단 요약 복사를 연결하고 기존 예외 메시지·다운로드 흐름은 유지
+- **테스트 결과**: `testDebugUnitTest --offline --max-workers=1` **753건 통과(실패 0, 오류 0, 78 스위트)** — 기존 725 + 신규 28, `assembleDebug --offline --max-workers=1` 성공(12,925,592 bytes debug APK)
+- **주의사항**: `core/`·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정, 새 권한·라이브러리 없음. 실기기 확인은 병합 후 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
 ## 2026-12-21 (P0-2 오류 분류·재시도 코어 — `core/error/`, `feat/p0-2-core-errors`)
 - **날짜**: 2026-12-21
 - **작업 내용**:

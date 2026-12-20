@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,12 +66,15 @@ import com.kkabi.comicviewer.ui.components.ChapterCard
 import com.kkabi.comicviewer.ui.components.EmptyState
 import com.kkabi.comicviewer.ui.components.ErrorLine
 import com.kkabi.comicviewer.ui.components.PillTabRow
+import com.kkabi.comicviewer.ui.components.ViewerErrorCard
 import com.kkabi.comicviewer.ui.components.Thumbnail
 import com.kkabi.comicviewer.ui.components.UrlChip
 import com.kkabi.comicviewer.ui.components.UrlOpenCard
 import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.components.rememberPressScale
+import com.kkabi.comicviewer.ui.error.ErrorUi
+import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.ShareStrings
 import com.kkabi.comicviewer.ui.i18n.relativeTime
@@ -230,15 +234,40 @@ fun NovelHome(
             val failedUrl = vm.state.urlInput.trim()
             val openInBrowser: () -> Unit = {
                 vm.clearError()
-                onOpenBrowser(failedUrl)
+                onOpenBrowser(ErrorUi.safeBrowserUrl(failedUrl) ?: failedUrl)
             }
-            ErrorLine(
-                message = error.displayText(strings),
-                onRetry = { onOpenNovel(vm.state.urlInput, null) },
-                retryLabel = strings.retry,
-                secondaryLabel = if (failedUrl.isEmpty()) null else strings.novelOpenInBrowser,
-                onSecondary = if (failedUrl.isEmpty()) null else openInBrowser
-            )
+            val message = error.displayText(strings)
+            val info = vm.state.errorInfo
+            if (info != null) {
+                // P0-2: 원인별 안내·재시도·브라우저 열기·진단 요약(안전 검증된 http(s) 주소만 연다).
+                val model = ErrorUi.model(
+                    error = info,
+                    browserUrl = failedUrl,
+                    allowBrowserFallback = true
+                )
+                ViewerErrorCard(
+                    model = model,
+                    detail = message,
+                    onRetry = { onOpenNovel(vm.state.urlInput, null) },
+                    onOpenBrowser = { url ->
+                        vm.clearError()
+                        onOpenBrowser(url)
+                    },
+                    onCopyDiagnostics = { text ->
+                        clipboard.setText(AnnotatedString(text))
+                        notify(ErrorUiStrings.copied)
+                    },
+                    onClose = { vm.clearError() }
+                )
+            } else {
+                ErrorLine(
+                    message = message,
+                    onRetry = { onOpenNovel(vm.state.urlInput, null) },
+                    retryLabel = strings.retry,
+                    secondaryLabel = if (failedUrl.isEmpty()) null else strings.novelOpenInBrowser,
+                    onSecondary = if (failedUrl.isEmpty()) null else openInBrowser
+                )
+            }
         }
 
         Spacer(Modifier.height(14.dp))

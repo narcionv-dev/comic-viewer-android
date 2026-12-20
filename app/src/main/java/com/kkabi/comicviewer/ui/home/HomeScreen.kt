@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,8 +82,8 @@ import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.CardIconButton
 import com.kkabi.comicviewer.ui.components.ChapterCard
 import com.kkabi.comicviewer.ui.components.EmptyState
-import com.kkabi.comicviewer.ui.components.ErrorLine
 import com.kkabi.comicviewer.ui.components.InfoPill
+import com.kkabi.comicviewer.ui.components.ViewerErrorCard
 import com.kkabi.comicviewer.ui.components.PillTabRow
 import com.kkabi.comicviewer.ui.components.Thumbnail
 import com.kkabi.comicviewer.ui.components.UrlChip
@@ -90,6 +91,8 @@ import com.kkabi.comicviewer.ui.components.UrlOpenCard
 import com.kkabi.comicviewer.ui.components.hostOf
 import com.kkabi.comicviewer.ui.components.rememberPressScale
 import com.kkabi.comicviewer.ui.displayText
+import com.kkabi.comicviewer.ui.error.ErrorUi
+import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.ShareStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
@@ -337,11 +340,31 @@ fun HomeScreen(
 
                 state.error?.let { error ->
                     Spacer(Modifier.height(10.dp))
-                    ErrorLine(
-                        message = error.displayText(strings),
-                        // 1.0.82 기준선: 재시도 경로에도 CookTap 연결(주소 없이 호출되면 false → vm.load).
-                        onRetry = { if (!CookTap.tryOpen(null)) vm.load() },
-                        retryLabel = strings.retry
+                    val message = error.displayText(strings)
+                    // P0-2: 원인 분류(errorInfo)로 원인별 안내·재시도·브라우저 열기·진단 요약을 고른다.
+                    // 분류가 없으면(기존 상태) 화면 문구로 분류해 같은 카드를 그린다.
+                    val info = state.errorInfo ?: ErrorUi.viewerErrorOfMessage(message, state.urlInput)
+                    val model = ErrorUi.model(
+                        error = info,
+                        browserUrl = state.urlInput,
+                        allowBrowserFallback = true
+                    )
+                    ViewerErrorCard(
+                        model = model,
+                        detail = message,
+                        onRetry = {
+                            // 1.0.82 기준선: 재시도 경로에도 CookTap 연결(주소 없이 호출되면 false → vm.load).
+                            if (!CookTap.tryOpen(null)) vm.load()
+                        },
+                        onOpenBrowser = { url ->
+                            vm.clearError()
+                            openBrowserWindow(url)
+                        },
+                        onCopyDiagnostics = { text ->
+                            clipboard.setText(AnnotatedString(text))
+                            notify(ErrorUiStrings.copied)
+                        },
+                        onClose = { vm.clearError() }
                     )
                 }
 

@@ -10,8 +10,10 @@ import androidx.lifecycle.viewModelScope
 import com.kkabi.comicviewer.core.NovelExtractor
 import com.kkabi.comicviewer.core.ReadPurgeController
 import com.kkabi.comicviewer.core.SharedBooleanPrefs
+import com.kkabi.comicviewer.core.error.ViewerError
 import com.kkabi.comicviewer.core.export.NovelShareFormat
 import com.kkabi.comicviewer.core.export.ShareExportResult
+import com.kkabi.comicviewer.ui.error.ErrorUi
 import com.kkabi.comicviewer.ui.viewer.ScreenOrientation
 import com.kkabi.comicviewer.ui.viewer.ScreenOrientationSettings
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +33,9 @@ data class NovelUiState(
      */
     val failedUrl: String? = null,
     /** 그 실패가 "브라우저로 열어야만 하는" 사이트(자바스크립트 전용 뷰어) 때문인지. */
-    val failedNeedsBrowser: Boolean = false
+    val failedNeedsBrowser: Boolean = false,
+    /** P0-2 오류 분류(원인·재시도 가능 여부·권장 대기·가려진 요약). 오류가 없으면 null. */
+    val errorInfo: ViewerError? = null
 ) {
     val hasChapter: Boolean get() = chapter != null
 }
@@ -103,14 +107,24 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearError() {
-        if (state.error != null) state = state.copy(error = null)
+        if (state.error != null || state.errorInfo != null) state = state.copy(error = null, errorInfo = null)
     }
 
     /** 열지 못한 화 안내(리더의 "브라우저에서 열기" 카드)를 닫는다. */
     fun dismissFailure() {
-        if (state.error != null || state.failedUrl != null) {
-            state = state.copy(error = null, failedUrl = null, failedNeedsBrowser = false)
+        if (state.error != null || state.failedUrl != null || state.errorInfo != null) {
+            state = state.copy(error = null, failedUrl = null, failedNeedsBrowser = false, errorInfo = null)
         }
+    }
+
+    /**
+     * 열지 못한 화([NovelUiState.failedUrl])를 다시 연다(P0-2 재시도 버튼).
+     * 성공하면 [NovelUiState.chapter]가 바뀌어 리더가 그 화를 보여 준다.
+     */
+    fun retryFailed() {
+        val target = state.failedUrl?.trim().orEmpty()
+        if (target.isEmpty() || state.loading) return
+        open(target)
     }
 
     /**
@@ -125,7 +139,7 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (state.loading) return
         viewModelScope.launch {
-            state = state.copy(urlInput = target, loading = true, error = null, failedUrl = null, failedNeedsBrowser = false)
+            state = state.copy(urlInput = target, loading = true, error = null, failedUrl = null, failedNeedsBrowser = false, errorInfo = null)
             val saved = runCatching {
                 withContext(Dispatchers.IO) { service.loadSaved(target) }
             }.getOrNull()
@@ -137,12 +151,13 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
                     loading = false,
                     error = toNovelError(error),
                     failedUrl = target,
-                    failedNeedsBrowser = needsBrowser(error)
+                    failedNeedsBrowser = needsBrowser(error),
+                    errorInfo = ErrorUi.viewerErrorOf(error, target)
                 )
                 return@launch
             }
 
-            state = state.copy(loading = false, chapter = chapter, error = null, failedUrl = null, failedNeedsBrowser = false)
+            state = state.copy(loading = false, chapter = chapter, error = null, failedUrl = null, failedNeedsBrowser = false, errorInfo = null)
             rememberRecent(chapter)
             onReady(chapter)
         }
@@ -166,7 +181,7 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (state.loading) return
         viewModelScope.launch {
-            state = state.copy(urlInput = target, loading = true, error = null, failedUrl = null, failedNeedsBrowser = false)
+            state = state.copy(urlInput = target, loading = true, error = null, failedUrl = null, failedNeedsBrowser = false, errorInfo = null)
             val chapter = runCatching {
                 withContext(Dispatchers.IO) { service.openFromRenderedHtml(target, renderedHtml) }
             }.getOrElse { error ->
@@ -174,12 +189,13 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
                     loading = false,
                     error = toNovelError(error),
                     failedUrl = target,
-                    failedNeedsBrowser = needsBrowser(error)
+                    failedNeedsBrowser = needsBrowser(error),
+                    errorInfo = ErrorUi.viewerErrorOf(error, target)
                 )
                 return@launch
             }
 
-            state = state.copy(loading = false, chapter = chapter, error = null, failedUrl = null, failedNeedsBrowser = false)
+            state = state.copy(loading = false, chapter = chapter, error = null, failedUrl = null, failedNeedsBrowser = false, errorInfo = null)
             rememberRecent(chapter)
             onReady(chapter)
         }
@@ -209,7 +225,7 @@ class NovelViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 화면 테스트·미리보기용으로 화를 직접 넣는다. */
     fun showChapter(chapter: NovelChapterView) {
-        state = state.copy(loading = false, error = null, chapter = chapter)
+        state = state.copy(loading = false, error = null, errorInfo = null, chapter = chapter)
         rememberRecent(chapter)
     }
 
