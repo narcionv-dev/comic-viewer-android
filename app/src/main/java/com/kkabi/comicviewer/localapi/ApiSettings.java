@@ -112,6 +112,8 @@ public final class ApiSettings {
     }
     @Composable
     public static void row(Composer c){AndroidView_androidKt.AndroidView(FACTORY,null,null,c,0,6);}
+    /** Kotlin Compose 래퍼(AndroidView)가 같은 설정 뷰를 만들 때 쓴다. */
+    public static LinearLayout createView(Context c){return FACTORY.invoke(c);}
     private static int dp(Context c,int value){return (int)(value*c.getResources().getDisplayMetrics().density+0.5f);}
     private static void edit(Context c,Target target){
         boolean comic=target==Target.COOK||target==Target.K;

@@ -20,7 +20,7 @@ class MarumaruNovelSourceTest {
     private fun source(site: FakeSite): MarumaruNovelSource =
         MarumaruNovelSource(http = site, retryDelayMillis = 0L)
 
-    private fun url(number: Int, host: String = "marumaru115.com"): String =
+    private fun url(number: Int, host: String = "marumaru118.com"): String =
         "https://$host/novel/${FakeSite.WORK_ID}/${FakeSite.idOf(number)}"
 
     // ---------------------------------------------------------------- 회차 목록
@@ -33,9 +33,9 @@ class MarumaruNovelSourceTest {
 
         assertEquals("101 화 제목", chapter.title)
         assertEquals("시험작 소설", chapter.seriesTitle)
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(101)}", chapter.url)
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(100)}", chapter.prevUrl)
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(102)}", chapter.nextUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(101)}", chapter.url)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(100)}", chapter.prevUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(102)}", chapter.nextUrl)
         // 100건씩 두 페이지(total 200)면 두 번만 받고 멈춘다.
         assertEquals(2, site.listRequests.size)
         assertTrue(site.listRequests[0].url.contains("page=0"))
@@ -43,7 +43,8 @@ class MarumaruNovelSourceTest {
         // 목록·작품 정보 요청에는 사이트 표식 헤더가 붙는다.
         assertEquals("marumaru", site.listRequests[0].headers["X-Site"])
         assertEquals("application/json", site.listRequests[0].headers["Accept"])
-        assertEquals("https://marumaru115.com/", site.listRequests[0].headers["Referer"])
+        assertEquals("https://marumaru118.com/", site.listRequests[0].headers["Referer"])
+        assertTrue(site.listRequests.all { it.url.startsWith("https://marumaru118.com/api/works/") })
         assertEquals(3, chapter.paragraphCount)
     }
 
@@ -56,8 +57,8 @@ class MarumaruNovelSourceTest {
         val last = source.load(url(200))
 
         assertNull(first.prevUrl)
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(2)}", first.nextUrl)
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(199)}", last.prevUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(2)}", first.nextUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(199)}", last.prevUrl)
         assertNull(last.nextUrl)
         // 같은 작품의 목록은 메모리에 남아 한 번만 받는다.
         assertEquals(2, site.listRequests.size)
@@ -71,8 +72,8 @@ class MarumaruNovelSourceTest {
         val chapter = source(site).load(url(50), saved)
 
         assertTrue("목록을 받지 않아야 해요", site.listRequests.isEmpty())
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(49)}", chapter.prevUrl)
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(51)}", chapter.nextUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(49)}", chapter.prevUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(51)}", chapter.nextUrl)
     }
 
     @Test
@@ -86,7 +87,7 @@ class MarumaruNovelSourceTest {
         // 저장해 둔 목록에 없던 번호라 목록을 처음부터 다시 받는다(201화 = 100건씩 3페이지).
         assertEquals(3, site.listRequests.size)
         assertTrue(site.listRequests.first().url.contains("page=0"))
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(200)}", chapter.prevUrl)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(200)}", chapter.prevUrl)
         assertNull(chapter.nextUrl)
     }
 
@@ -94,9 +95,9 @@ class MarumaruNovelSourceTest {
     fun `작품 주소만 넣으면 첫 화를 연다`() {
         val site = FakeSite()
 
-        val chapter = source(site).load("https://marumaru115.com/novel/${FakeSite.WORK_ID}")
+        val chapter = source(site).load("https://marumaru118.com/novel/${FakeSite.WORK_ID}")
 
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(1)}", chapter.url)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(1)}", chapter.url)
         assertEquals("1 화 제목", chapter.title)
         assertNull(chapter.prevUrl)
     }
@@ -104,12 +105,12 @@ class MarumaruNovelSourceTest {
     // ---------------------------------------------------------------- 호스트·주소
 
     @Test
-    fun `114 주소는 115 호스트로 정규화해 요청하고 회차 주소도 115로 만든다`() {
+    fun `114 주소도 인식하고 118 호스트로 요청하며 회차 주소도 118로 만든다`() {
         val site = FakeSite()
 
         val chapter = source(site).load(url(7, host = "marumaru114.com"))
 
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(7)}", chapter.url)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(7)}", chapter.url)
         assertTrue(site.requests.isNotEmpty())
         assertTrue(
             "114로 요청하면 안 돼요: ${site.requests.map { it.url }}",
@@ -118,17 +119,31 @@ class MarumaruNovelSourceTest {
     }
 
     @Test
+    fun `115 주소도 인식하고 118 호스트로 요청하며 회차 주소도 118로 만든다`() {
+        val site = FakeSite()
+
+        val chapter = source(site).load(url(8, host = "marumaru115.com"))
+
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(8)}", chapter.url)
+        assertTrue(
+            "115로 요청하면 안 돼요: ${site.requests.map { it.url }}",
+            site.requests.none { it.url.contains("marumaru115.com") }
+        )
+        assertTrue(site.listRequests.all { it.url.startsWith("https://marumaru118.com/api/works/") })
+    }
+
+    @Test
     fun `회차 주소 모양이 아니면 안내 문장으로 실패한다`() {
         val site = FakeSite()
         val source = source(site)
 
         val notChapter = assertThrows(NovelExtractException::class.java) {
-            source.load("https://marumaru115.com/comic/48744/2383247")
+            source.load("https://marumaru118.com/comic/48744/2383247")
         }
         assertTrue(notChapter.message.orEmpty().contains("novel/"))
 
         val notNumber = assertThrows(NovelExtractException::class.java) {
-            source.load("https://marumaru115.com/novel/abc/def")
+            source.load("https://marumaru118.com/novel/abc/def")
         }
         assertTrue(notNumber.message.orEmpty().contains("회차 주소"))
 
@@ -143,9 +158,9 @@ class MarumaruNovelSourceTest {
     fun `주소에 스킴이 없어도 열고 조각은 무시한다`() {
         val site = FakeSite()
 
-        val chapter = source(site).load("marumaru115.com/novel/48744/${FakeSite.idOf(3)}#comment")
+        val chapter = source(site).load("marumaru118.com/novel/48744/${FakeSite.idOf(3)}#comment")
 
-        assertEquals("https://marumaru115.com/novel/48744/${FakeSite.idOf(3)}", chapter.url)
+        assertEquals("https://marumaru118.com/novel/48744/${FakeSite.idOf(3)}", chapter.url)
     }
 
     // ---------------------------------------------------------------- 실패·재시도
@@ -245,7 +260,7 @@ class MarumaruNovelSourceTest {
         """.trimIndent()
 
         val error = assertThrows(NovelExtractException::class.java) {
-            NovelExtractor().parseHtml(html, "https://marumaru115.com/novel/48744/2383247")
+            NovelExtractor().parseHtml(html, "https://marumaru118.com/novel/48744/2383247")
         }
 
         assertEquals(NovelExtractor.SITE_HAS_OWN_SOURCE_MESSAGE, error.message)
@@ -255,11 +270,13 @@ class MarumaruNovelSourceTest {
     fun `호스트 판별은 마루마루 계열만 받는다`() {
         val source = source(FakeSite())
 
+        assertTrue(source.handles("marumaru118.com"))
         assertTrue(source.handles("marumaru115.com"))
         assertTrue(source.handles("marumaru114.com"))
+        assertTrue(source.handles("www.marumaru118.com"))
+        assertTrue(source.handles("m.marumaru118.com"))
         assertTrue(source.handles("www.marumaru115.com"))
-        assertTrue(source.handles("m.marumaru115.com"))
-        assertFalse(source.handles("marumaru115.com.evil.test"))
+        assertFalse(source.handles("marumaru118.com.evil.test"))
         assertFalse(source.handles("novelpia.com"))
         assertFalse(source.handles("example.com"))
     }

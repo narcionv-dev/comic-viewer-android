@@ -1,5 +1,6 @@
 package com.kkabi.comicviewer.core
 
+import com.kkabi.comicviewer.localapi.ApiSettings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -84,14 +85,15 @@ class OkHttpSiteHttp(private val client: OkHttpClient) : SiteHttp {
  * 그 경로로 열면 앱에서 바로 읽고 묶음 저장까지 된다.
  *
  * ```
- * 회차 목록  GET https://marumaru115.com/api/works/{workId}/episodes?page=0&size=300   (size 상한 100 → page 0,1,2…)
- * 작품 정보  GET https://marumaru115.com/api/works/{workId}                          (work.title)
+ * 회차 목록  GET https://marumaru118.com/api/works/{workId}/episodes?page=0&size=300   (size 상한 100 → page 0,1,2…)
+ * 작품 정보  GET https://marumaru118.com/api/works/{workId}                          (work.title)
  * 회차 정보  GET https://api.storagewebtoon.store/api/v1/reader/A2/episodes/{episodeId}  (item.title·item.embed_url)
  * 본문       GET {embed_url}                                                          (UTF-8 평문, 줄바꿈이 문단)
- * 회차 주소  https://marumaru115.com/novel/{workId}/{episodeId}
+ * 회차 주소  https://marumaru118.com/novel/{workId}/{episodeId}
  * ```
  *
- * - **호스트 정규화**: `marumaru114.com`은 `marumaru115.com`으로 301 리다이렉트되므로 주소를 115로 맞춰 쓴다
+ * - **주소 적용**: 요청 주소·Referer·회차 주소는 `ApiSettings`(설정 시트에서 바꾸는 소설 사이트·회차 API 주소)를 따른다.
+ *   기본 소설 사이트는 `https://marumaru118.com`이고, `marumaru114.com`·`marumaru115.com` 같은 다른 숫자 도메인 링크도 계속 인식한다.
  *   (저장 키·이어보기 주소가 실행마다 달라지지 않게).
  * - **이전/다음 화**: 사이트 응답에 링크가 없어 회차 **번호 순서의 이웃**으로 만든다. 그래야 기존 묶음 저장
  *   (5·10·20·50·100화)이 [NovelChapter.nextUrl]을 따라가며 동작한다.
@@ -104,11 +106,11 @@ class OkHttpSiteHttp(private val client: OkHttpClient) : SiteHttp {
  *
  * ```kotlin
  * val source = MarumaruNovelSource()
- * val chapter = source.load("https://marumaru115.com/novel/48744/2383247")
+ * val chapter = source.load("https://marumaru118.com/novel/48744/2383247")
  * chapter.title        // "1화 찢어진 하늘 그리고 버려진 반지"
  * chapter.seriesTitle  // "버그로 각성 첫날 세계 최강 헌터"
  * chapter.paragraphs   // 95개
- * chapter.nextUrl      // https://marumaru115.com/novel/48744/2383240
+ * chapter.nextUrl      // https://marumaru118.com/novel/48744/2383240
  * ```
  */
 class MarumaruNovelSource(
@@ -219,7 +221,7 @@ class MarumaruNovelSource(
         var page = 0
         while (page < MAX_PAGES) {
             val response = call(
-                SiteHttpRequest("${MarumaruNovelSource.API_BASE}/works/$workId/episodes?page=$page&size=$PAGE_SIZE", apiHeaders())
+                SiteHttpRequest("${ApiSettings.novelWorkBase()}$workId/episodes?page=$page&size=$PAGE_SIZE", apiHeaders())
             )
             if (response.code !in 200..299) {
                 throw NovelExtractException("회차 목록을 열지 못했어요 (HTTP ${response.code})")
@@ -249,7 +251,7 @@ class MarumaruNovelSource(
     private fun workTitle(workId: String): String? {
         synchronized(lock) { titleCache[workId] }?.let { return it }
         val response = runCatching {
-            call(SiteHttpRequest("${MarumaruNovelSource.API_BASE}/works/$workId", apiHeaders()))
+            call(SiteHttpRequest("${ApiSettings.novelWorkBase()}$workId", apiHeaders()))
         }.getOrNull() ?: return null
         if (response.code !in 200..299) return null
         val work = (parseObjectOrNull(response.body)?.get("work") as? Map<*, *>) ?: return null
@@ -271,7 +273,7 @@ class MarumaruNovelSource(
     // ---------------------------------------------------------------- 회차 본문
 
     private fun fetchEpisode(episodeId: String): Episode {
-        val response = call(SiteHttpRequest("${MarumaruNovelSource.READER_BASE}/episodes/$episodeId", readerHeaders()))
+        val response = call(SiteHttpRequest("${ApiSettings.episodeBase()}$episodeId", readerHeaders()))
         if (response.code == 401) throw NovelExtractException(UNAUTHORIZED_MESSAGE)
         if (response.code !in 200..299) throw NovelExtractException("회차 정보를 열지 못했어요 (HTTP ${response.code})")
         val root = parseObject(response.body, "회차 정보")
@@ -344,18 +346,18 @@ class MarumaruNovelSource(
         "Accept" to "application/json",
         "X-Site" to SITE_NAME,
         "User-Agent" to UA,
-        "Referer" to "https://${MarumaruNovelSource.SITE_HOST}/"
+        "Referer" to ApiSettings.novelReferer()
     )
 
     private fun readerHeaders(): Map<String, String> = mapOf(
         "Accept" to "application/json",
         "User-Agent" to UA,
-        "Referer" to "https://${MarumaruNovelSource.SITE_HOST}/"
+        "Referer" to ApiSettings.novelReferer()
     )
 
     private fun textHeaders(): Map<String, String> = mapOf(
         "User-Agent" to UA,
-        "Referer" to "https://${MarumaruNovelSource.SITE_HOST}/"
+        "Referer" to ApiSettings.novelReferer()
     )
 
     private fun parseObject(body: String, what: String): Map<*, *> =
@@ -385,10 +387,10 @@ class MarumaruNovelSource(
     }
 
     companion object {
-        /** 사이트의 정규 호스트. `marumaru114.com`은 여기로 301 리다이렉트된다. */
+        /** 사이트의 기본 호스트(1.0.82 기준선). 실제 요청 주소는 `ApiSettings` 설정값을 쓴다. */
         const val SITE_HOST = "marumaru115.com"
 
-        /** 작품·회차 API의 뿌리. */
+        /** 작품·회차 API의 뿌리(기본값 참고용. 실제 요청은 `ApiSettings.novelWorkBase()`). */
         const val API_BASE = "https://marumaru115.com/api"
 
         /** 회차 본문 API. 경로에 `/works/{workId}`를 넣으면 401이 나므로 정확히 이 모양을 쓴다. */
@@ -449,19 +451,20 @@ internal object MarumaruUrls {
     private val HOST = Regex("""^marumaru\d+\.com$""")
     private val NUMBERS = Regex("""^\d{1,12}$""")
 
-    /** 마루마루 호스트인지(`marumaru114.com`, `www.marumaru115.com`, `m.marumaru115.com`). */
+    /** 마루마루 호스트인지(`marumaru114.com`, `www.marumaru118.com`, `m.marumaru118.com`). */
     fun isMarumaruHost(host: String): Boolean {
         val lower = host.trim().lowercase()
         if (lower.isEmpty()) return false
-        // 앞에 붙은 하위 도메인은 떼고 본다(`m.marumaru115.com` → `marumaru115.com`).
+        // 앞에 붙은 하위 도메인은 떼고 본다(`m.marumaru118.com` → `marumaru118.com`).
         val bare = lower.split('.').takeLast(2).joinToString(".")
-        return HOST.matches(bare)
+        // 기본 마루마루 숫자 도메인(114·115 등)은 계속 인식하고, 설정한 소설 사이트 호스트도 받는다.
+        return HOST.matches(bare) || ApiSettings.isNovelSiteHost(host)
     }
 
     /**
-     * 주소를 뜯는다. `marumaru114.com`은 정규 호스트(115)의 같은 경로로 본다.
+     * 주소를 뜯는다. 다른 숫자 도메인(`marumaru114.com` 등)도 같은 경로로 본다.
      *
-     * 받는 모양: `https://marumaru115.com/novel/{workId}/{episodeId}`,
+     * 받는 모양: `https://marumaru118.com/novel/{workId}/{episodeId}`,
      * `https://marumaru114.com/novel/{workId}`(작품 주소만: 첫 화를 연다). 쿼리·조각은 무시한다.
      */
     fun parse(raw: String): MarumaruTarget {
@@ -475,7 +478,7 @@ internal object MarumaruUrls {
         if (!isMarumaruHost(parsed.host)) throw NovelExtractException(NOT_MARUMARU_MESSAGE)
         val segments = parsed.pathSegments.filter { it.isNotEmpty() }
         if (segments.size < 2 || !segments[0].equals("novel", true) || !NUMBERS.matches(segments[1])) {
-            throw NovelExtractException(NOT_CHAPTER_MESSAGE)
+            throw NovelExtractException(ApiSettings.novelLinkHint())
         }
         return MarumaruTarget(
             workId = segments[1],
@@ -483,16 +486,16 @@ internal object MarumaruUrls {
         )
     }
 
-    /** 회차 주소. 호스트는 항상 정규 호스트(115)로 쓴다. */
+    /** 회차 주소. 호스트는 설정한 소설 사이트 주소(ApiSettings)로 쓴다. */
     fun chapterUrl(workId: String, episodeId: String): String =
-        "https://${MarumaruNovelSource.SITE_HOST}/novel/$workId/$episodeId"
+        ApiSettings.novelChapterBase() + "$workId/$episodeId"
 
     /** 마루마루 주소가 아닐 때의 안내 문장. */
     const val NOT_MARUMARU_MESSAGE = "마루마루 소설 주소가 아니에요."
 
-    /** 소설 회차 주소 모양이 아닐 때의 안내 문장. */
+    /** 소설 회차 주소 모양이 아닐 때의 안내 문장(기본값 기준. 실제 안내는 `ApiSettings.novelLinkHint()`). */
     const val NOT_CHAPTER_MESSAGE =
-        "마루마루 소설 회차 주소를 넣어 주세요. 예: https://marumaru115.com/novel/48744/2383247"
+        "마루마루 소설 회차 주소를 넣어 주세요. 예: https://marumaru118.com/novel/48744/2383247"
 }
 
 /**

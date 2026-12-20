@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.kkabi.comicviewer.download.DownloadNotifications
+import com.kkabi.comicviewer.localapi.ApiSettings
 import com.kkabi.comicviewer.ui.ComicViewerApp
 
 /**
@@ -22,6 +23,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 주소 설정·쿡마나/소설 웹 열기(localapi)를 초기화한다. CookTap이 이 Activity를 약하게 참조한다.
+        ApiSettings.init(this)
         // 상태바·내비게이션 바 뒤까지 그림을 채우고, 여백은 각 화면이 직접 잡는다.
         enableEdgeToEdge()
         DownloadNotifications.requestPermissionIfNeeded(this, notificationPermission)

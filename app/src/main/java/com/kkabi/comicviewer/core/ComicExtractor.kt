@@ -2,6 +2,7 @@ package com.kkabi.comicviewer.core
 
 import com.kkabi.comicviewer.core.download.CookieBridge
 import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
+import com.kkabi.comicviewer.localapi.ApiSettings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
@@ -70,8 +71,10 @@ class ComicExtractor(
 
     /** [extract]의 한 번의 시도. 다시 해 볼 만한 실패는 [TransientFailure]로 알린다. */
     private fun extractOnce(rawUrl: String): ComicChapter {
-        val url = registry.resolve(rawUrl)
-        val source = registry.forUrl(url)
+        val resolved = registry.resolve(rawUrl)
+        val source = registry.forUrl(resolved)
+        // 사용자가 바꾼 쿡마나·K만화 주소가 있으면 회차·작품 링크만 그 주소로 치환한다(경로·쿼리 유지).
+        val url = ApiSettings.comicPageUrl(resolved)
         val builder = Request.Builder().url(url)
         // 소스가 아는 헤더(UA·언어)를 먼저 싣고, 페이지 요청에 맞게 Accept만 HTML로 바꾼다.
         for ((name, value) in source.buildRequest(url).headers) {

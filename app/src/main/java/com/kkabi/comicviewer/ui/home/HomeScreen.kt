@@ -72,6 +72,7 @@ import com.kkabi.comicviewer.core.ReaderPositionStore
 import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.SeriesFolders
 import com.kkabi.comicviewer.core.export.ShareExportResult
+import com.kkabi.comicviewer.localapi.CookTap
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
 import com.kkabi.comicviewer.ui.browser.BrowserWindow
@@ -213,7 +214,7 @@ fun HomeScreen(
         } else {
             pendingOpen = true
             pendingFromBrowser = false
-            vm.load(url)
+            if (!CookTap.tryOpen(url)) vm.load(url)
         }
     }
 
@@ -221,7 +222,7 @@ fun HomeScreen(
         pendingOpen = true
         pendingFromBrowser = true
         browserNotice = null
-        vm.load(url)
+        if (!CookTap.tryOpen(url)) vm.load(url)
     }
 
     // 브라우저는 탭 안의 목록이 아니라 화면을 덮는 큰 창으로 연다. 창을 닫으면 보던 목록 탭으로 돌아간다.
@@ -338,7 +339,8 @@ fun HomeScreen(
                     Spacer(Modifier.height(10.dp))
                     ErrorLine(
                         message = error.displayText(strings),
-                        onRetry = { vm.load() },
+                        // 1.0.82 기준선: 재시도 경로에도 CookTap 연결(주소 없이 호출되면 false → vm.load).
+                        onRetry = { if (!CookTap.tryOpen(null)) vm.load() },
                         retryLabel = strings.retry
                     )
                 }
