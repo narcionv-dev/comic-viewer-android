@@ -22,7 +22,7 @@
   - 테스트: `ui/dig/DigUiModelTest.kt`(신규 34건) — 진행률 확정/불확정, 부분 완료·`missingPageNumbers`·페이지 표시 불일치, 429 대기, 동시성 2~3, 도메인 변경, 저장 공간 부족, 이벤트 안내 전종, `ErrorUiModel` 연동, `DigUiStrings`·`UiStrings` 무수정, `DownloadSnapshots` `DIG_QUEUE`, `DownloadCenter`/`DigDownloadQueue` 시그니처·컴파일 연결·누수 계약
 - **변경 파일**: 신규 `ui/dig/{DigUiModel,DigQueueSheet}.kt`, `ui/i18n/DigUiStrings.kt`, 테스트 `ui/dig/DigUiModelTest.kt`; 수정 `download/DownloadCenter.kt`, `download/DownloadSnapshot.kt`, `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `ui/home/HomeSettingsSheet.kt`, `ui/home/ApiSettingsSection.kt`, `ui/viewer/ReaderScreen.kt`, `ui/viewer/ViewSettingsSheet.kt`, `ui/viewer/ChapterImage.kt`, `ui/viewer/PagedReader.kt`, `ui/viewer/WebtoonReader.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
 - **변경 이유**: P1-dig-ui — PR #30 `core/dig` 공개 API 위에 다운로드 큐 UI(진행·부분 완료·누락 장 재시도·도메인 변경·저장 공간·ErrorUiModel 연동)를 올리고 홈·뷰어에서 자연스럽게 열어 제어하도록 연결
-- **테스트 결과**: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` **868건 통과(실패 0, 오류 0, 85 스위트)** — 기존 834 + 신규 34, `assembleDebug --offline --max-workers=1` 성공(13,177,970 bytes debug APK)
+- **테스트 결과**: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` **868건 통과(실패 0, 오류 0, 85 스위트)** — 기존 834 + 신규 34, `assembleDebug --offline --max-workers=1` 성공(13,376,484 bytes debug APK)
 - **주의사항**: `core/`·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정, 새 권한·라이브러리 없음. 기존 저장 칩·묶음 저장·P0-2 오류 안내·P0-1 백업 흐름 유지. 실기기 확인은 병합 뒤 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
 
 ## 2026-12-21 (P1 core: 3사 통합 파서 · 영속 다운로드 큐 — `core/parser/`, `core/dig/`, `feat/p1-core-parsers`)

@@ -161,6 +161,11 @@ class DownloadCenter private constructor(context: Context) {
                     it.state == DigItemState.DOWNLOADING || it.state == DigItemState.WAITING_RETRY
             }
 
+    init {
+        // 앱을 다시 켰을 때 queue_v1.json에서 되살아난 항목이 바로 돌면 포그라운드 서비스도 함께 깨운다.
+        if (digQueue.snapshot.value.running) DownloadService.ensureRunning(appContext)
+    }
+
     // ---------------------------------------------------------------- 만화
 
     /** 화 하나를 저장한다(백그라운드에서도 이어지도록 서비스를 함께 깨운다). */
