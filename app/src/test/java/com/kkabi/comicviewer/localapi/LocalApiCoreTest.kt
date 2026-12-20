@@ -364,12 +364,51 @@ class LocalApiCoreTest {
         assertTrue(firecrawlText.contains("Firecrawl API 키 설정"))
     }
 
+    private fun compiledTexts(pkgPath: String, vararg prefixes: String): String {
+        val loader = LocalApiCoreTest::class.java.classLoader!!
+        // 이 패키지에 확실히 있는 클래스 하나를 기준으로 그 위치(디렉터리 또는 jar)를 찾아 같은 파일의 클래스를 모은다.
+        val anchor = prefixes.firstOrNull()?.let { loader.getResource("$pkgPath/${it}.class") }
+            ?: throw AssertionError("기준 클래스를 찾지 못했어요: $pkgPath/${prefixes.firstOrNull()}.class")
+        val sb = StringBuilder()
+        when (anchor.protocol) {
+            "file" -> {
+                val dir = java.io.File(anchor.toURI()).parentFile
+                dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+                    if (f.isFile && f.name.endsWith(".class") && prefixes.any { f.name.startsWith(it) }) {
+                        sb.append(f.readBytes().toString(Charsets.ISO_8859_1))
+                    }
+                }
+            }
+            "jar" -> {
+                val conn = anchor.openConnection() as java.net.JarURLConnection
+                val jar = conn.jarFile
+                for (entry in jar.entries()) {
+                    val name = entry.name.substringAfterLast('/')
+                    if (entry.name.startsWith(pkgPath) && name.endsWith(".class") && prefixes.any { name.startsWith(it) }) {
+                        jar.getInputStream(entry).use { sb.append(it.readBytes().toString(Charsets.ISO_8859_1)) }
+                    }
+                }
+            }
+            else -> throw AssertionError("지원하지 않는 클래스 위치: ${anchor.protocol}")
+        }
+        return sb.toString()
+    }
+
     @Test
     fun `P0-0 연결 지점이 컴파일된 클래스에 들어 있다`() {
-        // 홈 설정 시트: ApiSettingsSection(AndroidView)이 ApiSettings.createView를 부른다.
-        val sheet = classText("/com/kkabi/comicviewer/ui/home/HomeSettingsSheetKt.class")
-        assertTrue(sheet.contains("com/kkabi/comicviewer/localapi/ApiSettings"))
-        assertTrue(sheet.contains("createView"))
+        // 홈 설정 시트: ApiSettingsSection(Material 3 Compose UI)을 부른다. AndroidView/createView 래퍼는 더 이상 쓰지 않는다.
+        val sheet = compiledTexts("com/kkabi/comicviewer/ui/home", "HomeSettingsSheetKt")
+        assertTrue(sheet.contains("ApiSettingsSection"))
+        assertFalse(sheet.contains("createView"))
+        assertFalse(sheet.contains("AndroidView"))
+        val section = compiledTexts(
+            "com/kkabi/comicviewer/ui/home",
+            "ApiSettingsSectionKt",
+            "ComposableSingletons\$ApiSettingsSectionKt"
+        )
+        assertTrue(section.contains("com/kkabi/comicviewer/localapi/ApiSettings"))
+        assertTrue(section.contains("com/kkabi/comicviewer/ui/i18n/ApiSettingsStrings"))
+        assertFalse(section.contains("androidx/compose/ui/viewinterop/AndroidView"))
 
         // 앱 시작: onCreate에서 ApiSettings.init(this).
         val main = classText("/com/kkabi/comicviewer/MainActivity.class")

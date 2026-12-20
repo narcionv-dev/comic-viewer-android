@@ -4,6 +4,72 @@
 
 ---
 
+## Task (2026-12-21) — ApiSettings Compose UI 정리 + P1 이미지 디깅 파서 사양 정리 (`feat/api-settings-compose-ui`)
+
+- 기준: `main` `0ec8a8b` → 브랜치 `feat/api-settings-compose-ui` (**자동 병합 금지**)
+- 범위: **`HomeSettingsSheet`의 `ApiSettings` 영역을 Material 3 Compose UI로 재구성 + GitHub 문서 정리.** `app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`core/backup/`·`pr12.diff` 무수정.
+- 요청 근거: 사용자 "모든 자료는 깃헙에 정리해서 갱신해" + 첨부 원문 `attachments/2026-12-21/이미지 디깅 파서 프롬프트-c09e0931d2f74f52a0ece92a8dfd6362.md`를 저장소에 정리.
+
+## Goal
+
+- 기존 `HomeSettingsSheet.kt`의 `ApiSettingsSection()`이 `AndroidView`로 띄우던 `ApiSettings.createView(Context)`를 **Material 3 Compose UI**(`ui/home/ApiSettingsSection.kt`)로 깔끔하게 재구성하고 기존 기능을 100% 유지한다.
+- 첨부 문서를 `AI/specs/P1_IMAGE_DIGGING_PARSER.md`로 원문 그대로 보존하고, 현행 모듈과의 교차 검증·3단 추출 전략 분석을 덧붙인다.
+
+## Requirements
+
+- 기존 기능 100% 유지(4종):
+  1) 주소 4개(소설 사이트·소설 회차 API·쿡마나·K만화) 변경·저장·기본값 복원·이전 주소 불러오기 + HTTPS 루트 도메인 정규화·만화 주소 충돌 차단
+  2) 소설 회차 웹으로 열기 · 쿡마나 회차 웹으로 열기(기존 `NovelLink`/`CookLink` 검증과 `NovelWeb`/`CookWeb` 흐름 그대로)
+  3) 주소 설정 백업 보기(선택 복사·전체 복사)·백업에서 복원(`importAddresses`의 `클릭뷰어 주소 설정 v1` 형식 그대로)
+  4) Firecrawl로 열기 사용 스위치(ON/OFF) + API 키 설정·삭제(`FirecrawlUi`의 KeyStore AES-GCM 암호화 저장 그대로, 기존 키는 표시하지 않음)
+- `localapi/` 자바 파일의 기존 시그니처(`ApiSettings.init`·`row`·`createView`·`comicPageUrl`·`novel*`·`isNovelSiteHost` 등) 유지. Compose UI가 쓰는 최소 public static 헬퍼만 `ApiSettings.java`에 추가.
+- `UiStrings`에 새 항목 추가 금지(JVM 255 인자 한도) — 새 문구는 `ui/i18n/ApiSettingsStrings.kt`에 한국어로 분리.
+- RAM 누수 방지: Activity/Context 강한 참조 금지. `LocalContext.current`는 버튼·대화상자 안에서 짧게만 쓰고 `remember`/정적 필드에 저장하지 않는다. 웹 열기는 기존 약참조 `CookTap`·`NovelWeb`·`CookWeb` 흐름 유지.
+
+## 로드맵 (2026-12-21 기준)
+
+- **P0 (완료·기준선)**: 클릭뷰어 1.0.82 `localapi` 기준선 이식(`feat/p0-0-clickviewer-baseline`, PR #22) + 이번 PR의 ApiSettings Compose UI 정리 — 주소 4개·백업/복원·오류 안내·Firecrawl 고지.
+- **P1 (계획)**: 영속 다운로드 큐 + 이미지 디깅 파서 통합. 사양 원문·분석은 `AI/specs/P1_IMAGE_DIGGING_PARSER.md`. 기존 `ComicSiteSource`/`ComicSiteSourceRegistry`/`DownloadEngine`/`CookieBridge`/`ChapterDownloadStore`/`ApiSettings` 재사용, 3단 추출(API/JSON → 정적 HTML/지연속성 → WebView 스크롤 DOM, 추출 직후 `destroy()`), `StatFs` 저장 공간 확인, 장 수 대조·누락 장 보고, `SiteParser` 작품·회차 목록 확장.
+- **P2 (계획)**: 리더/검색/빌드품질 정리.
+
+## Files
+
+- 신규: `app/src/main/java/com/kkabi/comicviewer/ui/home/ApiSettingsSection.kt`, `ui/i18n/ApiSettingsStrings.kt`, `AI/specs/P1_IMAGE_DIGGING_PARSER.md`, 테스트 `app/src/test/java/com/kkabi/comicviewer/localapi/ApiSettingsComposeTest.kt`
+- 수정: `ui/home/HomeSettingsSheet.kt`(AndroidView 래퍼 제거), `localapi/ApiSettings.java`(Compose용 public static 헬퍼만 추가), `localapi/FirecrawlUi.java`(`setEnabled`·`hasKey`·`deleteKey` 패키지 헬퍼 추가), `localapi/NovelWeb.java`(2인자 `open` private→package-private, 시그니처 동일), 테스트 `localapi/LocalApiCoreTest.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`
+- 무변경 확인: `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `ui/i18n/Strings.kt`(`UiStrings`), `core/backup/`, `pr12.diff`
+
+## Do Not
+
+- `applicationId`·고정 서명 키·버전 규칙·`build.gradle.kts`·`.github/workflows/`·`AndroidManifest.xml`·`res/values/strings.xml` 수정 금지
+- `UiStrings` 항목 추가 금지, `core/backup/`(상대 측 병렬 작업 영역)·`pr12.diff` 수정 금지
+- 자동 병합 금지
+
+## Acceptance Criteria
+
+- [x] `gradle --offline testDebugUnitTest --max-workers=1` **600건 통과(실패 0)** — 기존 590 + 신규 10
+- [x] `gradle --offline assembleDebug` 통과(12.1MB APK)
+- [x] 기존 native 화면 문구 전부 `ApiSettingsStrings`에 존재·기존 시그니처 보존·`ApiSettingsSection` Compose 연결·`AndroidView`/`createView` 제거 정적 테스트로 고정
+- [x] `AI/specs/P1_IMAGE_DIGGING_PARSER.md` 원문 보존 + 교차 검증/3단 추출 분석/P1 보완 과제/한계 기록
+- [ ] 실기기: 홈 설정 시트의 API·링크 수정 구역 표시·주소 변경·백업/복원·소설/쿡마나 웹 열기·Firecrawl 키 저장 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` → **600 tests, 0 failed** (67 테스트 파일). 저장소에 `gradlew` 래퍼가 없어 로컬 툴체인(`gradle 8.9` + 오프라인 캐시)으로 실행했다.
+- 로컬: `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` → 성공, `app/build/outputs/apk/debug/app-debug.apk` 12,664,294 bytes
+- 신규 `ApiSettingsComposeTest`(10건): 대상 4개 메타데이터·안내 문구, HTTPS 정규화·만화 주소 충돌 규칙, 소설/쿡마나 링크 검증, 백업 문자열 형식, Firecrawl 키 형식, `ApiSettingsStrings` 문구 완전성, 기존 시그니처 보존, Compose 연결·`AndroidView` 제거 정적 확인
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `ApiSettingsSection`은 `LocalContext.current`를 버튼 클릭·대화상자 안에서만 쓰고 `remember`·정적 필드에 저장하지 않는다. `remember` 상태는 `List<String>`·`Int?`·`Boolean`뿐이다 |
+| WebView 정리 | 웹 보기는 기존 `NovelWeb.open`/`CookWeb.open`→`CookViewer` 흐름 그대로(약참조 `CookTap.owner`, 다이얼로그 dismiss에서 WebView 제거·`destroy()`). Compose는 열기만 요청하고 WebView를 소유하지 않는다 |
+| 대화상자 수명 | 모든 Compose `AlertDialog`는 `ApiSettingsSection` 컴포지션 안에서만 존재하고 시트가 닫히면 상태와 함께 사라진다. 닫은 뒤 남는 참조 없음 |
+| 스레드·폴링 | 새 스레드·코루틴·폴링 없음. Firecrawl 실행은 기존 `FirecrawlUi` 그대로(기존 스레드 정리 위험 기록 유지) |
+| 정적 상태 | `ApiSettings.Target.origin` 문자열 4개만 유지. 새 헬퍼는 Context를 필드에 남기지 않는다 |
+
+---
+
 ## Task (2026-12-21) — P0-0 클릭뷰어 1.0.82 기준선 이식 (`feat/p0-0-clickviewer-baseline`)
 
 - 기준: `main` `80d7da5` → 브랜치 `feat/p0-0-clickviewer-baseline`

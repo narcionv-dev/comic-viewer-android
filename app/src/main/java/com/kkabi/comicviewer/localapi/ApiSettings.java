@@ -114,6 +114,53 @@ public final class ApiSettings {
     public static void row(Composer c){AndroidView_androidKt.AndroidView(FACTORY,null,null,c,0,6);}
     /** Kotlin Compose 래퍼(AndroidView)가 같은 설정 뷰를 만들 때 쓴다. */
     public static LinearLayout createView(Context c){return FACTORY.invoke(c);}
+
+    // ---- Material 3 Compose UI(ApiSettingsSection)가 읽고 쓰는 최소 공개 헬퍼. 기존 시그니처·동작은 바꾸지 않는다. ----
+    public static int targetCount(){return Target.values().length;}
+    public static String targetKey(int i){return Target.values()[i].key;}
+    public static String targetLabel(int i){return Target.values()[i].label;}
+    public static String targetBase(int i){return Target.values()[i].base;}
+    public static String targetOrigin(int i){return Target.values()[i].origin;}
+    public static String[] targetOrigins(){
+        Target[] all=Target.values(); String[] out=new String[all.length];
+        for(int i=0;i<all.length;i++)out[i]=all[i].origin;
+        return out;
+    }
+    public static boolean isComicTarget(int i){
+        Target t=Target.values()[i]; return t==Target.COOK||t==Target.K;
+    }
+    public static String targetGuide(int i){
+        Target t=Target.values()[i];
+        boolean comic=t==Target.COOK||t==Target.K;
+        return t==Target.SITE?"작품 정보·회차 목록과 링크에 적용됩니다. 본문을 받는 회차 API는 별도입니다. 같은 API 구조를 쓰는 신뢰할 수 있는 주소만 입력하세요."
+            :comic?"이 만화 사이트의 회차·작품 링크에만 적용됩니다. 같은 링크 구조를 쓰는 신뢰할 수 있는 주소만 입력하세요."
+            :"회차 본문을 가져오는 서버 주소입니다. 소설 사이트 주소와 다릅니다. 새 서버에 회차 ID가 전달되므로 신뢰하는 주소만 입력하세요.";
+    }
+    public static String previousOrigin(Context c,int i){return previous(c,Target.values()[i]);}
+    /** 주소를 검증·정규화한다. 잘못된 값이면 IllegalArgumentException. */
+    public static String normalizeTargetOrigin(int i,String raw){return Origin.normalize(raw);}
+    /** 정규화된 주소가 다른 만화 사이트와 회차 링크 형식이 겹치는지 확인한다. */
+    public static boolean isComicConflict(int i,String normalized){
+        Target t=Target.values()[i];
+        return (t==Target.COOK&&normalized.equals(ComicRoute.K))||(t==Target.K&&normalized.equals(ComicRoute.COOK));
+    }
+    public static boolean saveTargetOrigin(Context c,int i,String next){return store(c,Target.values()[i],next);}
+    public static String backupText(){return exportAddresses();}
+    public static boolean restoreBackup(Context c,String raw){return importAddresses(c,raw);}
+    public static String novelEntry(String raw){return NovelLink.episode(raw);}
+    public static String cookEntry(String raw){return CookLink.episode(raw,cookOrigin());}
+    public static String cookEntryHint(){return cookOrigin()+"/detail/회차번호";}
+    public static void openNovelEntry(Context c,String entry){
+        try{NovelWeb.open(c,entry);}
+        catch(RuntimeException ex){Toast.makeText(c,"이 기기에서 웹 화면을 열지 못했습니다.",Toast.LENGTH_LONG).show();}
+    }
+    public static void openCookEntry(Context c,String entry){CookWeb.open(c,entry);}
+    public static boolean firecrawlEnabled(Context c){return FirecrawlUi.enabled(c);}
+    public static void setFirecrawlEnabled(Context c,boolean on){FirecrawlUi.setEnabled(c,on);}
+    public static boolean firecrawlHasKey(Context c){return FirecrawlUi.hasKey(c);}
+    public static boolean validFirecrawlKey(String key){return FirecrawlCore.validKey(key);}
+    public static boolean saveFirecrawlKey(Context c,String key){return FirecrawlUi.saveKey(c,key);}
+    public static boolean deleteFirecrawlKey(Context c){return FirecrawlUi.deleteKey(c);}
     private static int dp(Context c,int value){return (int)(value*c.getResources().getDisplayMetrics().density+0.5f);}
     private static void edit(Context c,Target target){
         boolean comic=target==Target.COOK||target==Target.K;
