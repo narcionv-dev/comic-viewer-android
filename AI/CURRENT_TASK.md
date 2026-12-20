@@ -74,10 +74,12 @@
 
 ## Final Result
 
-- **PR**: [#32](https://github.com/narcionv-dev/comic-viewer-android/pull/32) — `feat/p2-library-core` → `main`
-- **브랜치**: `feat/p2-library-core` (기준 `main` `c05ecb4`) · **커밋**: 구현 `809e00c` + 이 문서 커밋
+- **PR**: [#32](https://github.com/narcionv-dev/comic-viewer-android/pull/32) — `feat/p2-library-core` → `main` · **병합 커밋** `781e5cee4dc89e1b8851499654f0aceff3457ad0`
+- **브랜치**: `feat/p2-library-core` (기준 `main` `c05ecb4`) · **커밋**: 구현 `809e00c` + 문서 `496fc22` + 이 Final Result 문서 커밋
+- **PR CI**: `Build APK` run `50697206500` 성공(`Unit test core`·`Build debug APK`·`Verify APK signing certificate`·`Upload APK`)
+- **main CI**: `Build APK` run `50697561186` 성공 — `main` `781e5ce`, `✅ 고정 키 지문 일치: 203f025e988d96701d379bafb4e70d65a903b6e12006d8ce5407fe4015c02fc9`
 - **로컬 검증**: `testDebugUnitTest` **922/922 통과(실패 0, 오류 0, 87 스위트, 신규 54건)** · `assembleDebug` 성공(13,208,785 bytes debug APK)
-- **남은 것**: PR CI 통과 → `main` 병합 → `main` `Build APK` 고정 서명 지문 `203f025e…02fc9` 확인 · 까바 `P2-2 ui/` 연결 · 실기기 확인(에뮬레이터 없음)
+- **남은 것**: 까바 `P2-2 ui/` 연결(공개 API는 `AI/MAP.md`의 「P2-2 `core/library/` 공개 API」) · 실기기 확인(에뮬레이터 없음)
 
 ---
 
