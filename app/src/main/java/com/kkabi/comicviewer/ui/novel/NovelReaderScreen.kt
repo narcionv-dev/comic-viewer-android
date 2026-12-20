@@ -60,6 +60,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,7 +70,10 @@ import androidx.compose.ui.unit.sp
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.RoundIconButton
+import com.kkabi.comicviewer.ui.components.ViewerErrorCard
 import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
+import com.kkabi.comicviewer.ui.error.ErrorUi
+import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.HudOutline
@@ -101,6 +106,7 @@ fun NovelReaderScreen(
     notify: (String) -> Unit
 ) {
     val strings = LocalStrings.current
+    val clipboard = LocalClipboardManager.current
     val chapter = vm.state.chapter
     if (chapter == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -433,18 +439,46 @@ fun NovelReaderScreen(
         }
 
         // 화를 열지 못했을 때: 막다른 길이 되지 않게 브라우저로 넘어가는 길을 보여 준다.
+        // P0-2 분류(errorInfo)가 있으면 원인별 안내·재시도·브라우저 열기·진단 요약 카드를 그린다.
         val failedUrl = vm.state.failedUrl
         val failure = vm.state.error
         if (failedUrl != null && failure != null) {
-            NovelFailureCard(
-                message = failure.displayText(strings),
-                hint = if (vm.state.failedNeedsBrowser) strings.novelBrowserNeeded else null,
-                detail = if (vm.state.failedNeedsBrowser) strings.novelBrowserNeededHint else null,
-                openLabel = strings.novelOpenInBrowser,
-                closeLabel = strings.close,
-                onOpen = { onOpenInBrowser(failedUrl) },
-                onClose = { vm.dismissFailure() }
-            )
+            val message = failure.displayText(strings)
+            val info = vm.state.errorInfo
+            if (info != null) {
+                val model = ErrorUi.model(
+                    error = info,
+                    browserUrl = failedUrl,
+                    allowBrowserFallback = true
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ViewerErrorCard(
+                        model = model,
+                        detail = message,
+                        dark = true,
+                        onRetry = { vm.retryFailed() },
+                        onOpenBrowser = { url -> onOpenInBrowser(url) },
+                        onCopyDiagnostics = { text ->
+                            clipboard.setText(AnnotatedString(text))
+                            notify(ErrorUiStrings.copied)
+                        },
+                        onClose = { vm.dismissFailure() }
+                    )
+                }
+            } else {
+                NovelFailureCard(
+                    message = message,
+                    hint = if (vm.state.failedNeedsBrowser) strings.novelBrowserNeeded else null,
+                    detail = if (vm.state.failedNeedsBrowser) strings.novelBrowserNeededHint else null,
+                    openLabel = strings.novelOpenInBrowser,
+                    closeLabel = strings.close,
+                    onOpen = { onOpenInBrowser(ErrorUi.safeBrowserUrl(failedUrl) ?: failedUrl) },
+                    onClose = { vm.dismissFailure() }
+                )
+            }
         }
 
         // 아래 HUD

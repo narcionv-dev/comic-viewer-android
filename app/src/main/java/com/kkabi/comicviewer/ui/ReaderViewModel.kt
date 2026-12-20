@@ -22,6 +22,7 @@ import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.download.DownloadConfig
 import com.kkabi.comicviewer.core.export.ShareExportResult
 import com.kkabi.comicviewer.download.DownloadCenter
+import com.kkabi.comicviewer.ui.error.ErrorUi
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
@@ -205,14 +206,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         // 다른 화로 넘어가면 이전 화를 벗어난 것으로 본다(다 본 저장 회차는 여기서 정리된다).
         val leavingUrl = state.chapter?.url?.takeIf { it.trim() != target }
         viewModelScope.launch {
-            state = state.copy(urlInput = target, loading = true, error = null)
+            state = state.copy(urlInput = target, loading = true, error = null, errorInfo = null)
             if (leavingUrl != null) {
                 withContext(Dispatchers.IO) { runCatching { purge.onLeaveChapter(leavingUrl) } }
             }
             repository.loadChapter(target, forceNetwork = forceNetwork)
                 .onSuccess { chapter ->
                     imageSizes.clear()
-                    state = state.copy(loading = false, chapter = chapter, error = null)
+                    state = state.copy(loading = false, chapter = chapter, error = null, errorInfo = null)
                     onLoaded(chapter)
                     // 다음 화는 뒤에서 미리 받아 둔다(실패해도 화면에는 영향 없음).
                     preloader.prefetch(chapter.nextUrl)
@@ -229,7 +230,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             ReaderError.Detail(detail)
                         } else {
                             ReaderError.ChapterOpenFailed
-                        }
+                        },
+                        // P0-2 분류: 예외가 들고 있으면 그대로, 아니면 예외 종류·메시지로 분류한다.
+                        errorInfo = ErrorUi.viewerErrorOf(e, target)
                     )
                 }
         }
@@ -249,7 +252,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearError() {
-        if (state.error != null) state = state.copy(error = null)
+        if (state.error != null || state.errorInfo != null) state = state.copy(error = null, errorInfo = null)
     }
 
     // ------------------------------------------------------------ 이어보기 · 최근 기록
@@ -281,7 +284,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** 화면 테스트나 ui 작업용으로 현재 화를 직접 넣을 때. */
     fun showChapter(chapter: ComicChapter) {
         imageSizes.clear()
-        state = state.copy(loading = false, error = null, chapter = chapter)
+        state = state.copy(loading = false, error = null, errorInfo = null, chapter = chapter)
     }
 
     // ------------------------------------------------------------ 즐겨찾기 · 보관함

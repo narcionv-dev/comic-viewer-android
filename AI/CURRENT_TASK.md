@@ -4,6 +4,77 @@
 
 ---
 
+## Task (2026-12-21) — P0-2 오류 안내·재시도 UI (`feat/p0-2-error-ui`)
+
+- 기준: `main` `d57a693`(PR #27 `P0-2 core/` 병합본) → 브랜치 `feat/p0-2-error-ui` (**자동 병합 금지**)
+- 범위: **`ui/` 오류 원인별 안내 · 재시도 · 브라우저로 열기 · 진단 요약 복사 + 단위 테스트 + AI 문서.**
+  `core/`(`core/error/`·`core/backup/`)·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정.
+- 협업: 까비가 만든 P0-2 `core/error/` 공개 API(`ViewerError`·`ViewerErrorCategory`·`ViewerErrorScope`·`ErrorClassifier`·`ErrorSanitizer`, `ComicExtractException.viewerError`·`NovelExtractException.viewerError`·`DownloadIssue.viewerError`)를 그대로 위에 붙인다.
+
+## Goal
+
+- 실패를 문자열 하나로 보여 주지 않고 **원인 분류(9종) × 진단 범위(2종)** 에 맞는 한국어 제목·원인 설명·추천 행동을 보여 준다.
+- `retryable == true`일 때 「다시 시도」 버튼, `suggestedWaitMs > 0`일 때 "약 N초 후 재시도 권장" 안내를 함께 보여 준다.
+- `suggestsBrowser == true || isBlocked == true`(Cloudflare·캡차·로그인·429 등)일 때 「브라우저로 열기」 버튼을 띄워 기존 브라우저 창 흐름으로 안전한 http(s) 주소만 연다.
+- 「진단 요약 복사」로 `safeSummary` + `category`/`causeCode`/`httpStatus`/`host`/`scope`를 클립보드에 복사한다.
+
+## Requirements
+
+- `ui/error/ErrorUiModel.kt`(신규) — 순수 Kotlin `ErrorUiModel`·`ErrorUi`(문구 선택, `showRetry`/`showBrowser`/`showCopy`, `retryWaitText`, `safeBrowserUrl`(기존 `BrowserUrl` 검증 재사용), `diagnostics`, `withWaitHint`, `viewerErrorOf`/`viewerErrorOfMessage`, `downloadFailureMessage`).
+- `ui/i18n/ErrorUiStrings.kt`(신규) — 한국어 오류 안내 문구·9종×2종 문구 표·진단 요약 형식. `UiStrings` 무수정(255 인자 한도 유지).
+- `ui/components/ViewerErrorCard.kt`(신규) — 원인별 제목·설명·추천 행동·대기 안내·행동 버튼(재시도/브라우저로 열기/진단 요약 복사/닫기), 홈용·뷰어 HUD용(`dark`) 스타일.
+- 연결: `ReaderUiState`·`ReaderViewModel`·`NovelUiState`·`NovelViewModel`(errorInfo, `retryFailed`), `HomeScreen`, `NovelHome`, `ReaderScreen`, `NovelReaderScreen`, `NeedsBrowserHint`·`NeedsBrowserCard`(진단 요약 복사), 이미지 저장 실패 알림의 권장 대기 안내.
+- 테스트: `ui/error/ErrorUiModelTest.kt`(신규 28건) — 9종×2종 문구, 재시도·브라우저·대기 포맷, `safeSummary` 진단 복사·토큰 마스킹, `http(s)` 검증, 예외·다운로드 결과 연결, Compose/ViewModel 컴파일 계약.
+
+## Files
+
+- 신규: `ui/error/ErrorUiModel.kt`, `ui/i18n/ErrorUiStrings.kt`, `ui/components/ViewerErrorCard.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/ui/error/ErrorUiModelTest.kt`
+- 수정: `ui/ReaderUiState.kt`, `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `ui/novel/NovelViewModel.kt`, `ui/novel/NovelHome.kt`, `ui/novel/NovelReaderScreen.kt`, `ui/viewer/ReaderScreen.kt`, `ui/viewer/NeedsBrowserHint.kt`, `ui/components/NeedsBrowserCard.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `core/`, `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/build-apk.yml`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `core/`(`core/error/`·`core/backup/`)·`UiStrings` 무수정, 새 권한·라이브러리 도입 금지
+- 기존 예외 메시지 문장·`DownloadState`·`DownloadResult` 공개 시그니처 변경 금지
+- 자동 병합 금지
+
+## Acceptance Criteria
+
+- [x] 원인 9종 × 범위 2종 한국어 제목·원인 설명·추천 행동 + 단위 테스트로 고정
+- [x] `retryable == true` 재시도 버튼, `suggestedWaitMs > 0` 대기 안내("약 N초 후 재시도 권장")
+- [x] `suggestsBrowser || isBlocked` 「브라우저로 열기」 버튼, `http(s)` 안전 검증(기존 `BrowserUrl` 재사용)
+- [x] 「진단 요약 복사」 — `safeSummary`·`category`·`causeCode`·`httpStatus`·`host`·`scope`, 토큰 추가 마스킹
+- [x] `UiStrings`·`core/`·빌드·워크플로·매니페스트·strings.xml·pr12.diff 무수정, 새 권한·라이브러리 없음
+- [x] `testDebugUnitTest` **753건 통과(실패 0, 78 스위트)** — 기존 725 + 신규 28 · `assembleDebug` 성공
+- [ ] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest --max-workers=1` → **753 tests, 0 failed, 0 errors (78 suites)**
+- 신규 `ui/error/ErrorUiModelTest.kt` 28건
+- `/workspace/toolchain/g.sh --offline assembleDebug --max-workers=1` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 12,925,592 bytes
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `ErrorUiModel`·`ErrorUi`·`ErrorUiStrings`는 순수 Kotlin(불변 데이터·문자열·enum)이며 Activity·View·Context를 참조하지 않는다(컴파일 계약 테스트로 `Landroid/app/Activity;` 0건 확인). 화면의 클립보드 접근은 `LocalClipboardManager`를 컴포지션에서 그때그때 읽고 필드에 저장하지 않는다 |
+| 코루틴·스코프 | 새 `CoroutineScope`·스레드·타이머 없음. `GlobalScope` 0건(컴파일 계약 테스트). 재시도는 기존 버튼 콜백이 기존 ViewModel 동작을 부를 뿐 새 코루틴을 만들지 않는다 |
+| 스트림·파일 | 오류 UI 경로에서 파일·네트워크 스트림을 열지 않는다. 클립보드에는 가려진 짧은 문자열만 쓴다 |
+| WebView/Bitmap | 오류 카드에 WebView·Bitmap 없음. 「브라우저로 열기」는 앱이 이미 소유한 `BrowserState`·`BrowserWindow`를 재사용하고 새 WebView를 만들지 않는다 |
+| 정적 상태 | `ErrorUi`는 상태 없는 객체, `ErrorUiStrings`는 `const`/읽기 전용 `mapOf`뿐. 가변 정적 상태·리스너·콜백 보관 없음 |
+| 화면 상태 정리 | `ReaderScreen`의 `readerError`·`readerErrorDetail`은 새 화 로드·닫기·성공 시 지워지고, `ReaderViewModel`·`NovelViewModel`의 `errorInfo`는 로드 시작·성공·`clearError`·`dismissFailure`에서 지워진다. `NovelViewModel`은 기존 `viewModelScope`만 쓴다 |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- **PR**: [#28](https://github.com/narcionv-dev/comic-viewer-android/pull/28) — `feat/p0-2-error-ui` → `main` (**자동 병합 금지**)
+- **브랜치**: `feat/p0-2-error-ui` (기준 `main` `d57a693`) · **커밋**: `1fee364`(구현·테스트·문서) + 이 Final Result 문서 커밋
+- **로컬 검증**: `testDebugUnitTest` **753/753 통과(실패 0, 78 스위트, 신규 28건)** · `assembleDebug` 성공(12,925,592 bytes debug APK)
+- **남은 것**: PR CI(`Unit test core` + `assembleDebug` + 고정 서명 지문) 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+
+---
+
 ## Task (2026-12-21) — P0-2 오류 분류·재시도 코어 (`feat/p0-2-core-errors`)
 
 - 기준: `main` `aec1742`(PR #25 병합 뒤) → 브랜치 `feat/p0-2-core-errors`

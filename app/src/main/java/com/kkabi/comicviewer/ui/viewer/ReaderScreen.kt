@@ -43,7 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -83,10 +82,12 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,9 +108,13 @@ import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
 import com.kkabi.comicviewer.ui.components.NeedsBrowserCard
 import com.kkabi.comicviewer.ui.components.RoundIconButton
+import com.kkabi.comicviewer.ui.components.ViewerErrorCard
 import com.kkabi.comicviewer.ui.components.rememberDownloadNotificationPermission
 import com.kkabi.comicviewer.ui.displayText
+import com.kkabi.comicviewer.ui.error.ErrorUi
+import com.kkabi.comicviewer.ui.error.ErrorUiModel
 import com.kkabi.comicviewer.ui.home.modeShortLabel
+import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.pageCounter
@@ -145,6 +150,7 @@ fun ReaderScreen(
     notify: (String) -> Unit
 ) {
     val strings = LocalStrings.current
+    val clipboard = LocalClipboardManager.current
     val chapter = vm.state.chapter
 
     if (chapter == null) {
@@ -178,7 +184,8 @@ fun ReaderScreen(
     var userInteracted by remember(chapter.url) { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
     var guideVisible by rememberSaveable(chapter.url) { mutableStateOf(vm.settings.tapZoneGuide) }
-    var readerError by remember { mutableStateOf<String?>(null) }
+    var readerError by remember { mutableStateOf<ErrorUiModel?>(null) }
+    var readerErrorDetail by remember { mutableStateOf<String?>(null) }
     var retryAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     // 다음 화를 여는 중인지(자동 넘김·탭이 겹쳐 부르지 않도록 화당 한 번만 연다).
@@ -213,6 +220,7 @@ fun ReaderScreen(
         restoredIndex = imageIndex
         restored = true
         readerError = null
+        readerErrorDetail = null
     }
 
     // 좌·중앙·우 안내는 잠깐만 띄우고 스스로 사라진다(첫 탭으로도 닫힌다).
@@ -290,10 +298,18 @@ fun ReaderScreen(
 
     // 이전화/다음화를 여는 데 실패하면 화면 위 배너 하나로 알린다(같은 문장을 스낵바로 또 띄우지 않는다).
     // 실패했을 때는 다음 화 요청 표시를 풀어, 푸터·탭으로 다시 시도할 수 있게 한다.
+    // P0-2: 오류 분류(errorInfo)로 원인별 안내·재시도·브라우저 열기·진단 요약을 고른다.
     LaunchedEffect(vm.state.error, chapter.url) {
         val error = vm.state.error ?: return@LaunchedEffect
         nextRequested = false
-        readerError = error.displayText(strings)
+        val message = error.displayText(strings)
+        val info = vm.state.errorInfo ?: ErrorUi.viewerErrorOfMessage(message, vm.state.urlInput)
+        readerErrorDetail = message
+        readerError = ErrorUi.model(
+            error = info,
+            browserUrl = vm.state.urlInput,
+            allowBrowserFallback = true
+        )
         vm.clearError()
     }
 
@@ -358,7 +374,9 @@ fun ReaderScreen(
 
             is DownloadState.Failed -> if (saving) {
                 saving = false
-                notify(current.message)
+                // P0-2: 이미지 저장 실패에도 권장 대기 시간 같은 원인 안내를 덧붙인다.
+                val issue = vm.downloadIssues.value[chapter.url]
+                notify(ErrorUi.downloadFailureMessage(issue, current.message))
             }
 
             DownloadState.Idle, null -> saving = false
@@ -647,7 +665,7 @@ fun ReaderScreen(
             }
         }
 
-        // 열기에 실패했을 때: 메시지 + 다시 시도
+        // 열기에 실패했을 때: 원인별 안내 + 재시도·브라우저 열기·진단 요약 복사
         AnimatedVisibility(
             visible = readerError != null,
             modifier = Modifier
@@ -658,17 +676,35 @@ fun ReaderScreen(
             enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 }
         ) {
-            ErrorBanner(
-                message = readerError.orEmpty(),
-                retryLabel = strings.retry,
-                closeLabel = strings.close,
-                onRetry = {
-                    val action = retryAction
-                    readerError = null
-                    if (action != null) action() else vm.reload()
-                },
-                onClose = { readerError = null }
-            )
+            val model = readerError
+            if (model != null) {
+                ViewerErrorCard(
+                    model = model,
+                    detail = readerErrorDetail,
+                    dark = true,
+                    onRetry = {
+                        val action = retryAction
+                        readerError = null
+                        readerErrorDetail = null
+                        if (action != null) action() else vm.reload()
+                    },
+                    onOpenBrowser = { url ->
+                        readerError = null
+                        readerErrorDetail = null
+                        // 이 화를 다시 저장할 대상으로 기억하지 않고(로딩 실패), 홈의 브라우저 창으로만 연다.
+                        vm.requestBrowserForDownload(chapter = null, url = url)
+                        onOpenInBrowser(url)
+                    },
+                    onCopyDiagnostics = { text ->
+                        clipboard.setText(AnnotatedString(text))
+                        notify(ErrorUiStrings.copied)
+                    },
+                    onClose = {
+                        readerError = null
+                        readerErrorDetail = null
+                    }
+                )
+            }
         }
 
         // 저장이 차단 페이지에 막혔을 때: 브라우저로 열어 직접 통과하고, 돌아와 이어서 저장한다.
@@ -703,6 +739,11 @@ fun ReaderScreen(
                         requestNotificationPermission()
                         vm.retryDownload(chapter)
                         notify(strings.downloadStarted)
+                    },
+                    diagnostics = hint.viewerError?.let { ErrorUi.diagnostics(it) },
+                    onCopyDiagnostics = { text ->
+                        clipboard.setText(AnnotatedString(text))
+                        notify(ErrorUiStrings.copied)
                     },
                     onDismiss = { dismissedHint = hint.token }
                 )
@@ -1503,67 +1544,6 @@ private fun ZonePanel(
                 tint = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.size(20.dp)
             )
-        }
-    }
-}
-
-// ---------------------------------------------------------------- 실패 알림
-
-@Composable
-private fun ErrorBanner(
-    message: String,
-    retryLabel: String,
-    closeLabel: String,
-    onRetry: () -> Unit,
-    onClose: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xF21A1012),
-        border = BorderStroke(1.dp, Color(0x33FFB4AB))
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = message,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFFFB4AB),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = retryLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClose),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = closeLabel,
-                    tint = Color.White.copy(alpha = 0.6f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
         }
     }
 }

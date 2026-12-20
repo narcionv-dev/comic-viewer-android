@@ -1,6 +1,7 @@
 package com.kkabi.comicviewer.ui.viewer
 
 import com.kkabi.comicviewer.core.DownloadIssue
+import com.kkabi.comicviewer.core.error.ViewerError
 
 /**
  * 화면에 띄울 「브라우저로 열기」 안내 한 건.
@@ -27,7 +28,9 @@ data class NeedsBrowserHint(
     /** 지금 보고 있는 화를 바로 다시 저장할 수 있는지. */
     val canRetryHere: Boolean,
     /** 안내를 닫아도 다시 보여 줄지 판단하는 키(같은 문제면 같은 값). */
-    val token: String
+    val token: String,
+    /** 코어가 분류한 P0-2 오류(진단 요약 복사·원인 안내용, 없으면 null). */
+    val viewerError: ViewerError? = null
 ) {
     /** 이 안내가 지금 화의 것인지. */
     fun isFor(chapterUrl: String?): Boolean =
@@ -68,7 +71,8 @@ fun needsBrowserHint(
         reason = browser.reason,
         openUrl = openUrl,
         canRetryHere = current != null && picked.url.trim() == current,
-        token = listOf(picked.url, openUrl, browser.retryToken).joinToString("|")
+        token = listOf(picked.url, openUrl, browser.retryToken).joinToString("|"),
+        viewerError = picked.viewerError
     )
 }
 
