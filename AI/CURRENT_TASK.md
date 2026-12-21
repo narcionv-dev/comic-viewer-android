@@ -4,6 +4,74 @@
 
 ---
 
+## Task (2026-12-21) — P2-3 빌드·품질: R8·리소스 축소·16KB 페이지 정렬·최종 APK (`feat/p2-3-r8-16kb`)
+
+- 기준: `main` `b15fc46`(PR #35 P2-4 병합본) → 브랜치 `feat/p2-3-r8-16kb`
+- 범위: **release 빌드 품질 설정(`app/build.gradle.kts`) · `app/proguard-rules.pro` · `.github/workflows/build-apk.yml`(GitHub App에 `workflows` 권한이 없어 웹 편집기로 별도 커밋) · `ui/viewer/ZoomBox.kt` lint 수정 · 단위 테스트(기존 1008) · AI 문서.**
+  `core/`·`applicationId`·고정 서명 지문(`EXPECTED_SIGNING_SHA256`)·`AndroidManifest.xml`·권한·의존성·`ui/i18n/Strings.kt`·`res/values/strings.xml`·`pr12.diff` 무수정.
+
+## Goal
+
+- release 빌드에 R8 난독화·축소(`isMinifyEnabled = true`)와 리소스 축소(`isShrinkResources = true`)를 켜고, 코드 감사에 맞는 `proguard-rules.pro` keep 규칙을 둔다.
+- `arm64-v8a`를 포함한 기존 ABI를 유지하고 `.so`를 무압축(STORED)·16KB 페이지 정렬(`useLegacyPackaging = false` → `zipalign -c -P 16` 통과, ELF PT_LOAD 0x4000)로 패키징한다.
+- `Build APK` CI가 release R8 APK를 빌드·고정 서명·지문 검증·16KB 정렬 검증까지 수행하고 APK와 R8 mapping을 아티팩트로 남기게 한다.
+- P2 전체 완료 후 최종 고정 서명 APK를 1회 확보해 전달한다.
+
+## Requirements (구현 결과)
+
+- `app/build.gradle.kts`: release `isMinifyEnabled = true`·`isShrinkResources = true`·`proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`, `packaging.jniLibs.useLegacyPackaging = false`. 기존 ABI(`arm64-v8a`·`armeabi-v7a`·`x86`·`x86_64`) 유지(`abiFilters` 변경 없음).
+- `app/proguard-rules.pro`(감사 요약 포함):
+  - `@JavascriptInterface` 메서드 유지(`-keepattributes JavascriptInterface` + `-keepclassmembers`). 현재 유일한 브리지는 `core/parser/EphemeralWebViewDomCollector.onResult`(main 미연결 참고 구현 — R8이 미사용으로 제거하지만 연결 시 규칙 적용).
+  - 앱 enum 이름 유지: `-keepclassmembers enum com.kkabi.comicviewer.** { <fields>; values(); valueOf(String); }` + `-keepnames enum com.kkabi.comicviewer.**` — `ThemeMode`·`AppLanguage`·`ReaderMode`·`HalfOrder`·`ViewerErrorCategory`·`ViewerErrorScope`·`DigItemState`·`CountSource`·`LibraryReadFilter`·`LibrarySort`·`ScreenOrientationSetting` 등 저장 문자열에서 `valueOf(name)`·`name` 복원.
+  - JNI native 유지: `androidx.graphics.path.**`, `androidx.datastore.core.**`, `com.kkabi.comicviewer.**`의 `native <methods>`.
+  - 진입점 고정: `MainActivity`, `DownloadService`(매니페스트 컴포넌트). `-keepattributes SourceFile,LineNumberTable` + `-renamesourcefileattribute SourceFile`로 mapping 추적성 확보.
+  - **직렬화 모델 keep 불필요 확인**: Gson·Jackson·kotlinx.serialization 없음 — `NovelJson`·`BackupJson`·`DigQueueJson`·`LibraryFilterState`·`org.json` 수동 파서뿐이라 필드 이름 리플렉션 모델 없음. `main`에 `Class.forName`·`getDeclared*`·`setAccessible` 없음(`ApiSettingsBindingTest`만 테스트). Jsoup 1.17.2·Coil 2.7.0은 리플렉션/ServiceLoader 없음, OkHttp 4.12.0·kotlinx-coroutines 1.8.1은 JAR `META-INF/proguard/*.pro` consumer 규칙 자동 적용.
+- `ui/viewer/ZoomBox.kt`: 미사용 `BoxWithConstraints` scope lint 오류(`UnusedBoxWithConstraintsScope`)를 `Box`로 교체(동작 동일, 불필요한 subcomposition 제거).
+- `.github/workflows/build-apk.yml`: `Unit test core`(`testDebugUnitTest`) → `Build release APK (R8 + shrinkResources)`(`assembleRelease`) → `Verify APK exists` → `Verify APK signing certificate`(고정 키 지문 `203f025e…02fc9`, 불일치 시 exit 1) → `Verify 16KB page alignment`(`zipalign -c -P 16 -v 4` + Python으로 arm64-v8a `.so` 무압축·데이터 오프셋 16KB 배수·ELF PT_LOAD ≥ `0x4000` 검증) → `Upload APK`(`comic-viewer-release-apk`) → `Upload R8 mapping`(`comic-viewer-release-mapping`: mapping/seeds/usage). 서명 시크릿이 없으면 unsigned release로 빌드하고 서명 검증을 경고로 건너뛴다.
+- 문서: `AI/CURRENT_TASK.md`·`AI/CHANGELOG.md`·`AI/MAP.md`.
+
+## Files
+
+- 수정: `app/build.gradle.kts`, `app/proguard-rules.pro`, `.github/workflows/build-apk.yml`, `app/src/main/java/com/kkabi/comicviewer/ui/viewer/ZoomBox.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경: `core/`, `ui/i18n/Strings.kt`(`UiStrings`), `AndroidManifest.xml`, `res/values/strings.xml`, `applicationId`, 고정 서명/`EXPECTED_SIGNING_SHA256`, `build.gradle.kts` 의존성, `pr12.diff`
+
+## Do Not
+
+- `applicationId`·고정 서명 키·지문 변경 금지, 새 권한·새 라이브러리 금지
+- enum 이름·JS 브리지·native 메서드 등 런타임 이름 의존 keep 제거 금지
+- `UiStrings` 항목 추가 금지
+
+## Acceptance Criteria
+
+- [x] release `isMinifyEnabled = true`·`isShrinkResources = true`·`proguard-rules.pro` keep 규칙
+- [x] `useLegacyPackaging = false`·arm64-v8a 포함 ABI 유지·APK 내 `.so` 무압축(STORED)·16KB 정렬
+- [x] CI release R8 빌드·고정 서명 지문 검증·16KB 정렬 검증·APK/mapping 아티팩트
+- [x] `testDebugUnitTest` **1008건 통과(0 실패/0 오류/0 스킵, 90 스위트)** · `assembleRelease` 성공(R8 경고·누락 클래스 0) · `lintDebug` **0 errors, 30 warnings**
+- [ ] PR CI 통과·`main` 병합·main CI(새 워크플로) 성공·최종 APK 다운로드 및 고정 서명 지문·`zipalign -c -P 16` 재확인
+
+## Test Result
+
+- 로컬 `--offline testDebugUnitTest`: **90 suites, 1008 tests, 0 failures, 0 errors, 0 skipped**
+- 로컬 `--offline assembleRelease`: **BUILD SUCCESSFUL** — `app-release-unsigned.apk` **2,261,645 bytes**(R8 전 같은 빌드 8,396,153 bytes 대비 약 73% 감소), `mapping.txt` 45,662,349 bytes, R8 경고·missing class 0
+- 로컬 `lintDebug`: **0 errors, 30 warnings**(기존 경고: GradleDependency 6·SetJavaScriptEnabled 4·SetTextI18n 등)
+- `zipalign -c -P 16 -v 4 app-release-unsigned.apk`: **exit 0** (`Verification succesful`)
+- APK 내 `.so` 8개 모두 `STORED`, 데이터 오프셋 16KB 배수. arm64-v8a: `libandroidx.graphics.path.so` 10,096B @0x1cc000, `libdatastore_shared_counter.so` 7,112B @0x1d0000 — 둘 다 ELF PT_LOAD `0x4000`(16KB). APK 구성: `classes.dex` 1개·`res/` 34개
+- R8 mapping 확인: 앱 enum 클래스 이름 유지(예: `com.kkabi.comicviewer.core.library.LibrarySort` 그대로), `MainActivity`·`DownloadService` 유지, `EphemeralWebViewDomCollector`는 미사용 참고 구현이라 제거(브리지 keep 규칙은 유지). `proguard-rules.pro`가 `configuration.txt`에 적용된 것 확인.
+
+## RAM 누수 점검 (P2-3)
+
+| 점검 | 결과 |
+| --- | --- |
+| 코드 로직 변경 | R8/리소스 축소 설정과 keep 규칙만. Activity/WebView/Bitmap/CoroutineScope 보관 변경 0건. `core/`·`ui/` 기능 코드는 `ZoomBox`의 미사용 `BoxWithConstraints` → `Box` 교체 1건뿐(불필요한 subcomposition 제거, 상태·제스처 로직 동일). |
+| APK 수준 | `classes.dex` 1개, 리소스 34개로 축소. native `.so` 8개(STORED, arm64 16KB 정렬). 새 권한·새 의존성 0. |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- (병합·CI·최종 APK 확인 후 기록)
+
+---
+
 ## Task (2026-12-21) — P2-4 리더 이미지 프리로드 + P2-2 필터 초기화 경합 보완 (`feat/p2-4-reader-preload`)
 
 - 기준: `main` `84797f4`(PR #34 `P2-2 ui/` 병합본) → 브랜치 `feat/p2-4-reader-preload` (**자동 병합 금지**)
