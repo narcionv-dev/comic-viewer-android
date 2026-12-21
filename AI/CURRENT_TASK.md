@@ -61,13 +61,13 @@
 - [x] `NextChapterPreloader`와 역할 분리(다음 화 vs 현재 화), `DigDownloadQueue` 무접촉
 - [x] P2-2 경합 보완 — 「필터 초기화」 시 `queryInput` 동기화 + 늦은 디바운스 `setLibraryQuery` 차단, 단위 테스트 3건
 - [x] `testDebugUnitTest` **1008건 통과(실패 0, 오류 0, 0 스킵, 90 스위트)** — 기존 983 + 신규 25 · `assembleDebug` 성공
-- [x] PR CI 통과 (`Build APK` run `50705841379` success) · 검수·`main` 병합(까비)·실기기 확인(에뮬레이터 없음) 대기
+- [x] PR CI 통과·검수·`main` 병합(까비) — `Build APK` run `50706274821` 성공 · main CI run `50707559660` 고정 서명 일치 · 실기기 확인(에뮬레이터 없음)
 
 ## Test Result
 
 - 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest assembleDebug --max-workers=1` → **1008 tests, 0 failed, 0 errors, 0 skipped (90 suites)** — 기존 983 + 신규 `ReaderPreloadTest` 22 + `LibraryUiModelTest` 3
 - `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,305,257 bytes
-- PR CI: `Build APK` run `50705841379` (head `44287b1`) **success** — `assembleDebug`·서명 확인 포함
+- PR CI: `Build APK` run `50706274821` (head `1d06e71`) **success** — `assembleDebug`·서명 확인 포함
 
 ## RAM 누수 점검 (필수 항목)
 
@@ -84,15 +84,16 @@
 
 ## Final Result
 
-- **PR**: [#35](https://github.com/narcionv-dev/comic-viewer-android/pull/35) — `feat/p2-4-reader-preload` → `main` (**자동 병합하지 않음**)
-- **브랜치**: `feat/p2-4-reader-preload` (기준 `main` `84797f4`) · **커밋**: 구현 `9109c8e` + 문서 `44287b1` (+ 이 Final Result 문서 커밋)
-- **PR CI**: `Build APK` run `50705841379` (head `44287b1`) **success**
+- **PR**: [#35](https://github.com/narcionv-dev/comic-viewer-android/pull/35) — `feat/p2-4-reader-preload` → `main` · **병합 커밋** `530f51416b698539a33cd87e3ac5042f5fa9d8fe`
+- **브랜치**: `feat/p2-4-reader-preload` (기준 `main` `84797f4`) · **커밋**: 구현 `9109c8e` + 문서 `44287b1`·`1d06e71` + 이 Final Result 문서 커밋
 - **변경 파일**: 신규 `ui/viewer/{ReaderPreloadPlan,ReaderImagePreloader}.kt`, 테스트 `ui/viewer/ReaderPreloadTest.kt`; 수정 `ui/viewer/{ComicImages,ChapterImage,PagedReader,WebtoonReader,ReaderScreen}.kt`, `ui/home/{LibraryUiModel,HomeScreen}.kt`, 테스트 `ui/home/LibraryUiModelTest.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
-- **로컬 검증**: `testDebugUnitTest` **1008/1008 통과(실패 0, 오류 0, 0 스킵, 90 스위트, 신규 25건)** · `assembleDebug` 성공(13,305,257 bytes debug APK)
+- **PR CI**: `Build APK` run `50706274821`(head `1d06e71`) 성공(`assembleDebug`)
+- **main CI**: `Build APK` run `50707559660` 성공 — `main` `530f514`, `✅ 고정 키 지문 일치: 203f025e988d96701d379bafb4e70d65a903b6e12006d8ce5407fe4015c02fc9`
+- **로컬 검증(검수, PR head `1d06e71`)**: `testDebugUnitTest` **1008/1008 통과(실패 0, 오류 0, 0 스킵, 90 스위트, 신규 25건)** · `assembleDebug` 성공(12,800,383 bytes debug APK)
 - **무수정 확인**: `core/`(`core/dig/*` 포함), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff` 무변경 · 새 권한·라이브러리 없음 · Coil 2.7.0 API만 사용
-- **RAM 누수 요인 0건** — applicationContext만 보관, 최대 2 동시 요청, 원거리 메모리 캐시 DISABLED, 범위 밖·ON_STOP·dispose에서 `Disposable.dispose()`/대기열 정리, 실패 가드
-- **남은 것**: 실기기에서 페이지 넘김 체감·메모리 사용량·백그라운드 복귀 확인(에뮬레이터 없음) · P2-3 예정
-- **참고**: `NextChapterPreloader`(core, 다음 화 첫 20장)는 무수정 유지하고 리더 프리로더(현재 화)와 역할을 분리했다. P2-2 경합 보완은 `HomeScreen`·`LibraryUiModel`만 수정했다.
+- **RAM 누수 요인 0건** — applicationContext만 보관, 최대 2 동시 요청, 원거리 메모리 캐시 DISABLED, 범위 밖·ON_STOP·dispose에서 `Disposable.dispose()`/대기열 정리, 실패 가드(검수 확인: `active`·`pending`·`completedKeys`·`failedKeys` 모두 계획 크기 이내로 제한·`cancelAll` 시 초기화, `ActiveEntry`는 토큰으로 늦은 콜백 차단, Activity/View/WebView 참조 0)
+- **남은 것**: 실기기에서 페이지 넘김 체감·메모리 사용량·백그라운드 복귀 확인(에뮬레이터 없음) · P2-3 예정(사용자 전달 APK는 P2-3 완료 후 1회)
+- **참고**: `NextChapterPreloader`(core, 다음 화 첫 20장)는 무수정 유지하고 리더 프리로더(현재 화)와 역할을 분리했다. P2-2 경합 보완은 `HomeScreen`·`LibraryUiModel`만 수정했다. · 검수 메모(병합 비차단): 메모리 캐시 키는 `MemoryCacheService.newCacheKey`가 `memoryCacheKey`를 그대로 쓰므로 화면과 일치하나 프리로드 `size(1080)`(1080×1080 FIT)과 화면의 레이아웃 기반 요청 크기가 다르면 Coil `isSizeValid`가 재디코드(디스크 캐시 이점은 유지, 기존 `NextChapterPreloader`와 동일한 한계) · 디스크 전용으로 이미 받은 키가 새 계획에서 즉시·인접이 돼도 `completedKeys`/`active`에 남아 메모리 재요청은 하지 않고 화면이 디스크에서 그린다 · `failedKeys`는 같은 화의 `refreshNonce` 변경 후에도 유지된다(화면 자체 재시도는 별도)
 
 ---
 
