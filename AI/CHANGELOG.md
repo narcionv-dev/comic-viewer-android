@@ -24,7 +24,7 @@
 - **변경 파일**: `app/build.gradle.kts`, `app/proguard-rules.pro`, `.github/workflows/build-apk.yml`, `app/src/main/java/com/kkabi/comicviewer/ui/viewer/ZoomBox.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
 - **변경 이유**: P2-3 빌드·품질 — release R8 축소로 APK 경량화(8.40MB → 2.26MB unsigned), 16KB 페이지 기기 호환 정렬, CI 검증 강화, lint 오류 0
 - **테스트 결과**: 로컬 `--offline testDebugUnitTest` **1008건 통과(90 스위트, 0 실패/0 오류/0 스킵)** · `--offline assembleRelease` **BUILD SUCCESSFUL**(R8 경고·누락 클래스 0, `app-release-unsigned.apk` 2,261,645 bytes, mapping 45,662,349 bytes) · `lintDebug` **0 errors, 30 warnings** · `zipalign -c -P 16 -v 4` **exit 0** · arm64-v8a `.so` 2개 모두 STORED·데이터 오프셋 16KB 배수·PT_LOAD 0x4000
-- **주의사항**: `core/`·`applicationId`·고정 서명/지문·`AndroidManifest.xml`·권한·의존성·`UiStrings`·`res/values/strings.xml` 무수정. GitHub App에 `workflows` 권한이 없어 `.github/workflows/build-apk.yml`은 웹 편집기로 커밋한다. 실기기 확인은 최종 APK에서(에뮬레이터 없음).
+- **주의사항**: `core/`·`applicationId`·고정 서명/지문·`AndroidManifest.xml`·권한·의존성·`UiStrings`·`res/values/strings.xml` 무수정. GitHub App에 `workflows` 권한이 없어 `.github/workflows/build-apk.yml`은 웹 편집기로 커밋한다(`0581528`). PR #36 병합 `63c8494` · main CI `50711824360` 성공(고정 서명 `203f025e…02fc9` 일치, 16KB 정렬 통과) · 최종 APK `downloads/까비뷰어_v1.0.122_final.apk`(versionCode 122). 실기기 확인은 최종 APK에서(에뮬레이터 없음).
 
 ## 2026-12-21 (P2-4 리더 이미지 프리로드 + P2-2 필터 초기화 경합 보완 — `ui/viewer/`·`ui/home/`, `feat/p2-4-reader-preload`)
 - **날짜**: 2026-12-21

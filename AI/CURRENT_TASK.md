@@ -47,7 +47,7 @@
 - [x] `useLegacyPackaging = false`·arm64-v8a 포함 ABI 유지·APK 내 `.so` 무압축(STORED)·16KB 정렬
 - [x] CI release R8 빌드·고정 서명 지문 검증·16KB 정렬 검증·APK/mapping 아티팩트
 - [x] `testDebugUnitTest` **1008건 통과(0 실패/0 오류/0 스킵, 90 스위트)** · `assembleRelease` 성공(R8 경고·누락 클래스 0) · `lintDebug` **0 errors, 30 warnings**
-- [ ] PR CI 통과·`main` 병합·main CI(새 워크플로) 성공·최종 APK 다운로드 및 고정 서명 지문·`zipalign -c -P 16` 재확인
+- [x] PR CI 통과·`main` 병합·main CI(새 워크플로) 성공·최종 APK 다운로드 및 고정 서명 지문·`zipalign -c -P 16` 재확인
 
 ## Test Result
 
@@ -68,7 +68,22 @@
 
 ## Final Result
 
-- (병합·CI·최종 APK 확인 후 기록)
+- **PR**: [#36](https://github.com/narcionv-dev/comic-viewer-android/pull/36) — `feat/p2-3-r8-16kb` → `main` · **병합 커밋** `63c849481e3268c51924e900b7312cd374d34f67`
+- **브랜치**: `feat/p2-3-r8-16kb` (기준 `main` `b15fc46`) · **커밋**: 구현 `479e41f` + 문서 `437fcfb` + 워크플로 `0581528`(GitHub App `workflows` 권한 밖이라 웹 편집기로 `main`에 커밋)
+- **변경 파일**: `app/build.gradle.kts`, `app/proguard-rules.pro`, `.github/workflows/build-apk.yml`, `app/src/main/java/com/kkabi/comicviewer/ui/viewer/ZoomBox.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **PR CI**: `Build APK` run `50711388049`(head `437fcfb`, 이전 debug 워크플로) 성공
+- **main CI(워크플로 커밋 `0581528`)**: `Build APK` run `50711824360` (#122) **success**
+  - `Unit test core`·`Build release APK (R8 + shrinkResources)`·`Verify APK exists`·`Verify APK signing certificate`·`Verify 16KB page alignment`·`Upload APK`·`Upload R8 mapping` 전 단계 성공
+  - 서명: `서명자: CN=kkabi, O=kkabi, C=KR / SHA-256: 203f025e988d96701d379bafb4e70d65a903b6e12006d8ce5407fe4015c02fc9` · `✅ 고정 키 지문 일치`
+  - 16KB: `zipalign -c -P 16 -v 4` 통과 · `OK lib/arm64-v8a/libandroidx.graphics.path.so: STORED, data offset 1884160 (mod 16KB = 0), PT_LOAD align ['0x4000', '0x4000', '0x4000']` · `OK lib/arm64-v8a/libdatastore_shared_counter.so: STORED, data offset 1900544 (mod 16KB = 0), PT_LOAD align ['0x4000', '0x4000', '0x4000']`
+  - 아티팩트: `comic-viewer-release-apk`(id 17401046879, zip 2,017,553 bytes) · `comic-viewer-release-mapping`(id 17400817946, zip 3,697,902 bytes)
+- **최종 APK**: `/workspace/downloads/까비뷰어_v1.0.122_final.apk` — `app-release.apk`(2,280,729 bytes, versionCode 122 / versionName 1.0.122, SHA-256 `3f42d84bb12b45e58781f6a137ea4c683c91e8cd64a3ba9f1ffb9ff0c6a4b7f2`)
+  - `apksigner verify --print-certs --verbose`: Verifies(v2 true), DN `CN=kkabi, O=kkabi, C=KR`, SHA-256 `203f025e988d96701d379bafb4e70d65a903b6e12006d8ce5407fe4015c02fc9` 일치
+  - `zipalign -c -P 16 -v 4`: exit 0(`Verification succesful`)
+  - `aapt2 dump badging`: package `com.kkabi.comicviewer`, versionCode 122 / versionName 1.0.122, targetSdk 35, native-code `arm64-v8a`·`armeabi-v7a`·`x86`·`x86_64`
+- **무수정 확인**: `core/`·`ui/i18n/Strings.kt`(`UiStrings`)·`AndroidManifest.xml`·`res/values/strings.xml`·의존성·`applicationId`·`EXPECTED_SIGNING_SHA256`·`pr12.diff`
+- **남은 것**: 실기기에서 release R8 빌드의 핵심 흐름(목록→회차→뷰어→다운로드→오프라인→내보내기) 확인(에뮬레이터 없음). P2 전체 완료로 최종 APK 1회 전달.
+- **참고**: 워크플로 커밋 `0581528`으로 main CI가 release R8 빌드·서명 지문·16KB 검증을 수행해 통과했고, 이 산출물을 최종 APK로 저장했다. 문서 Final Result 커밋은 이 기록을 남기는 마지막 커밋이다.
 
 ---
 
