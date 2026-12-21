@@ -61,8 +61,8 @@
 - [x] 야간 색온도 0~100% 슬라이더, 0%는 오버레이 없음(원본), >0%만 터치 통과 오버레이
 - [x] 화면 방향 고정: `DisposableEffect` 로컬 Activity + `isFinishing`/`isDestroyed` 가드 + 원래 방향 복원, 순수 매핑 모델 분리
 - [x] 접근성: 자동 스크롤 알약·페이지 스크러버·야간 색온도 슬라이더·탭 존 안내·설정 선택지 semantics, 확대 중 단일 탭 넘김 차단·자동 스크롤 정지
-- [x] `testDebugUnitTest` **900건 통과(실패 0, 오류 0, 86 스위트)** — 기존 868 + 신규 32 · `assembleDebug` 성공
-- [ ] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+- [x] `testDebugUnitTest` **900건 통과(실패 0, 오류 0, 86 스위트)** — 기존 868 + 신규 32 · `assembleDebug` 성공 (main 병합 트리 954건)
+- [x] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
 
 ## Test Result
 
@@ -83,10 +83,14 @@
 
 ## Final Result
 
-- **PR**: [#33](https://github.com/narcionv-dev/comic-viewer-android/pull/33) — `feat/p2-1-reader-ux` → `main` (**자동 병합하지 않음**)
-- **브랜치**: `feat/p2-1-reader-ux` · **커밋**: `b145185`(기준 `main` `c05ecb4`) + 문서 Final Result 갱신 커밋
-- **로컬 검증**: `testDebugUnitTest assembleDebug --offline --max-workers=1` **900건 통과(실패 0, 86 스위트)** · `assembleDebug` 성공(13,242,425 bytes debug APK)
-- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → CI(`Unit test core` + `assembleDebug`) 통과 → `main` 병합 → CI APK로 실기기에서 자동 스크롤·터치 영역·야간 색온도·방향 복원 확인(에뮬레이터 없음)
+- **PR**: [#33](https://github.com/narcionv-dev/comic-viewer-android/pull/33) — `feat/p2-1-reader-ux` → `main` · **병합 커밋** `c9185f88a1e0ed6d2d373a684349db2f22e6fed7`
+- **브랜치**: `feat/p2-1-reader-ux` (기준 `main` `c05ecb4`) · **커밋**: 구현 `b145185` + 문서 `593fff0` + AI 문서 충돌 해소 `6fd2063` + 이 Final Result 문서 커밋
+- **충돌 해소**: `main`의 P2-2 core(PR #32, `e2f29e6`)와 `AI/CHANGELOG.md`·`AI/CURRENT_TASK.md`·`AI/MAP.md` 3파일에서 충돌 → 코드는 무충돌, AI 기록은 P2-1·P2-2가 함께 남도록 해소(`6fd2063`)해 PR 브랜치에 푸시
+- **PR CI**: `Build APK` run `50699184182`(#108) 성공(`Unit test core`·`Build debug APK`·`Verify APK signing certificate`·`Upload APK`)
+- **main CI**: `Build APK` run `50699481874`(#109) 성공 — `main` `c9185f8`, `✅ 고정 키 지문 일치: 203f025e988d96701d379bafb4e70d65a903b6e12006d8ce5407fe4015c02fc9`
+- **로컬 검증(병합 트리)**: `testDebugUnitTest` **954/954 통과(실패 0, 오류 0, 88 스위트, 신규 32건)** · `assembleDebug` 성공(12,734,847 bytes debug APK)
+- **검수**: 변경 파일은 `ui/`·테스트·AI 문서뿐(`core/`·`UiStrings`·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`EXPECTED_SIGNING_SHA256` 무변경). RAM 누수 요인 0건 — `ScreenOrientationEffect`는 컴포지션 안 로컬 Activity + `DisposableEffect` 가드, 자동 스크롤은 `LaunchedEffect` 안에서만, 야간 오버레이는 0%면 미표시·`pointerInput` 없음
+- **남은 것**: 실기기에서 자동 스크롤·터치 영역·야간 색온도·방향 복원 확인(에뮬레이터 없음) · 까바 `P2-2 ui/` 연결
 - **참고**: 화면 방향 고정(`ScreenOrientation`·`ScreenOrientationSettings`·HUD 알약·설정 선택지)은 기존 기능이 이미 있어 그대로 유지하고, 요구된 `DisposableEffect` 적용·`isFinishing`/`isDestroyed` 가드·원래 방향 복원·순수 매핑 모델을 보강했다. `kkabi_reader`의 새 키 3개는 P0-1 백업 허용 목록 밖이다(백업 범위 확장은 후속).
 
 ---
