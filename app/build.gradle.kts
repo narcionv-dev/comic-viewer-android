@@ -58,7 +58,9 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            // P2-3: R8 축소·난독화 + 리소스 축소. keep 규칙은 proguard-rules.pro 참고.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (useFixedSigning) {
                 signingConfig = signingConfigs.getByName("kkabi")
@@ -82,6 +84,11 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        // P2-3: Android 15 16KB 페이지 기기 호환 — .so를 무압축(STORED)으로 담고 16KB 정렬한다.
+        // arm64-v8a를 포함한 기존 ABI(arm64-v8a·armeabi-v7a·x86·x86_64)는 그대로 유지한다.
+        jniLibs {
+            useLegacyPackaging = false
         }
     }
 }

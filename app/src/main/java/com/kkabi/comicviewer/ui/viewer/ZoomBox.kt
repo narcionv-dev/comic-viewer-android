@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -117,7 +116,7 @@ fun ZoomBox(
     doubleTapZoom: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .clipToBounds()
             .pointerInput(onTap, onDoubleTap, doubleTapZoom) {
