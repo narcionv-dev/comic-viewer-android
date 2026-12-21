@@ -13,6 +13,23 @@
 ---
 
 
+## 2026-12-21 (P2-4 리더 이미지 프리로드 + P2-2 필터 초기화 경합 보완 — `ui/viewer/`·`ui/home/`, `feat/p2-4-reader-preload`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `ui/viewer/ReaderPreloadPlan.kt`(신규, 순수 Kotlin — Android/Compose import 0) — `ReaderPreloadTier`(IMMEDIATE·ADJACENT·DISK_ONLY)·`ReaderPreloadEntry`·`ReaderPreloadPlan`(`allIndices`·`entries`·`tierOf`·`keyOf`·`keys`·`EMPTY`)·`ReaderPreloadPlanner`(`FIRST_ENTRY_COUNT=3`·`ADJACENT_PREV=1`·`ADJACENT_NEXT=3`·`DISK_ONLY_START_AHEAD=4`·`DISK_ONLY_COUNT=5`·`MAX_CONCURRENT_REQUESTS=2`). `plan(currentIndex, totalCount, chapterUrl, firstEntry=currentIndex==0)` — 첫 진입 첫 3장 `0..2` 우선 → 현재 장 → 앞 1·뒤 3(메모리+디스크, 범위 클램프·중복 제거) → 원거리 `+4..+8`(디스크 전용). `immediateIndices`·`adjacentIndices`·`diskOnlyIndices`·`staleKeys`(범위 밖 오래된 요청 키만 계산)
+  - `ui/viewer/ReaderImagePreloader.kt`(신규) — Coil **2.7.0** `ImageLoader.enqueue`/`Disposable`/`SuccessResult`/`ErrorResult` 기반. `ComicImages.imageLoader(context)`·`ImageRequest.Builder(context)`·`Referer`·`User-Agent`·`size(1080)`·`memoryCachePolicy`·`diskCachePolicy`·`memoryCacheKey`·`listener(onSuccess/onError)`. 최대 2건 동시 요청(우선순위 대기열), 같은 계획 중복 방지, 새 계획에서 **새 범위 밖 active만 `dispose()`**(범위 안은 유지), 원거리는 `memoryCachePolicy(DISABLED)`+`diskCachePolicy(ENABLED)`+메모리 키 null(OOM 방지), 실패는 조용히 기록하고 같은 계획에서 재시도 안 함(`failedKeys`), `file:`·`data:`·빈 주소 건너뛰기, 늦은 콜백 토큰 무시, `cancelAll()`/`dispose()`로 전부 취소·재시작 가능. `DigDownloadQueue`·`core/dig`·Activity·GlobalScope·WebView 참조 0
+  - `ui/viewer/ComicImages.kt` — `fun imageLoader(context): ImageLoader = installed ?: Coil.imageLoader(context.applicationContext)` 추가(기존 `install`·80MB 디스크 캐시·재시도 인터셉터 유지)
+  - `ui/viewer/ChapterImage.kt` — `readerImageMemoryCacheKey(url, refreshNonce, retryNonce)` 공유(기존 `"$url#$refreshNonce-$retryNonce"` 형식 그대로)로 화면과 프리로더가 같은 메모리 캐시 키 사용
+  - `ui/viewer/PagedReader.kt`·`WebtoonReader.kt` — `preloader`·`preloadActive` 파라미터(기본 null/true로 기존 호출 불변), `LaunchedEffect`+`snapshotFlow(currentPage | firstVisibleItemIndex).distinctUntilChanged()`로 페이지 변경 시 `preload(...)`(범위 밖만 취소), 비활성이면 `cancelAll()`
+  - `ui/viewer/ReaderScreen.kt` — `LocalContext.current.applicationContext`로 `remember { ReaderImagePreloader(appContext) }`, 리더에 `preloader=readerPreloader`, `preloadActive=appForeground && restored` 전달. `ON_STOP`에서 `readerPreloader.cancelAll()` 뒤 `vm.clearTempCache()`, `DisposableEffect(readerPreloader)`에서 `dispose()`
+  - `ui/home/LibraryUiModel.kt` — `shouldApplyDebouncedQuery`·`syncedQueryInput` 추가(P2-2 경합 보완 순수 규칙)
+  - `ui/home/HomeScreen.kt` — 「필터 초기화」를 `resetFilters`(입력칸 `queryInput=""` + `onResetFilter()` 동시 처리)로 감싸 대기 중 디바운스 취소, `LaunchedEffect(queryInput)`에 `rememberUpdatedState(filter.query)`+`shouldApplyDebouncedQuery` 가드, `LaunchedEffect(filter.query, filterActiveNow)`에서 활성 필터가 기본 상태로 풀리는 순간(`true→false`)·외부 검색어 변경을 `syncedQueryInput`으로 입력칸 동기화
+  - 테스트: `ui/viewer/ReaderPreloadTest.kt`(신규 22건) — 순수 계획(첫 3장 우선·앞 1/뒤 3·원거리 +4..+8·경계 클램프·중복/범위 불변식·stale 키)·실행기(동시 상한 2/우선순위·메모리/디스크 정책·referer 폴백·범위 밖만 취소·중복 방지·실패 가드·예외 방어·오프라인 건너뛰기·cancelAll/재시작/늦은 콜백)·컴파일 계약(순수 Kotlin, Coil 2.7.0, DigDownloadQueue 무접촉, 리더 연결). `LibraryUiModelTest.kt`에 경합 보완 3건 추가(29→32건)
+- **변경 파일**: 신규 `ui/viewer/{ReaderPreloadPlan,ReaderImagePreloader}.kt`, 테스트 `ui/viewer/ReaderPreloadTest.kt`; 수정 `ui/viewer/{ComicImages,ChapterImage,PagedReader,WebtoonReader,ReaderScreen}.kt`, `ui/home/{LibraryUiModel,HomeScreen}.kt`, 테스트 `ui/home/LibraryUiModelTest.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P2-4 리더 이미지 프리로드 — 현재 화면·인접 장은 메모리+디스크, 원거리 장은 디스크 전용으로 채워 페이지 넘김을 빠르게 하되 메모리(OOM) 증가를 막고, 범위 밖·화면 이탈 요청을 `Disposable.dispose()`로 정리. P2-2 검수 메모의 「필터 초기화」 직후 늦은 검색어 적용 경합 보완
+- **테스트 결과**: `/workspace/toolchain/g.sh --offline testDebugUnitTest assembleDebug --max-workers=1` **1008건 통과(실패 0, 오류 0, 0 스킵, 90 스위트)** — 기존 983 + 신규 25, `assembleDebug` 성공(13,305,257 bytes debug APK)
+- **주의사항**: `core/`(`core/dig/*` 포함)·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정, 새 권한·라이브러리 없음. Coil 2.7.0 API만 사용(Coil 3 미사용). `NextChapterPreloader`(core, 다음 화 첫 20장)는 무수정 유지·역할 분리. `DigDownloadQueue` 무접촉. 기존 리더·보관함 동작 유지. 실기기 확인은 병합 뒤 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
 ## 2026-12-21 (P2-2 ui: 보관함 검색·필터·정렬 UI — `ui/home/`, `feat/p2-2-library-ui`)
 - **날짜**: 2026-12-21
 - **작업 내용**:
