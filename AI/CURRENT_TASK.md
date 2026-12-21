@@ -83,9 +83,10 @@
 
 ## Final Result
 
-- **PR**: 생성 후 갱신 예정 — `feat/p2-1-reader-ux` → `main` (**자동 병합하지 않음**)
-- **브랜치**: `feat/p2-1-reader-ux` · 기준 `main` `c05ecb4`
+- **PR**: [#33](https://github.com/narcionv-dev/comic-viewer-android/pull/33) — `feat/p2-1-reader-ux` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/p2-1-reader-ux` · **커밋**: `b145185`(기준 `main` `c05ecb4`) + 문서 Final Result 갱신 커밋
 - **로컬 검증**: `testDebugUnitTest assembleDebug --offline --max-workers=1` **900건 통과(실패 0, 86 스위트)** · `assembleDebug` 성공(13,242,425 bytes debug APK)
+- **남은 것(상대 측)**: 코드 검수 → RAM 점검 → CI(`Unit test core` + `assembleDebug`) 통과 → `main` 병합 → CI APK로 실기기에서 자동 스크롤·터치 영역·야간 색온도·방향 복원 확인(에뮬레이터 없음)
 - **참고**: 화면 방향 고정(`ScreenOrientation`·`ScreenOrientationSettings`·HUD 알약·설정 선택지)은 기존 기능이 이미 있어 그대로 유지하고, 요구된 `DisposableEffect` 적용·`isFinishing`/`isDestroyed` 가드·원래 방향 복원·순수 매핑 모델을 보강했다. `kkabi_reader`의 새 키 3개는 P0-1 백업 허용 목록 밖이다(백업 범위 확장은 후속).
 
 ---
