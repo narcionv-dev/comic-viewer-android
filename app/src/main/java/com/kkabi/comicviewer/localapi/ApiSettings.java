@@ -35,6 +35,24 @@ public final class ApiSettings {
     }
     /** 주소 4개가 바뀔 때마다 1씩 증가한다(파서·큐의 config.js 캐시·도메인 변경 감지용, 읽기 전용). */
     public static long originRevision(){return ORIGIN_REVISION.get();}
+    /** 설정된 공통 parser source가 바뀌면 기존 origin별 config.js 캐시도 무효화한다. */
+    public static void configuredSourcesChanged(){ORIGIN_REVISION.incrementAndGet();}
+    /** 사용자가 입력한 HTTPS origin만 허용하고 경로·query·fragment·user info는 거부한다. */
+    public static String normalizeConfiguredSourceBaseUrl(String raw){
+        if(raw==null)throw new IllegalArgumentException("empty source URL");
+        String value=raw.trim();
+        if(value.isEmpty()||value.length()>512)throw new IllegalArgumentException("invalid source URL");
+        final java.net.URI uri;
+        try{uri=new java.net.URI(value);}catch(java.net.URISyntaxException e){throw new IllegalArgumentException("invalid source URL");}
+        String host=uri.getHost();
+        int port=uri.getPort();
+        if(!"https".equalsIgnoreCase(uri.getScheme())||host==null||host.isEmpty()||uri.getRawUserInfo()!=null||uri.getRawQuery()!=null||uri.getRawFragment()!=null||(!"".equals(uri.getRawPath())&&!"/".equals(uri.getRawPath()))||port==0||port>65535||port< -1){
+            throw new IllegalArgumentException("invalid source URL");
+        }
+        String authority=uri.getRawAuthority();
+        if(authority==null||authority.isEmpty())throw new IllegalArgumentException("invalid source URL");
+        return "https://"+authority.toLowerCase(java.util.Locale.ROOT);
+    }
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("kkabi_api_settings_v1",Context.MODE_PRIVATE);}
     public static String novelReferer(){return Target.SITE.origin+"/";}
     public static String novelWorkBase(){return Target.SITE.origin+"/api/works/";}

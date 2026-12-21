@@ -4,8 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// 실행마다 versionCode가 올라가도록 CI 실행 번호를 쓴다. 로컬 빌드(환경변수 없음)는 1.
-val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+// 제공된 1.0.122 APK와 같은 앱을 업데이트할 수 있도록 모든 빌드 번호는 최소 123으로 둔다.
+val requestedRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 } ?: 123
+val ciRunNumber = maxOf(123, requestedRunNumber)
 val ciRunAttempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
 
 // 고정 서명 키: Gradle 프로퍼티(-PkkabiSigning...) 또는 환경변수에서 읽는다.

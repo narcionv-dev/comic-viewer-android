@@ -49,6 +49,8 @@ data class DownloadRequest(
     val hostConcurrency: Int = DownloadEngine.DEFAULT_HOST_LIMIT,
     /** 같은 호스트의 요청 사이 최소 간격(밀리초). 0이면 간격을 두지 않는다. */
     val minIntervalMillis: Long = 0L,
+    /** 이 요청에만 적용할 최대 시도 수(초기 시도 포함). null이면 기존 엔진 정책을 쓴다. */
+    val maxAttempts: Int? = null,
     /** 응답 본문에서 보이면 브라우저가 필요하다고 판단할 문자열. */
     val challengeMarkers: List<String> = BrowserRequirement.DEFAULT_CHALLENGE_MARKERS,
     /** 파일로 저장할 곳. null이면 메모리로 받는다. */
@@ -175,7 +177,9 @@ class DownloadEngine(
 
         var attempt = 0
         var lastRetryable: DownloadResult.RetryableError? = null
-        while (attempt < retryPolicy.maxAttempts) {
+        val maxAttempts = request.maxAttempts?.coerceAtLeast(1)?.let { minOf(it, retryPolicy.maxAttempts) }
+            ?: retryPolicy.maxAttempts
+        while (attempt < maxAttempts) {
             currentCoroutineContext().ensureActive()
             attempt++
             val config = configProvider.current().normalized()
@@ -235,7 +239,7 @@ class DownloadEngine(
 
                 is DownloadResult.RetryableError -> {
                     lastRetryable = result
-                    if (attempt >= retryPolicy.maxAttempts) break
+                    if (attempt >= maxAttempts) break
                     val wait = (result.retryAfterMillis ?: retryPolicy.backoffMillis(attempt)).coerceAtLeast(0L)
                     logger.event(
                         DownloadLog.Event.RETRY,

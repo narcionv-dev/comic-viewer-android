@@ -25,6 +25,9 @@ interface SiteParser {
     /** 이 파서가 따라가는 `ApiSettings` 주소 키(`comic_cook_page_origin` 등). */
     val siteTargetKey: String
 
+    /** 파서별 동적 origin이 필요한 경우 제공한다. null이면 기존 origin 설정 provider를 쓴다. */
+    val preferredOrigin: String? get() = null
+
     /** [url]이 이 사이트의 주소인지(설정 주소와 기본 도메인 모두 인식). */
     fun canHandle(url: String): Boolean
 
@@ -94,7 +97,11 @@ data class ExtractedEpisode(
     /** 기존 저장 폴더 묶기(`ComicChapter.seriesTitle`)로 넘길 작품명. */
     val seriesTitle: String? = null,
     /** 기존 작품 구분 키(`ComicChapter.seriesKey`). */
-    val seriesKey: String? = null
+    val seriesKey: String? = null,
+    /** 상세 API 요청을 받은 실제 configured source origin. */
+    val sourceUrl: String? = null,
+    /** 이미지 목록을 성공적으로 수집한 시각(밀리초). */
+    val collectedAtMillis: Long? = null
 )
 
 /** 작품 목록 한 항목. */

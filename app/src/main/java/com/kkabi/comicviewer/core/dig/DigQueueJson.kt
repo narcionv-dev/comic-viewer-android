@@ -66,6 +66,8 @@ internal data class StoredQueueItem(
     val nextUrl: String?,
     val workId: String?,
     val episodeId: String?,
+    val sourceUrl: String?,
+    val sourceCollectedAtMillis: Long?,
     val images: List<DigImage>?,
     val missingOnly: Boolean,
     val createdAt: Long,
@@ -185,7 +187,12 @@ internal object DigQueueJson {
         cdnHosts: List<String>,
         expectedCount: Int?,
         expectedCountSource: CountSource,
-        parserId: String
+        parserId: String,
+        sourceUrl: String? = null,
+        workTitle: String? = null,
+        workId: String? = null,
+        episodeId: String? = null,
+        sourceCollectedAtMillis: Long? = null
     ): String = buildString {
         append("{\n")
         // 기존 형식 2 필드 — ChapterDownloadStore가 그대로 읽는다.
@@ -218,7 +225,14 @@ internal object DigQueueJson {
         append("],\n")
         append("  \"expectedCount\": ").append(expectedCount?.toString() ?: "null").append(",\n")
         append("  \"expectedCountSource\": ").append(q(expectedCountSource.name)).append(",\n")
-        append("  \"parserId\": ").append(q(parserId)).append("\n")
+        append("  \"parserId\": ").append(q(parserId)).append(",\n")
+        append("  \"sourceUrl\": ").append(qOrNull(sourceUrl)).append(",\n")
+        append("  \"workTitle\": ").append(qOrNull(workTitle)).append(",\n")
+        append("  \"workId\": ").append(qOrNull(workId)).append(",\n")
+        append("  \"episodeId\": ").append(qOrNull(episodeId)).append(",\n")
+        append("  \"imageCount\": ").append(expectedCount?.toString() ?: verified.size.toString()).append(",\n")
+        val collectedAt = sourceCollectedAtMillis ?: collectedAtMillis
+        append("  \"collectedAt\": ").append(q(java.time.Instant.ofEpochMilli(collectedAt).toString())).append("\n")
         append("}\n")
     }
 
@@ -346,6 +360,8 @@ internal object DigQueueJson {
         append("      \"nextUrl\": ").append(qOrNull(item.nextUrl)).append(",\n")
         append("      \"workId\": ").append(qOrNull(item.workId)).append(",\n")
         append("      \"episodeId\": ").append(qOrNull(item.episodeId)).append(",\n")
+        append("      \"sourceUrl\": ").append(qOrNull(item.sourceUrl)).append(",\n")
+        append("      \"sourceCollectedAtMillis\": ").append(item.sourceCollectedAtMillis?.toString() ?: "null").append(",\n")
         append("      \"missingOnly\": ").append(item.missingOnly).append(",\n")
         append("      \"request\": {\"url\": ").append(q(item.url))
         append(", \"title\": ").append(qOrNull(item.title))
@@ -423,6 +439,8 @@ internal object DigQueueJson {
                 nextUrl = (map["nextUrl"] as? String)?.takeIf { it.isNotBlank() },
                 workId = (map["workId"] as? String)?.takeIf { it.isNotBlank() },
                 episodeId = (map["episodeId"] as? String)?.takeIf { it.isNotBlank() },
+                sourceUrl = (map["sourceUrl"] as? String)?.takeIf { it.isNotBlank() },
+                sourceCollectedAtMillis = (map["sourceCollectedAtMillis"] as? Number)?.toLong(),
                 images = images,
                 missingOnly = map["missingOnly"] as? Boolean ?: false,
                 createdAt = (map["createdAt"] as? Number)?.toLong() ?: 0L,

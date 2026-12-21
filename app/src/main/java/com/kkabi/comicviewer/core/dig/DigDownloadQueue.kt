@@ -14,6 +14,7 @@ import com.kkabi.comicviewer.core.error.ViewerErrorScope
 import com.kkabi.comicviewer.core.parser.CountSource
 import com.kkabi.comicviewer.core.parser.DigImage
 import com.kkabi.comicviewer.core.parser.FamilyHtml
+import com.kkabi.comicviewer.core.parser.GenericConfiguredSiteParser
 import com.kkabi.comicviewer.core.parser.ParseOutcome
 import com.kkabi.comicviewer.core.parser.SiteHttp
 import com.kkabi.comicviewer.core.parser.SiteParserRegistry
@@ -155,8 +156,12 @@ class DigDownloadQueue(
                 val parserId = parser?.id ?: normalized.parserId ?: GENERIC_PARSER_ID
                 val origin = parser?.let { parsers.originOf(it) }.orEmpty()
                 val resolvedUrl = if (parser != null) SiteHttp.rewriteOrigin(normalized.url, origin) else normalized.url
-                val id = idFor(resolvedUrl, parserId)
-                val existing = records[id]
+                val workId = normalized.workId?.takeIf { it.isNotBlank() }
+                val episodeId = normalized.episodeId?.takeIf { it.isNotBlank() }
+                val id = if (workId != null && episodeId != null) "$parserId:$workId:$episodeId" else idFor(resolvedUrl, parserId)
+                val existing = records[id] ?: records.values.firstOrNull {
+                    workId != null && episodeId != null && it.workId == workId && it.episodeId == episodeId
+                }
                 if (existing != null) {
                     skipped.add(
                         EnqueueSkipped(
@@ -167,7 +172,7 @@ class DigDownloadQueue(
                     )
                     continue
                 }
-                if (isCompletedOnDisk(resolvedUrl)) {
+                if (isCompletedOnDisk(resolvedUrl) || isCompletedIdentity(workId, episodeId)) {
                     skipped.add(EnqueueSkipped(normalized.url, SkippedReason.ALREADY_COMPLETED))
                     continue
                 }
@@ -449,6 +454,8 @@ class DigDownloadQueue(
                     nextUrl = stored.nextUrl,
                     workId = stored.workId,
                     episodeId = stored.episodeId,
+                    sourceUrl = stored.sourceUrl,
+                    sourceCollectedAtMillis = stored.sourceCollectedAtMillis,
                     createdAt = stored.createdAt,
                     updatedAt = stored.updatedAt,
                     missingOnly = stored.missingOnly
@@ -533,6 +540,20 @@ class DigDownloadQueue(
                 }
                 is ParseOutcome.Success -> {
                     val value = outcome.value
+                    if (isCompletedIdentity(value.workId, value.episodeId)) {
+                        synchronized(lock) {
+                            record.workId = value.workId ?: record.workId
+                            record.episodeId = value.episodeId ?: record.episodeId
+                            record.sourceUrl = value.sourceUrl ?: record.sourceUrl
+                            record.sourceCollectedAtMillis = value.collectedAtMillis ?: record.sourceCollectedAtMillis
+                            record.state = DigItemState.COMPLETED
+                            record.updatedAt = clock()
+                            persistStateLocked()
+                            publishLocked()
+                            emit(DigQueueEvent.ItemFinished(record.resolvedUrl, DigItemState.COMPLETED))
+                        }
+                        return
+                    }
                     synchronized(lock) {
                         record.images = value.images
                         record.title = value.title?.takeIf { it.isNotBlank() } ?: record.title
@@ -548,6 +569,8 @@ class DigDownloadQueue(
                         record.nextUrl = value.nextUrl ?: record.nextUrl
                         record.workId = value.workId ?: record.workId
                         record.episodeId = value.episodeId ?: record.episodeId
+                        record.sourceUrl = value.sourceUrl ?: record.sourceUrl
+                        record.sourceCollectedAtMillis = value.collectedAtMillis ?: record.sourceCollectedAtMillis
                         record.collectedImages = value.images.size
                         record.request = record.request.copy(url = value.pageUrl)
                         record.updatedAt = clock()
@@ -771,7 +794,13 @@ class DigDownloadQueue(
         val ext = FamilyHtml.imageExtension(image.url) ?: "jpg"
         val fileName = "%03d.%s".format(index + 1, ext)
         val tmp = File(partialDir, "$fileName.tmp")
-        val headers = mapOf("User-Agent" to DEFAULT_UA)
+        val isConfiguredSource = record.parserId == GenericConfiguredSiteParser.ID
+        val headers = if (isConfiguredSource) {
+            // Empty explicit Cookie suppresses DownloadEngine's existing browser CookieBridge.
+            mapOf("User-Agent" to DEFAULT_UA, "Cookie" to "")
+        } else {
+            mapOf("User-Agent" to DEFAULT_UA)
+        }
 
         val first = engine.download(
             DownloadRequest(
@@ -780,7 +809,10 @@ class DigDownloadQueue(
                 referer = image.referer,
                 headers = headers,
                 hostConcurrency = imageConcurrency,
-                minIntervalMillis = minIntervalMillis,
+                minIntervalMillis = if (isConfiguredSource) {
+                    maxOf(minIntervalMillis, GenericConfiguredSiteParser.DEFAULT_IMAGE_PACING_MS)
+                } else minIntervalMillis,
+                maxAttempts = if (isConfiguredSource) 1 else null,
                 target = tmp,
                 label = record.title
             )
@@ -804,7 +836,10 @@ class DigDownloadQueue(
                     referer = image.referer,
                     headers = headers,
                     hostConcurrency = imageConcurrency,
-                    minIntervalMillis = minIntervalMillis,
+                    minIntervalMillis = if (isConfiguredSource) {
+                        maxOf(minIntervalMillis, GenericConfiguredSiteParser.DEFAULT_IMAGE_PACING_MS)
+                    } else minIntervalMillis,
+                    maxAttempts = if (isConfiguredSource) 1 else null,
                     target = tmp,
                     label = record.title
                 )
@@ -910,7 +945,12 @@ class DigDownloadQueue(
             cdnHosts = ordered.mapNotNull { it.cdnHost }.distinct(),
             expectedCount = record.expectedImages ?: imageList.size,
             expectedCountSource = record.expectedCountSource,
-            parserId = record.parserId
+            parserId = record.parserId,
+            sourceUrl = record.sourceUrl,
+            workTitle = record.seriesTitle ?: series.title,
+            workId = record.workId,
+            episodeId = record.episodeId,
+            sourceCollectedAtMillis = record.sourceCollectedAtMillis
         )
         runCatching {
             partialDir.mkdirs()
@@ -1221,6 +1261,8 @@ class DigDownloadQueue(
                 nextUrl = record.nextUrl,
                 workId = record.workId,
                 episodeId = record.episodeId,
+                sourceUrl = record.sourceUrl,
+                sourceCollectedAtMillis = record.sourceCollectedAtMillis,
                 images = record.images,
                 missingOnly = record.missingOnly,
                 createdAt = record.createdAt,
@@ -1345,8 +1387,25 @@ class DigDownloadQueue(
         if (!metaFile.isFile) return false
         val root = runCatching { DigQueueJson.parse(metaFile.readText(Charsets.UTF_8)) }.getOrNull() as? Map<*, *>
             ?: return false
+        return hasCompleteFiles(dir, root)
+    }
+
+    private fun isCompletedIdentity(workId: String?, episodeId: String?): Boolean {
+        val expectedWork = workId?.takeIf { it.isNotBlank() } ?: return false
+        val expectedEpisode = episodeId?.takeIf { it.isNotBlank() } ?: return false
+        val directories = chaptersDir.listFiles()?.filter { it.isDirectory && !it.name.endsWith(PARTIAL_SUFFIX) }.orEmpty()
+        return directories.any { dir ->
+            val metaFile = File(dir, META_NAME)
+            if (!metaFile.isFile) return@any false
+            val root = runCatching { DigQueueJson.parse(metaFile.readText(Charsets.UTF_8)) }.getOrNull() as? Map<*, *>
+                ?: return@any false
+            root["workId"] == expectedWork && root["episodeId"] == expectedEpisode && hasCompleteFiles(dir, root)
+        }
+    }
+
+    private fun hasCompleteFiles(dir: File, root: Map<*, *>): Boolean {
         val images = (root["images"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("file") as? String }
-        val expected = (root["expectedCount"] as? Number)?.toInt() ?: images.size
+        val expected = (root["imageCount"] as? Number)?.toInt() ?: (root["expectedCount"] as? Number)?.toInt() ?: images.size
         if (images.size < expected || expected <= 0) return false
         var valid = 0
         for (name in images) {
@@ -1384,6 +1443,8 @@ class DigDownloadQueue(
         @Volatile var nextUrl: String? = null,
         @Volatile var workId: String? = null,
         @Volatile var episodeId: String? = null,
+        @Volatile var sourceUrl: String? = null,
+        @Volatile var sourceCollectedAtMillis: Long? = null,
         val createdAt: Long,
         @Volatile var updatedAt: Long,
         @Volatile var missingOnly: Boolean = false,

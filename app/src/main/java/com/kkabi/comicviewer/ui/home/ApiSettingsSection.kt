@@ -108,6 +108,8 @@ fun ApiSettingsSection(onOriginChanged: () -> Unit = {}) {
     ApiActionRow(label = s.backupViewButton, onClick = { showBackup = true })
     ApiActionRow(label = s.restoreButton, onClick = { showRestore = true })
 
+    ConfiguredSiteSourcesSection(onSourcesChanged = { noteOriginChange() })
+
     ToggleRow(
         title = s.firecrawlTitle,
         hint = s.firecrawlHint,
