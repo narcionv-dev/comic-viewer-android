@@ -33,11 +33,15 @@ import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
 import com.kkabi.comicviewer.ui.theme.ThemeMode
+import com.kkabi.comicviewer.ui.viewer.AutoScrollSpeed
 import com.kkabi.comicviewer.ui.viewer.ReaderMode
+import com.kkabi.comicviewer.ui.viewer.ReaderUxModel
+import com.kkabi.comicviewer.ui.viewer.ReaderUxSettings
 import com.kkabi.comicviewer.ui.viewer.ScreenOrientation
 import com.kkabi.comicviewer.ui.viewer.ScreenOrientationSettings
 import com.kkabi.comicviewer.ui.viewer.SharpeningLevel
 import com.kkabi.comicviewer.ui.viewer.SharpeningSettings
+import com.kkabi.comicviewer.ui.viewer.TapZonePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -88,6 +92,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val orientationStore = ScreenOrientationSettings.create(application)
 
     /**
+     * P2-1 리더 UX 설정(자동 스크롤 속도·터치 영역 프리셋·야간 색온도)의 저장 창구.
+     * 선명화·화면 방향과 같은 `SharedPreferences("kkabi_reader")`에 키 3개만 더한다.
+     */
+    private val readerUxStore = ReaderUxSettings.create(application)
+
+    /**
      * 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 앱 전체가 함께 쓰는 하나이고,
      * 백그라운드에서도 이어지도록 포그라운드 서비스가 함께 깨어난다.
      */
@@ -119,6 +129,21 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * 뷰어가 이 값을 액티비티 `requestedOrientation`에 그대로 반영하고, 뷰어를 닫으면 자동으로 돌아간다.
      */
     var screenOrientation by mutableStateOf(orientationStore.current())
+        private set
+
+    /**
+     * 자동 스크롤 속도(느리게·보통·빠르게). 기본값은 저장된 값, 없으면 보통이다.
+     * 켜짐 상태는 회차마다 초기화하므로 여기서 들고 있지 않는다(화면 상태).
+     */
+    var autoScrollSpeed by mutableStateOf(readerUxStore.autoScrollSpeed())
+        private set
+
+    /** 터치 영역 프리셋. 기본값은 저장된 값, 없으면 [TapZonePreset.DEFAULT](기존 동작)다. */
+    var tapZonePreset by mutableStateOf(readerUxStore.tapZonePreset())
+        private set
+
+    /** 야간 색온도(0~100%). 0%면 오버레이를 그리지 않아 원본 그대로다. */
+    var nightWarmth by mutableStateOf(readerUxStore.nightWarmth())
         private set
 
     var favorites by mutableStateOf<List<FavoritesStore.Favorite>>(emptyList())
@@ -454,6 +479,31 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (screenOrientation == orientation) return
         screenOrientation = orientation
         orientationStore.set(orientation)
+    }
+
+    /** 자동 스크롤 속도를 바꾸고 바로 저장한다(돌고 있는 자동 스크롤은 다음 프레임부터 새 속도를 쓴다). */
+    fun chooseAutoScrollSpeed(speed: AutoScrollSpeed) {
+        if (autoScrollSpeed == speed) return
+        autoScrollSpeed = speed
+        readerUxStore.setAutoScrollSpeed(speed)
+    }
+
+    /** 터치 영역 프리셋을 바꾸고 바로 저장한다(기본값은 기존 동작 그대로). */
+    fun chooseTapZonePreset(preset: TapZonePreset) {
+        if (tapZonePreset == preset) return
+        tapZonePreset = preset
+        readerUxStore.setTapZonePreset(preset)
+    }
+
+    /**
+     * 야간 색온도를 바꾸고 바로 저장한다. 범위는 0~100%로 잘라 저장하고,
+     * 0%면 뷰어가 오버레이를 아예 그리지 않는다(원본과 픽셀 동일).
+     */
+    fun chooseNightWarmth(percent: Int) {
+        val clamped = ReaderUxModel.clampNightWarmth(percent)
+        if (nightWarmth == clamped) return
+        nightWarmth = clamped
+        readerUxStore.setNightWarmth(clamped)
     }
 
     // ------------------------------------------------------------ 다음 화 미리 받기
