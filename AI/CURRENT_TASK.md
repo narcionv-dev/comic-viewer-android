@@ -4,6 +4,92 @@
 
 ---
 
+## Task (2026-12-21) — P2-1 리더 UX: 자동 스크롤 · 터치 영역 · 야간 색온도 · 방향 복원 보강 (`feat/p2-1-reader-ux`)
+
+- 기준: `main` `c05ecb4`(PR #31 `P1-dig-ui` 병합본, P0+P1 완결) → 브랜치 `feat/p2-1-reader-ux` (**자동 병합 금지**)
+- 범위: **`ui/viewer/ReaderUxModel.kt`·`ReaderUxSettings.kt`·`ui/i18n/ReaderUiStrings.kt` 신규 + 리더 UX 연결(`ReaderScreen`·`ViewSettingsSheet`·`PagedReader`·`WebtoonReader`·`ZoomBox`·`ScreenOrientationSetting`·`ReaderViewModel`·`UiKit`) + 단위 테스트 + AI 문서.**
+  `core/`(`core/library/`·`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`)·`ui/i18n/Strings.kt`(`UiStrings`, JVM 255 인자 한도)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정. 새 권한·새 라이브러리 없음.
+- 협업: 까비가 `feat/p2-library-core`에서 `core/library/`를 병렬 진행 중 → `core/` 미접촉. 기존 화면 설정 저장은 `ui_settings`(백업 허용 9키)와 `kkabi_reader` SharedPreferences를 그대로 쓰고 새 키 3개는 `kkabi_reader`에만 둔다(백업 허용 목록과 충돌 없음).
+
+## Goal
+
+- P2-1 리더 UX 4종(자동 스크롤·터치 영역 프리셋·야간 색온도·화면 방향 고정 보강)과 접근성(확대 가드 포함)을 순수 Kotlin 모델([ReaderUxModel])로 분리하고 단위 테스트로 고정한다.
+- 자동 스크롤은 세로 웹툰에서만, ON/OFF+속도 3단계, 화면 탭 일시정지, 회차 변경 시 초기화, `LaunchedEffect` 안에서만 돌고 화면 이탈·비활성(ON_STOP)·확대·시트 열림 시 즉시 정리한다.
+- 터치 영역 프리셋의 기본(`DEFAULT`)은 기존 좌 1/3·가운데 1/3·우 1/3 동작과 완전히 같고(기존 `AutoNextChapter`와 등가 테스트), 좌우 넓게·상하·한 손 프리셋을 더한다.
+- 야간 색온도는 0%에서 오버레이를 아예 그리지 않아 원본과 픽셀이 같고, >0%에서만 터치를 통과하는 가벼운 따뜻한 오버레이를 그린다.
+- 화면 방향 고정은 기존 `ScreenOrientation`(자동·세로 고정·가로 고정)을 유지하되 `ScreenOrientationEffect`를 컴포지션 안 `DisposableEffect` + `isFinishing`/`isDestroyed` 가드 + 원래 방향 복원으로 보강한다(Activity는 로컬로만 찾고 ViewModel·정적 필드에 보관하지 않음).
+- TalkBack: 자동 스크롤 알약·페이지 스크러버 슬라이더·야간 색온도 슬라이더·탭 존 안내·설정 선택지에 `contentDescription`/`stateDescription`/`selected` 제공. 확대 중 단일 탭 페이지 넘김 차단(`ZoomBox`)·자동 스크롤 일시정지(`WebtoonReader.onZoomChange`).
+
+## Requirements (구현 결과)
+
+- `ui/viewer/ReaderUxModel.kt`(신규, 순수 Kotlin — Android/Compose import 0):
+  - `AutoScrollSpeed`(SLOW 50·NORMAL 95·FAST 160 dp/s, 기본 NORMAL, `parse`), `shouldAutoScroll(enabled, webtoonMode, restored, zoomed, foreground, loading, hudOpen)`, `autoScrollDeltaPx(speed, density, elapsedMillis)`(64ms 상한·양수 이동), `autoScrollOnChapterChange()`(=false), `toggleAutoScroll`
+  - `TapZoneAction`(PREV·MENU·NEXT), `TapZonePreset`(DEFAULT·SIDE_HALVES·TOP_BOTTOM·ONE_HAND, `parse`), `normalizeTapCoord`, `tapZoneAction(preset, x, y, reversed)`: 기본은 기존과 같은 좌 1/3·가운데 1/3·우 1/3(우→좌면 좌우 반전), 좌우 넓게는 좌우 45%·가운데 10%, 상하는 위/가운데/아래 1/3, 한 손은 하단 55% 다음·상단 왼쪽 이전·오른쪽 메뉴
+  - `WarmOverlay(red, green, blue, alpha)`·`clampNightWarmth(0~100)`·`parseNightWarmth`·`nightWarmthOverlay(percent)`(**0 이하 → null**, 1~100% 알파 0.32 비례, 호박색 255/147/41)
+  - `canChangeOrientation`/`canRestoreOrientation(isFinishing, isDestroyed)`·`orientationRequest`·`orientationRestore(original)`·`tapAllowedWhenZoomed`·`isWebtoonZoomed(scale > 1.01f)`
+- `ui/viewer/ReaderUxSettings.kt`(신규) — `SharedPreferences("kkabi_reader")` 키 3개(`reader_auto_scroll_speed`·`reader_tap_zone_preset`·`reader_night_warmth`)만 저장. `applicationContext` 기준, Activity 미보관. 자동 스크롤 켜짐 상태는 저장하지 않는다(회차마다 초기화). `ui_settings` 9키·`BackupEngine` 허용 목록 무접촉.
+- `ui/i18n/ReaderUiStrings.kt`(신규) — 자동 스크롤·터치 영역·야간 색온도·접근성 한국어 문구(`UiStrings` 무수정).
+- `ui/viewer/ReaderScreen.kt` — `autoScrollOn`(`remember(chapter.url)` + `autoScrollOnChapterChange()`), `webtoonZoomed`, `appForeground`(ON_STOP/ON_START) 상태. `LaunchedEffect(chapter.url, autoScrollRunning, autoScrollSpeed, listState)` 안에서만 `withFrameNanos`+`scrollBy` 루프(맨 아래 도달 시 자동 종료), 화면 탭(`onWebtoonTap`) 시 자동 스크롤 일시정지+바 표시. 상단 HUD `AutoScrollPill`(웹툰 모드), `NightWarmOverlay`(0%는 미표시, `pointerInput` 없음), `TapZoneGuide`가 프리셋별 배치, `PageScrubber` Slider에 semantics, `ViewSettingsSheet`에 새 값·콜백 연결.
+- `ui/viewer/ViewSettingsSheet.kt` — 웹툰 모드: 자동 스크롤 `ToggleRow`+속도 `PillChoiceGrid`, 페이지 모드: 터치 영역 프리셋 `PillChoiceGrid`+힌트, 공통: 야간 색온도 `Slider`(0~100, `contentDescription`·`stateDescription`).
+- `ui/viewer/PagedReader.kt` — `tapZonePreset` 파라미터(기본 `DEFAULT`), 정규화 좌표 `(x/width, y/height)`로 `ReaderUxModel.tapZoneAction` 매핑 후 PREV/MENU/NEXT 처리.
+- `ui/viewer/ZoomBox.kt` — 확대 중(`state.isZoomed`) 단일 탭 `onTap` 차단(`ReaderUxModel.tapAllowedWhenZoomed`). 확대 중 한 손가락 끌기 팬과 페이지 스와이프 충돌 방지 유지.
+- `ui/viewer/WebtoonReader.kt` — `onZoomChange` 콜백(`isWebtoonZoomed`), 확대 배율을 회차 단위(`remember(chapter.url)`)로 1배 초기화.
+- `ui/viewer/ScreenOrientationSetting.kt` — `ScreenOrientationEffect`를 `DisposableEffect(activity, orientation)`로 바꿔 적용·복원을 한 곳에서 수행. `remember(activity)`로 들어오기 전 방향을 기억하고 `onDispose`에서 그 값으로 복원, 적용/복원 전 `isFinishing`/`isDestroyed` 가드. Activity는 `LocalView.current` 컨텍스트에서 컴포지션 안 로컬로만 찾는다.
+- `ui/ReaderViewModel.kt` — `ReaderUxSettings` 연결: `autoScrollSpeed`·`tapZonePreset`·`nightWarmth` 상태와 `chooseAutoScrollSpeed`·`chooseTapZonePreset`·`chooseNightWarmth`(범위 클램프·`apply()` 저장).
+- `ui/components/UiKit.kt` — `PillChoiceGrid` 선택지에 `semantics { selected = active }` 추가(공용 접근성).
+- 테스트: `app/src/test/java/com/kkabi/comicviewer/ui/viewer/ReaderUxModelTest.kt`(신규 32건) — 속도 3단계·파싱, 자동 스크롤 실행 조건 전종·회차 초기화·프레임 이동량(밀도·상한), 기본 프리셋 ↔ 기존 `AutoNextChapter` 등가(11×2×2×101 좌표), 프리셋별 경계·반전·NaN 처리, 야간 색온도 0%=null·단조 증가·상한, 방향 매핑·되돌리기·가드, 확대 가드, 문구·`UiStrings` 무수정, `ReaderUxSettings` 영속·기본값·손상값·키 충돌, 컴파일 클래스 연결·누수 계약.
+
+## Files
+
+- 신규: `ui/viewer/ReaderUxModel.kt`, `ui/viewer/ReaderUxSettings.kt`, `ui/i18n/ReaderUiStrings.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/ui/viewer/ReaderUxModelTest.kt`
+- 수정: `ui/ReaderViewModel.kt`, `ui/components/UiKit.kt`, `ui/viewer/PagedReader.kt`, `ui/viewer/ReaderScreen.kt`, `ui/viewer/ScreenOrientationSetting.kt`, `ui/viewer/ViewSettingsSheet.kt`, `ui/viewer/WebtoonReader.kt`, `ui/viewer/ZoomBox.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `core/`(`core/library/`·`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `core/`·`UiStrings`·`build.gradle.kts`·워크플로·매니페스트·`res/values/strings.xml`·`pr12.diff` 수정 금지
+- 새 권한·새 라이브러리 도입 금지
+- Activity/Context를 ViewModel·정적 필드에 보관 금지, 전역 CoroutineScope·백그라운드 루프 금지
+- 야간 색온도 0%에서 오버레이·ColorFilter를 그리지 않는다 / 오버레이가 터치 입력을 받지 않는다
+- 자동 병합 금지(PR 단계 APK 없음)
+
+## Acceptance Criteria
+
+- [x] `ui/viewer/ReaderUxModel.kt`(순수 Kotlin, Android/Compose 참조 0) + `ui/i18n/ReaderUiStrings.kt`(`UiStrings` 무수정) 분리
+- [x] 자동 스크롤 ON/OFF·속도 3단계·화면 탭 일시정지·HUD 알약 토글·회차 변경 초기화·`LaunchedEffect` 정리(`ON_STOP` 포함)
+- [x] 터치 영역 프리셋 4종(기본 = 기존 동작 등가) + 정규화 좌표 → `TapZoneAction` 순수 함수·단위 테스트
+- [x] 야간 색온도 0~100% 슬라이더, 0%는 오버레이 없음(원본), >0%만 터치 통과 오버레이
+- [x] 화면 방향 고정: `DisposableEffect` 로컬 Activity + `isFinishing`/`isDestroyed` 가드 + 원래 방향 복원, 순수 매핑 모델 분리
+- [x] 접근성: 자동 스크롤 알약·페이지 스크러버·야간 색온도 슬라이더·탭 존 안내·설정 선택지 semantics, 확대 중 단일 탭 넘김 차단·자동 스크롤 정지
+- [x] `testDebugUnitTest` **900건 통과(실패 0, 오류 0, 86 스위트)** — 기존 868 + 신규 32 · `assembleDebug` 성공
+- [ ] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest assembleDebug --max-workers=1` → **900 tests, 0 failed, 0 errors, 0 skipped (86 suites)** — 기존 868 + 신규 `ReaderUxModelTest` 32
+- `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,242,425 bytes
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `ScreenOrientationEffect`는 `LocalView.current` 컨텍스트에서 호스트 Activity를 컴포지션 안에서만 로컬로 찾아 `DisposableEffect` 안에서 적용·복원한다(ViewModel·`remember`의 정적 필드·동반 객체에 저장 없음). `ReaderViewModel`은 기존처럼 `applicationContext`/`Application`만 사용하며 컴파일 클래스에 `Landroid/app/Activity;` 0건(테스트로 고정). `ReaderUxSettings`는 `applicationContext`의 `SharedPreferences`만 보관. |
+| `DisposableEffect` 방향 복원 | `DisposableEffect(activity, orientation)`가 적용하고 `onDispose`에서 `remember(activity)`로 기억한 들어오기 전 `requestedOrientation`(보통 `SCREEN_ORIENTATION_UNSPECIFIED`)으로 복원한다. 적용·복원 모두 `ReaderUxModel.canChangeOrientation`/`canRestoreOrientation`으로 `isFinishing`/`isDestroyed`를 확인해 끝나는 Activity를 건드리지 않는다(컴파일 클래스 검사로 고정). |
+| `LaunchedEffect` 자동 스크롤 정리 | 루프는 `ReaderScreen`의 `LaunchedEffect(chapter.url, autoScrollRunning, autoScrollSpeed, listState)` 안의 `withFrameNanos`+`scrollBy` 뿐이다. 화면 이탈(컴포지션 해제)·`ON_STOP`(`appForeground=false`)·확대(`webtoonZoomed`)·설정/큐 시트 열림·다음 화 로딩·화면 탭 일시정지·맨 아래 도달·회차 변경(`remember(chapter.url)`로 `autoScrollOn=false` 초기화) 시 즉시 취소된다. `DisposableEffect`로 남기는 스코프·타이머·전역 `GlobalScope` 0건. |
+| WebView / Bitmap | 새 WebView·Bitmap 없음. 야간 색온도는 `Box` 배경 Color 한 겹(`NightWarmOverlay`)뿐이고 0%면 아무것도 그리지 않으며 `pointerInput`·`clickable`를 붙이지 않아 터치·스크롤·핀치가 그대로 통과한다. |
+| 정적 상태 | `ReaderUxModel`은 상태 없는 `object`와 enum/불변 `data class`, `ReaderUiStrings`는 상수·순수 함수만이다. 가변 정적 상태·리스너 없음(컴파일 검사: `GlobalScope`·`MutableState` 0건). |
+| 화면 상태 정리 | `autoScrollOn`·`webtoonZoomed`는 `remember(chapter.url)` Compose 상태라 회차·화면 수명과 함께 사라진다. `appForeground`는 `remember` Boolean 하나. ViewModel의 새 설정 3종은 `SharedPreferences.apply()`로 메모리 반영 후 비동기 저장한다. |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- **PR**: 생성 후 갱신 예정 — `feat/p2-1-reader-ux` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/p2-1-reader-ux` · 기준 `main` `c05ecb4`
+- **로컬 검증**: `testDebugUnitTest assembleDebug --offline --max-workers=1` **900건 통과(실패 0, 86 스위트)** · `assembleDebug` 성공(13,242,425 bytes debug APK)
+- **참고**: 화면 방향 고정(`ScreenOrientation`·`ScreenOrientationSettings`·HUD 알약·설정 선택지)은 기존 기능이 이미 있어 그대로 유지하고, 요구된 `DisposableEffect` 적용·`isFinishing`/`isDestroyed` 가드·원래 방향 복원·순수 매핑 모델을 보강했다. `kkabi_reader`의 새 키 3개는 P0-1 백업 허용 목록 밖이다(백업 범위 확장은 후속).
+
+---
+
 ## Task (2026-12-21) — P1-dig-ui: 다운로드 큐 UI · 도메인 변경 안내 · 오류 카드 연동 (`feat/p1-dig-ui`)
 
 - 기준: `main` `8271eee`(PR #30 `P1 core/` 병합본) → 브랜치 `feat/p1-dig-ui` (**자동 병합 금지**)

@@ -7,7 +7,6 @@ import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import com.kkabi.comicviewer.ui.i18n.UiStrings
@@ -129,24 +128,35 @@ class ScreenOrientationSettings(private val prefs: SharedPreferences) {
 /**
  * 뷰어가 떠 있는 동안 액티비티의 화면 방향을 [orientation]으로 맞춘다.
  *
+ * - 현재 화면의 호스트 Activity는 [LocalView] 컨텍스트에서 **컴포지션 안에서만 로컬로** 찾는다.
+ *   ViewModel·정적 필드에 Activity/Context를 보관하지 않는다.
+ * - [DisposableEffect]가 값이 바뀌거나 화면을 나갈 때 `requestedOrientation`을 적용·복원한다.
+ *   적용·복원 전에는 [ReaderUxModel.canChangeOrientation]·[ReaderUxModel.canRestoreOrientation]으로
+ *   `isFinishing`/`isDestroyed`를 확인해 이미 끝나는 Activity는 건드리지 않는다.
  * - 값이 바뀌면 **즉시** 반영한다(자동 → 시스템, 세로·가로 → 고정). 액티비티의 `configChanges`에
  *   `orientation|screenSize`가 있어 화면이 다시 만들어지지 않고, Compose 상태(읽던 자리·모드)도 그대로다.
- * - 뷰어가 사라지면(홈으로 돌아가거나 소설/만화 리더를 닫으면) `SCREEN_ORIENTATION_UNSPECIFIED`로
- *   되돌려 홈·브라우저는 다시 시스템을 따른다.
+ * - 리더에 들어오기 전 액티비티가 갖고 있던 방향([originalOrientation], 보통 시스템 기본
+ *   `SCREEN_ORIENTATION_UNSPECIFIED`)으로 되돌려 홈·브라우저는 다시 시스템을 따른다.
  */
 @Composable
 fun ScreenOrientationEffect(orientation: ScreenOrientation) {
     val view = LocalView.current
     val activity = remember(view) { view.context.findHostActivity() }
-
-    LaunchedEffect(activity, orientation) {
-        activity?.requestedOrientation = orientation.activityOrientation
+    // 이 화면에 들어오기 전 액티비티가 갖고 있던 방향. 컴포지션 안에서만 기억한다.
+    val originalOrientation = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 
-    // 이 화면이 사라지면 시스템 기본(자동)으로 돌려놓는다. 화면이 곧 사라지므로 UI 변경은 하지 않는다.
-    DisposableEffect(activity) {
+    DisposableEffect(activity, orientation) {
+        val target = activity
+        if (target != null && ReaderUxModel.canChangeOrientation(target.isFinishing, target.isDestroyed)) {
+            target.requestedOrientation = ReaderUxModel.orientationRequest(orientation)
+        }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            // 화면을 나가거나 방향이 바뀌면 원래 방향으로 되돌린 뒤, 새 값은 다음 효과가 적용한다.
+            if (target != null && ReaderUxModel.canRestoreOrientation(target.isFinishing, target.isDestroyed)) {
+                target.requestedOrientation = ReaderUxModel.orientationRestore(originalOrientation)
+            }
         }
     }
 }

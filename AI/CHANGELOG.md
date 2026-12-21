@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-21 (P2-1 리더 UX: 자동 스크롤·터치 영역·야간 색온도·방향 복원 보강 — `ui/viewer/`, `feat/p2-1-reader-ux`)
+- **날짜**: 2026-12-21
+- **작업 내용**:
+  - `ui/viewer/ReaderUxModel.kt`(신규, 순수 Kotlin) — `AutoScrollSpeed`(SLOW 50·NORMAL 95·FAST 160 dp/s, 기본 NORMAL, `parse`), `shouldAutoScroll(enabled, webtoonMode, restored, zoomed, foreground, loading, hudOpen)`, `autoScrollDeltaPx`(밀도·64ms 상한), `autoScrollOnChapterChange()`(=false), `toggleAutoScroll`; `TapZoneAction`(PREV/MENU/NEXT)·`TapZonePreset`(DEFAULT·SIDE_HALVES·TOP_BOTTOM·ONE_HAND, `parse`)·`normalizeTapCoord`·`tapZoneAction(preset, x, y, reversed)`(기본은 기존 좌/가운데/우 1/3 등가, 좌우 넓게 45/10/45%, 상하 1/3, 한 손 하단 55% 다음); `WarmOverlay`·`clampNightWarmth`·`parseNightWarmth`·`nightWarmthOverlay`(0%=null, 1~100% 알파 0.32 비례 호박색); `canChangeOrientation`/`canRestoreOrientation`·`orientationRequest`·`orientationRestore`·`tapAllowedWhenZoomed`·`isWebtoonZoomed`
+  - `ui/viewer/ReaderUxSettings.kt`(신규) — `SharedPreferences("kkabi_reader")` 키 3개(`reader_auto_scroll_speed`·`reader_tap_zone_preset`·`reader_night_warmth`)만 영속 저장(applicationContext 기준, 자동 스크롤 켜짐 상태는 저장 안 함). `ui_settings` 9키·`core/backup` 허용 목록 무접촉
+  - `ui/i18n/ReaderUiStrings.kt`(신규) — 자동 스크롤·터치 영역·야간 색온도·접근성 한국어 문구(`UiStrings` 무수정)
+  - `ui/viewer/ReaderScreen.kt` — `autoScrollOn`(회차마다 `autoScrollOnChapterChange()`로 초기화)·`webtoonZoomed`·`appForeground`(ON_STOP/ON_START), `LaunchedEffect` 안 `withFrameNanos`+`scrollBy` 자동 스크롤 루프(맨 아래서 종료), 화면 탭(`onWebtoonTap`) 시 일시정지, 상단 HUD `AutoScrollPill`, `NightWarmOverlay`(0% 미표시·터치 통과), `TapZoneGuide` 프리셋별 표시+semantics, `PageScrubber` Slider semantics, `ViewSettingsSheet` 새 값·콜백 연결
+  - `ui/viewer/ViewSettingsSheet.kt` — 웹툰 모드 자동 스크롤 `ToggleRow`+속도 선택, 페이지 모드 터치 영역 프리셋 선택+힌트, 공통 야간 색온도 `Slider`(0~100, `contentDescription`·`stateDescription`)
+  - `ui/viewer/PagedReader.kt` — `tapZonePreset`(기본 `DEFAULT`), 정규화 좌표 → `ReaderUxModel.tapZoneAction`으로 PREV/MENU/NEXT 처리(기존 `AutoNextChapter` 등가 테스트 통과)
+  - `ui/viewer/ZoomBox.kt` — 확대 중 단일 탭 `onTap` 차단(`tapAllowedWhenZoomed`), 확대 중 한 손가락 팬과 페이지 스와이프 충돌 방지 유지
+  - `ui/viewer/WebtoonReader.kt` — `onZoomChange` 알림(`isWebtoonZoomed`), 확대 배율 회차 단위 초기화
+  - `ui/viewer/ScreenOrientationSetting.kt` — `ScreenOrientationEffect`를 `DisposableEffect(activity, orientation)`로 적용·복원 일원화, `remember(activity)`로 들어오기 전 방향을 기억해 `onDispose`에서 복원, `isFinishing`/`isDestroyed` 가드, Activity는 `LocalView.current`에서 컴포지션 안 로컬로만 찾음
+  - `ui/ReaderViewModel.kt` — `ReaderUxSettings` 연결: `autoScrollSpeed`·`tapZonePreset`·`nightWarmth` 상태, `chooseAutoScrollSpeed`·`chooseTapZonePreset`·`chooseNightWarmth`
+  - `ui/components/UiKit.kt` — `PillChoiceGrid` 선택지에 `semantics { selected = active }`
+  - 테스트: `app/src/test/java/com/kkabi/comicviewer/ui/viewer/ReaderUxModelTest.kt`(신규 32건) — 속도·자동 스크롤 조건/초기화/이동량, 기본 프리셋 ↔ 기존 `AutoNextChapter` 등가(11×2×2×101), 프리셋별 경계·반전·NaN, 야간 색온도 0%=null·단조·상한, 방향 매핑·복원·가드, 확대 가드, `ReaderUiStrings`·`UiStrings` 무수정, `ReaderUxSettings` 영속·손상값·키 충돌, 컴파일 클래스 연결·누수 계약
+- **변경 파일**: 신규 `ui/viewer/{ReaderUxModel,ReaderUxSettings}.kt`, `ui/i18n/ReaderUiStrings.kt`, 테스트 `ui/viewer/ReaderUxModelTest.kt`; 수정 `ui/ReaderViewModel.kt`, `ui/components/UiKit.kt`, `ui/viewer/{PagedReader,ReaderScreen,ScreenOrientationSetting,ViewSettingsSheet,WebtoonReader,ZoomBox}.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: P2-1 리더 UX — 자동 스크롤(속도·탭 일시정지·회차 초기화·LaunchedEffect 정리), 터치 영역 프리셋(기본=기존 동작), 야간 색온도(0%=원본), 방향 고정 안전 복원, TalkBack·확대 제스처 가드
+- **테스트 결과**: `/workspace/toolchain/g.sh --offline testDebugUnitTest assembleDebug --max-workers=1` **900건 통과(실패 0, 오류 0, 0 스킵, 86 스위트)** — 기존 868 + 신규 32, `assembleDebug` 성공(13,242,425 bytes debug APK)
+- **주의사항**: `core/`·`ui/i18n/Strings.kt`(`UiStrings`)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정, 새 권한·라이브러리 없음. `kkabi_reader` 새 키 3개는 P0-1 백업 허용 목록 밖(기존 9키 백업 흐름 유지). 기존 리더 동작(기본 터치 영역·자동 넘김·확대·방향 알약·저장 큐·오류 안내) 유지. 실기기 확인은 병합 뒤 최종 APK에서(에뮬레이터 없음). 자동 병합하지 않음.
+
 ## 2026-12-21 (P1-dig-ui: 다운로드 큐 UI·도메인 변경 안내·오류 카드 연동 — `ui/dig/`, `feat/p1-dig-ui`)
 - **날짜**: 2026-12-21
 - **작업 내용**:
