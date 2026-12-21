@@ -71,8 +71,9 @@ private const val NEXT_FOOTER_KEY = "next-chapter-footer"
 /**
  * 세로 웹툰 모드. 이미지를 여백 없이 이어 붙여 한 번에 훑어 읽는다.
  *
- * - 한 번 탭: 상·하단 바 토글
+ * - 한 번 탭: 상·하단 바 토글(자동 스크롤 중이면 화면 쪽이 일시정지로 연결한다)
  * - 더블탭·핀치: 확대(1~3배). 확대한 동안 옆으로 끌면 좌우로 옮겨 볼 수 있다.
+ *   확대 상태는 [onZoomChange]로 알려 주어 자동 스크롤이 멈추고, 회차가 바뀌면 1배로 돌아간다.
  * - 세로 스크롤은 목록이, 가로 끌기는 확대 이동이 맡아 서로 부딪히지 않는다.
  * - 다음 화가 있으면 맨 아래에 전환 푸터를 붙인다. 맨 아래에 머물면 [AutoNextChapter.DWELL_MILLIS] 뒤,
  *   푸터를 탭하거나 한 번 더 당기면 곧바로 [onNextChapter]를 부른다(화당 1회).
@@ -95,12 +96,17 @@ fun WebtoonReader(
     nextChapterLabel: String = "",
     nextChapterTapLabel: String = "",
     nextChapterLoadingLabel: String = "",
+    onZoomChange: (Boolean) -> Unit = {},
     onNextChapter: () -> Unit = {},
     onLastChapter: () -> Unit = {},
     onUserInteract: () -> Unit = {}
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var panX by remember { mutableFloatStateOf(0f) }
+    // 확대 배율은 회차마다 1배에서 시작한다(다음 화로 넘어가면 이전 화의 확대가 남지 않게).
+    var scale by remember(chapter.url) { mutableFloatStateOf(1f) }
+    var panX by remember(chapter.url) { mutableFloatStateOf(0f) }
+    // 확대(1배 초과) 상태가 바뀔 때만 화면에 알린다 — 자동 스크롤이 확대 중에는 멈추도록.
+    val zoomed = ReaderUxModel.isWebtoonZoomed(scale)
+    LaunchedEffect(zoomed) { onZoomChange(zoomed) }
 
     // 화당 한 번만 다음 화를 연다. 새 화가 열리면(chapter.url 변경) 다시 열린다.
     var fired by remember(chapter.url) { mutableStateOf(false) }

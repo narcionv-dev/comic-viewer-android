@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -202,7 +204,8 @@ fun <T> PillChoiceGrid(
                             .weight(1f)
                             .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(50))
-                            .clickable { onSelect(option) },
+                            .clickable { onSelect(option) }
+                            .semantics { this.selected = active },
                         shape = RoundedCornerShape(50),
                         color = container,
                         contentColor = content,

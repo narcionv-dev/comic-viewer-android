@@ -17,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +76,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,9 +86,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -121,6 +125,7 @@ import com.kkabi.comicviewer.ui.home.modeShortLabel
 import com.kkabi.comicviewer.ui.i18n.DigUiStrings
 import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
+import com.kkabi.comicviewer.ui.i18n.ReaderUiStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
 import com.kkabi.comicviewer.ui.i18n.pageCounter
 import com.kkabi.comicviewer.ui.theme.Coral400
@@ -178,6 +183,14 @@ fun ReaderScreen(
     // 회전도 같은 이유로 화 키를 쓰지 않는다. 저장된 각도가 늦게 도착해도 화면이 바로 따라간다.
     var rotationDegrees by rememberSaveable { mutableStateOf<Int?>(null) }
     val rotation = Rotation.ofDegrees(rotationDegrees ?: vm.settings.rotation)
+
+    // P2-1 리더 UX: 자동 스크롤 켜짐 상태는 회차마다 꺼진 상태로 시작한다(다음 화에서 저절로 내려가지 않게).
+    // 속도·터치 영역·야간 색온도는 사용자 설정이라 저장본(vm)에서 읽는다.
+    var autoScrollOn by remember(chapter.url) { mutableStateOf(ReaderUxModel.autoScrollOnChapterChange()) }
+    // 세로 웹툰 확대(핀치 줌) 상태. 확대 중에는 자동 스크롤을 멈춘다(WebtoonReader가 알려 준다).
+    var webtoonZoomed by remember(chapter.url) { mutableStateOf(false) }
+    // 앱이 앞에 있는지(ON_STOP이면 자동 스크롤 루프를 즉시 멈춘다).
+    var appForeground by remember { mutableStateOf(true) }
 
     var barsVisible by remember { mutableStateOf(true) }
     var imageIndex by rememberSaveable(chapter.url) { mutableIntStateOf(0) }
@@ -271,6 +284,41 @@ fun ReaderScreen(
         snapshotFlow { state.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { imageIndex = it }
+    }
+
+    // P2-1 자동 스크롤: 웹툰 모드에서만, 화면이 살아 있고 앱이 앞에 있을 때만 돈다.
+    // 루프는 이 LaunchedEffect 안에서만 돌고, 화면을 나가거나(컴포지션 해제) · 백그라운드(ON_STOP) ·
+    // 확대 · 설정 시트 열림 · 화면 탭 일시정지로 조건이 꺼지면 즉시 취소된다(백그라운드 루프·RAM 누수 없음).
+    val autoScrollDensity = LocalDensity.current.density
+    val autoScrollRunning = ReaderUxModel.shouldAutoScroll(
+        enabled = autoScrollOn,
+        webtoonMode = mode == ReaderMode.WEBTOON,
+        restored = restored,
+        zoomed = webtoonZoomed,
+        foreground = appForeground,
+        loading = vm.state.loading,
+        hudOpen = sheetOpen || digSheetOpen
+    )
+    val autoScrollListState = listState
+    LaunchedEffect(chapter.url, autoScrollRunning, vm.autoScrollSpeed, autoScrollListState) {
+        if (!autoScrollRunning) return@LaunchedEffect
+        val state = autoScrollListState ?: return@LaunchedEffect
+        var lastFrame = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val elapsedMs = ((now - lastFrame) / 1_000_000L)
+                .coerceIn(0L, ReaderUxModel.AUTO_SCROLL_MAX_FRAME_MS)
+            lastFrame = now
+            val delta = ReaderUxModel.autoScrollDeltaPx(vm.autoScrollSpeed, autoScrollDensity, elapsedMs)
+            if (delta <= 0f) continue
+            val consumed = state.scrollBy(delta)
+            if (!state.canScrollForward && consumed < delta) {
+                // 맨 아래에 닿으면 자동 스크롤을 멈춘다(다음 화 넘김은 기존 자동 넘김 규칙에 맡긴다).
+                autoScrollOn = false
+                notify(ReaderUiStrings.autoScrollAtEnd)
+                break
+            }
+        }
     }
 
     val currentPage = pagerState?.currentPage ?: imageIndex
@@ -438,9 +486,11 @@ fun ReaderScreen(
     val cacheCleared = remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         cacheCleared.value = true
+        appForeground = false
         vm.clearTempCache()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        appForeground = true
         if (cacheCleared.value) {
             cacheCleared.value = false
             vm.prefetchNext(chapter.nextUrl)
@@ -500,6 +550,8 @@ fun ReaderScreen(
         if (next == mode) return
         imageIndex = currentImageIndex
         modeName = next.name
+        // 자동 스크롤은 세로 웹툰 전용이다 — 다른 모드로 바꾸면 꺼 둔다.
+        if (next != ReaderMode.WEBTOON) autoScrollOn = false
         // 홈 설정의 "기본 읽기 모드"는 건드리지 않고, 마지막으로 쓴 모드만 저장한다.
         // 다음 화·새 화·앱 재실행에서도 같은 모드로 이어진다.
         vm.chooseModeForSession(next)
@@ -531,6 +583,46 @@ fun ReaderScreen(
      */
     fun toggleOrientationQuick() {
         changeOrientation(vm.screenOrientation.quickToggle(landscapeNow))
+    }
+
+    /** 자동 스크롤을 켜거나 끈다(설정 시트 토글). 켜짐은 세로 웹툰 모드에서만 유효하다. */
+    fun setAutoScroll(on: Boolean) {
+        if (!on) {
+            if (autoScrollOn) {
+                autoScrollOn = false
+                notify(ReaderUiStrings.autoScrollPaused)
+            }
+            return
+        }
+        if (mode != ReaderMode.WEBTOON) {
+            notify(ReaderUiStrings.autoScrollWebtoonOnly)
+            return
+        }
+        autoScrollOn = true
+        notify(ReaderUiStrings.autoScrollStarted)
+    }
+
+    /** HUD 알약의 자동 스크롤 빠른 토글. */
+    fun toggleAutoScroll() {
+        setAutoScroll(!autoScrollOn)
+    }
+
+    /** 세로 웹툰 화면 탭: 자동 스크롤 중이면 멈추고 바를 보여 준다. 그렇지 않으면 바를 토글한다. */
+    fun onWebtoonTap() {
+        if (autoScrollOn) {
+            autoScrollOn = false
+            barsVisible = true
+            notify(ReaderUiStrings.autoScrollPaused)
+        } else {
+            barsVisible = !barsVisible
+        }
+    }
+
+    /** 터치 영역 프리셋을 바꾼다. 기본값은 기존 좌·중앙·우 동작 그대로다. */
+    fun changeTapZonePreset(next: TapZonePreset) {
+        if (next == vm.tapZonePreset) return
+        vm.chooseTapZonePreset(next)
+        notify(ReaderUiStrings.tapZoneChangedFormat.format(ReaderUiStrings.tapZoneLabel(next)))
     }
 
     // 화 전체 새로고침. 실패한 이미지까지 모두 다시 받고, 회차(이미지 목록)도 다시 읽어 온다.
@@ -592,9 +684,10 @@ fun ReaderScreen(
                         nextChapterLabel = strings.autoNextHint,
                         nextChapterTapLabel = strings.autoNextTap,
                         nextChapterLoadingLabel = strings.autoNextLoading,
+                        onZoomChange = { webtoonZoomed = it },
                         onNextChapter = ::requestNextChapter,
                         onLastChapter = { notify(strings.lastChapter) },
-                        onToggleBars = { barsVisible = !barsVisible },
+                        onToggleBars = ::onWebtoonTap,
                         onReportSize = vm::onImageSize,
                         onImageDecodeFailure = if (offlineChapter) {
                             { index -> vm.reportDigImageDecodeFailure(chapter.url, index) }
@@ -614,6 +707,7 @@ fun ReaderScreen(
                         hasNextChapter = chapter.hasNext,
                         nextChapterLoading = vm.state.loading,
                         restored = restored,
+                        tapZonePreset = vm.tapZonePreset,
                         onNextChapter = ::requestNextChapter,
                         onLastPage = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },
@@ -627,10 +721,15 @@ fun ReaderScreen(
             }
         }
 
+        // 야간 색온도: 0%면 아무것도 그리지 않는다(원본 그대로). > 0%일 때만 따뜻한 색조를 덧입히고,
+        // 터치 입력을 받지 않아 스크롤·탭·핀치에 간섭하지 않는다.
+        NightWarmOverlay(percent = vm.nightWarmth)
+
         // 좌·중앙·우 탭 존 안내(페이지 단위 모드에서만 의미가 있다)
         if (mode != ReaderMode.WEBTOON) {
             TapZoneGuide(
                 visible = guideVisible,
+                preset = vm.tapZonePreset,
                 reversed = AutoNextChapter.tapReversed(mode, order == HalfOrder.RL),
                 strings = strings,
                 onDismiss = { guideVisible = false }
@@ -800,6 +899,8 @@ fun ReaderScreen(
                 isFavorite = isFavorite,
                 rotation = rotation,
                 orientation = vm.screenOrientation,
+                autoScrollVisible = mode == ReaderMode.WEBTOON,
+                autoScrollOn = autoScrollOn,
                 refreshLabel = strings.refresh,
                 downloadState = downloadState,
                 onBack = onBack,
@@ -811,6 +912,7 @@ fun ReaderScreen(
                 },
                 onRotate = { changeRotation(rotation.next()) },
                 onToggleOrientation = ::toggleOrientationQuick,
+                onToggleAutoScroll = ::toggleAutoScroll,
                 onOpenSettings = { sheetOpen = true },
                 onDownload = onDownloadClick,
                 digSnapshot = digSnapshot,
@@ -891,10 +993,18 @@ fun ReaderScreen(
             tapZoneGuide = vm.settings.tapZoneGuide,
             hideSmallImages = vm.settings.hideSmallImages,
             sharpening = vm.sharpeningLevel,
+            autoScroll = autoScrollOn,
+            autoScrollSpeed = vm.autoScrollSpeed,
+            tapZonePreset = vm.tapZonePreset,
+            nightWarmth = vm.nightWarmth,
             onMode = ::changeMode,
             onOrder = ::changeOrder,
             onRotation = ::changeRotation,
             onOrientation = ::changeOrientation,
+            onToggleAutoScroll = ::setAutoScroll,
+            onAutoScrollSpeed = vm::chooseAutoScrollSpeed,
+            onTapZonePreset = ::changeTapZonePreset,
+            onNightWarmth = vm::chooseNightWarmth,
             onToggleFinished = {
                 vm.setFinished(chapter.url, chapter.title, !isFinished) {
                     notify(if (!isFinished) strings.markedFinished else strings.unmarkedFinished)
@@ -929,6 +1039,32 @@ fun ReaderScreen(
             onDismissNotice = vm::dismissDigNotice
         )
     }
+}
+
+// ---------------------------------------------------------------- 야간 색온도
+
+/**
+ * 야간 색온도 오버레이.
+ *
+ * - 0%([ReaderUxModel.nightWarmthOverlay]가 null)면 **아무것도 그리지 않는다** — 원본과 픽셀이 같다.
+ * - > 0%일 때만 화면을 덮는 따뜻한 색조 상자를 하나 그린다.
+ * - 이 상자에는 `pointerInput`·`clickable`를 붙이지 않아 터치·스크롤·핀치 입력이 그대로 아래 본문으로 통과한다.
+ */
+@Composable
+private fun NightWarmOverlay(percent: Int) {
+    val overlay = ReaderUxModel.nightWarmthOverlay(percent) ?: return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Color(
+                    red = overlay.red / 255f,
+                    green = overlay.green / 255f,
+                    blue = overlay.blue / 255f,
+                    alpha = overlay.alpha
+                )
+            )
+    )
 }
 
 // ---------------------------------------------------------------- 창(시스템 바·화면 유지)
@@ -999,6 +1135,8 @@ private fun TopReaderBar(
     isFavorite: Boolean,
     rotation: Rotation,
     orientation: ScreenOrientation,
+    autoScrollVisible: Boolean,
+    autoScrollOn: Boolean,
     refreshLabel: String,
     downloadState: DownloadState?,
     onBack: () -> Unit,
@@ -1006,6 +1144,7 @@ private fun TopReaderBar(
     onToggleFavorite: () -> Unit,
     onRotate: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onToggleAutoScroll: () -> Unit,
     onOpenSettings: () -> Unit,
     onDownload: () -> Unit,
     digSnapshot: DigQueueSnapshot,
@@ -1098,6 +1237,10 @@ private fun TopReaderBar(
                 orientation = orientation,
                 onClick = onToggleOrientation
             )
+            if (autoScrollVisible) {
+                Spacer(Modifier.width(6.dp))
+                AutoScrollPill(active = autoScrollOn, onClick = onToggleAutoScroll)
+            }
             Spacer(Modifier.weight(1f))
             DigQueueBadge(
                 snapshot = digSnapshot,
@@ -1254,6 +1397,50 @@ private fun OrientationPill(
     }
 }
 
+/**
+ * 위 HUD의 자동 스크롤 알약(세로 웹툰 모드에서만 보인다).
+ * 켜져 있으면 강조 색으로 표시하고, 누르면 켜기/일시정지를 오간다.
+ */
+@Composable
+private fun AutoScrollPill(active: Boolean, onClick: () -> Unit) {
+    val description = ReaderUiStrings.autoScrollPillDescription(active)
+    val actionLabel = if (active) {
+        ReaderUiStrings.autoScrollActionPause
+    } else {
+        ReaderUiStrings.autoScrollActionStart
+    }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = actionLabel, onClick = onClick)
+            .semantics {
+                contentDescription = description
+                stateDescription = if (active) {
+                    ReaderUiStrings.autoScrollStateOn
+                } else {
+                    ReaderUiStrings.autoScrollStateOff
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (active) Coral400.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+            contentColor = if (active) Color(0xFF1A0B05) else Color.White
+        ) {
+            Text(
+                text = ReaderUiStrings.autoScrollPill,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 /** HUD 위에 얹는 작은 알약(모드·페이지). 어두운 바탕에서도 읽히도록 흰 계열만 쓴다. */
 @Composable
 private fun HudPill(text: String, emphasized: Boolean = false) {
@@ -1387,7 +1574,12 @@ private fun PageScrubber(page: Int, pageCount: Int, onSeek: (Int) -> Unit) {
                 onValueChange = { value -> onSeek(value.roundToInt()) },
                 valueRange = 0f..(safeCount - 1).toFloat(),
                 interactionSource = interaction,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = ReaderUiStrings.pageScrubberDescription
+                        stateDescription = ReaderUiStrings.pageScrubberState(safePage + 1, safeCount)
+                    },
                 colors = SliderDefaults.colors(
                     thumbColor = Coral400,
                     activeTrackColor = Coral400,
@@ -1524,13 +1716,18 @@ private fun ChapterStep(
 // ---------------------------------------------------------------- 탭 존 안내
 
 /**
- * 좌·중앙·우 탭 존 안내. 화면을 한 번 탭하면(또는 잠시 뒤) 스스로 사라진다.
- * 일본 만화(우→좌)로 읽는 중이면 좌우 화살표 방향을 바꿔 보여 준다.
- * 반반 보기는 반쪽 순서가 읽는 순서를 이미 정하므로 뒤집지 않는다([AutoNextChapter.tapReversed]).
+ * 탭 존 안내. 화면을 한 번 탭하면(또는 잠시 뒤) 스스로 사라진다.
+ *
+ * - [TapZonePreset.DEFAULT]·[TapZonePreset.SIDE_HALVES]: 좌·중앙·우 세 칸. 일본 만화(우→좌)로 읽는 중이면
+ *   좌우 화살표 방향을 바꿔 보여 준다. 반반 보기는 반쪽 순서가 읽는 순서를 이미 정하므로 뒤집지 않는다
+ *   ([AutoNextChapter.tapReversed]).
+ * - [TapZonePreset.TOP_BOTTOM]: 위·가운데·아래 세 칸.
+ * - [TapZonePreset.ONE_HAND]: 위쪽 왼편 이전 · 오른편 메뉴, 아래 넓은 칸 다음.
  */
 @Composable
 private fun TapZoneGuide(
     visible: Boolean,
+    preset: TapZonePreset,
     reversed: Boolean,
     strings: UiStrings,
     onDismiss: () -> Unit
@@ -1548,29 +1745,82 @@ private fun TapZoneGuide(
                     detectTapGestures { onDismiss() }
                 }
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 90.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ZonePanel(
-                    label = if (reversed) strings.tapZoneNext else strings.tapZonePrev,
-                    arrowRight = reversed,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(10.dp))
-                ZonePanel(
-                    label = strings.tapZoneCenter,
-                    arrowRight = null,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(10.dp))
-                ZonePanel(
-                    label = if (reversed) strings.tapZonePrev else strings.tapZoneNext,
-                    arrowRight = !reversed,
-                    modifier = Modifier.weight(1f)
-                )
+            when (preset) {
+                TapZonePreset.TOP_BOTTOM -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 90.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ZonePanel(
+                        label = strings.tapZonePrev,
+                        arrowRight = null,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ZonePanel(
+                        label = strings.tapZoneCenter,
+                        arrowRight = null,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ZonePanel(
+                        label = strings.tapZoneNext,
+                        arrowRight = null,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                TapZonePreset.ONE_HAND -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 90.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.weight(0.45f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ZonePanel(
+                            label = strings.tapZonePrev,
+                            arrowRight = null,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ZonePanel(
+                            label = strings.tapZoneCenter,
+                            arrowRight = null,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    ZonePanel(
+                        label = strings.tapZoneNext,
+                        arrowRight = null,
+                        modifier = Modifier.weight(0.55f)
+                    )
+                }
+
+                TapZonePreset.DEFAULT, TapZonePreset.SIDE_HALVES -> Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 90.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ZonePanel(
+                        label = if (reversed) strings.tapZoneNext else strings.tapZonePrev,
+                        arrowRight = reversed,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    ZonePanel(
+                        label = strings.tapZoneCenter,
+                        arrowRight = null,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    ZonePanel(
+                        label = if (reversed) strings.tapZonePrev else strings.tapZoneNext,
+                        arrowRight = !reversed,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -1586,6 +1836,9 @@ private fun ZonePanel(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.10f))
+            .semantics(mergeDescendants = true) {
+                contentDescription = ReaderUiStrings.tapZoneDescription(label)
+            }
             .padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

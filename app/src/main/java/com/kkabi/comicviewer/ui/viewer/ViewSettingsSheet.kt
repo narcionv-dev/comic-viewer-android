@@ -26,6 +26,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -35,6 +37,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
@@ -49,7 +55,9 @@ import com.kkabi.comicviewer.ui.home.modeHint
 import com.kkabi.comicviewer.ui.home.modeLabel
 import com.kkabi.comicviewer.ui.home.modeShortLabel
 import com.kkabi.comicviewer.ui.i18n.DigUiStrings
+import com.kkabi.comicviewer.ui.i18n.ReaderUiStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
+import kotlin.math.roundToInt
 
 /**
  * 뷰어의 보기 설정 시트.
@@ -59,8 +67,11 @@ import com.kkabi.comicviewer.ui.i18n.UiStrings
  * - 화면 방향(자동·세로 고정·가로 고정)은 기기 화면을 붙잡아 두는 설정이다(본문을 돌리는 「화면 회전」과 다르다).
  * - 화면 선명화(끔·약함·보통·강함)는 고른 즉시 뷰어 그림에 적용된다(Android 13+).
  * - 화면 꺼짐 방지·탭 존 안내·작은 이미지 숨김은 읽는 동안의 불편을 줄이는 스위치다.
- * - 모드·방향·회전은 저장돼 다음 화를 열거나 앱을 다시 켜도 같은 값으로 시작한다.
- *   (읽기 모드는 홈 설정의 "기본 읽기 모드"를 덮어쓰지 않고 이번 실행 동안만 이어진다.)
+ * - P2-1 리더 UX: 세로 웹툰의 「자동 스크롤」(켜기·속도 3단계), 페이지 모드의 「터치 영역」 프리셋
+ *   (기본·좌우 넓게·상하·한 손), 모든 모드의 「야간 색온도」(0% = 오버레이 없음, 원본 그대로).
+ * - 모드·방향·회전과 P2-1 설정은 저장돼 다음 화를 열거나 앱을 다시 켜도 같은 값으로 시작한다.
+ *   (읽기 모드는 홈 설정의 "기본 읽기 모드"를 덮어쓰지 않고 이번 실행 동안만 이어진다.
+ *   자동 스크롤 켜짐 상태만 예외로 회차마다 꺼진 상태로 시작한다.)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +86,10 @@ fun ViewSettingsSheet(
     tapZoneGuide: Boolean,
     hideSmallImages: Boolean,
     sharpening: SharpeningLevel,
+    autoScroll: Boolean,
+    autoScrollSpeed: AutoScrollSpeed,
+    tapZonePreset: TapZonePreset,
+    nightWarmth: Int,
     onMode: (ReaderMode) -> Unit,
     onOrder: (HalfOrder) -> Unit,
     onRotation: (Rotation) -> Unit,
@@ -84,6 +99,10 @@ fun ViewSettingsSheet(
     onToggleTapZoneGuide: (Boolean) -> Unit,
     onToggleHideSmallImages: (Boolean) -> Unit,
     onSharpening: (SharpeningLevel) -> Unit,
+    onToggleAutoScroll: (Boolean) -> Unit,
+    onAutoScrollSpeed: (AutoScrollSpeed) -> Unit,
+    onTapZonePreset: (TapZonePreset) -> Unit,
+    onNightWarmth: (Int) -> Unit,
     onDismiss: () -> Unit,
     digSnapshot: DigQueueSnapshot? = null,
     onAddToDigQueue: (() -> Unit)? = null,
@@ -185,6 +204,52 @@ fun ViewSettingsSheet(
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp)
             )
 
+            if (mode == ReaderMode.WEBTOON) {
+                // P2-1 자동 스크롤: 세로 웹툰에서만 의미가 있다. 켜짐 상태는 회차마다 초기화된다.
+                SectionLabel(ReaderUiStrings.autoScroll)
+                ToggleRow(
+                    title = ReaderUiStrings.autoScrollToggle,
+                    hint = ReaderUiStrings.autoScrollHint,
+                    checked = autoScroll,
+                    onCheckedChange = onToggleAutoScroll
+                )
+                Text(
+                    text = ReaderUiStrings.autoScrollSpeed,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                )
+                PillChoiceGrid(
+                    options = AutoScrollSpeed.entries,
+                    selected = autoScrollSpeed,
+                    onSelect = onAutoScrollSpeed,
+                    columns = 3,
+                    label = { speed -> ReaderUiStrings.autoScrollSpeedLabel(speed) }
+                )
+            } else {
+                // P2-1 터치 영역 프리셋: 페이지 모드(가로 1장·2장·반반)에서만 의미가 있다.
+                SectionLabel(ReaderUiStrings.tapZones)
+                PillChoiceGrid(
+                    options = TapZonePreset.entries,
+                    selected = tapZonePreset,
+                    onSelect = onTapZonePreset,
+                    columns = 2,
+                    label = { preset -> ReaderUiStrings.tapZoneLabel(preset) }
+                )
+                Text(
+                    text = ReaderUiStrings.tapZoneHint(tapZonePreset),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                )
+                Text(
+                    text = ReaderUiStrings.tapZonesHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+
             SectionLabel(strings.appearance)
             ToggleRow(
                 title = strings.keepScreenOn,
@@ -203,6 +268,41 @@ fun ViewSettingsSheet(
                 hint = strings.hideSmallImagesHint,
                 checked = hideSmallImages,
                 onCheckedChange = onToggleHideSmallImages
+            )
+
+            // P2-1 야간 색온도: 0%면 오버레이를 아예 그리지 않아 원본 그대로다.
+            SectionLabel(ReaderUiStrings.nightWarmth)
+            val warmth = nightWarmth.coerceIn(0, ReaderUxModel.NIGHT_WARMTH_MAX)
+            Text(
+                text = ReaderUiStrings.nightWarmthValue(warmth),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+            Slider(
+                value = warmth.toFloat(),
+                onValueChange = { value ->
+                    onNightWarmth(value.roundToInt().coerceIn(0, ReaderUxModel.NIGHT_WARMTH_MAX))
+                },
+                valueRange = 0f..ReaderUxModel.NIGHT_WARMTH_MAX.toFloat(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = ReaderUiStrings.nightWarmthSliderDescription
+                        stateDescription = ReaderUiStrings.nightWarmthState(warmth)
+                    },
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.primary,
+                    activeTrackColor = colors.primary,
+                    inactiveTrackColor = colors.outlineVariant.copy(alpha = 0.5f)
+                )
+            )
+            Text(
+                text = ReaderUiStrings.nightWarmthHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp)
             )
 
             // 화면 선명화: 고른 즉시 뷰어 그림에 반영된다(이미지를 다시 받지 않고 GPU에서 처리).

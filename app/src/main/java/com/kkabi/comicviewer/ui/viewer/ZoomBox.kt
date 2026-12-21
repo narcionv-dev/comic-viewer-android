@@ -104,6 +104,8 @@ class ZoomState {
  *
  * - 한 손가락 탭은 [onTap]으로, 두 손가락 제스처만 확대/이동으로 먹는다.
  *   그래서 한 손가락 스와이프는 바깥의 페이지 넘김이 그대로 받는다.
+ * - 확대(핀치 줌) 상태에서는 단일 탭을 페이지 넘김으로 넘기지 않는다([ReaderUxModel.tapAllowedWhenZoomed]).
+ *   확대한 동안에는 한 손가락 끌기가 화면 이동(팬)을 맡아 페이지 스와이프와 겹치지 않는다.
  * - [onDoubleTap]이 없으면 더블탭은 확대/원복을 토글한다.
  */
 @Composable
@@ -122,14 +124,20 @@ fun ZoomBox(
                 val area = Size(size.width.toFloat(), size.height.toFloat())
                 if (doubleTapZoom) {
                     detectTapGestures(
-                        onTap = { position -> onTap?.invoke(position) },
+                        onTap = { position ->
+                            if (ReaderUxModel.tapAllowedWhenZoomed(state.isZoomed)) onTap?.invoke(position)
+                        },
                         onDoubleTap = {
                             if (onDoubleTap != null) onDoubleTap() else state.toggle(area)
                         }
                     )
                 } else {
                     // 페이지 넘김이 바로 반응하도록 더블탭 대기 없이 한 번 탭만 받는다.
-                    detectTapGestures(onTap = { position -> onTap?.invoke(position) })
+                    detectTapGestures(
+                        onTap = { position ->
+                            if (ReaderUxModel.tapAllowedWhenZoomed(state.isZoomed)) onTap?.invoke(position)
+                        }
+                    )
                 }
             }
             .pointerInput(state) {
