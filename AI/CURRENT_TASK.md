@@ -61,12 +61,13 @@
 - [x] `NextChapterPreloader`와 역할 분리(다음 화 vs 현재 화), `DigDownloadQueue` 무접촉
 - [x] P2-2 경합 보완 — 「필터 초기화」 시 `queryInput` 동기화 + 늦은 디바운스 `setLibraryQuery` 차단, 단위 테스트 3건
 - [x] `testDebugUnitTest` **1008건 통과(실패 0, 오류 0, 0 스킵, 90 스위트)** — 기존 983 + 신규 25 · `assembleDebug` 성공
-- [ ] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+- [x] PR CI 통과 (`Build APK` run `50705841379` success) · 검수·`main` 병합(까비)·실기기 확인(에뮬레이터 없음) 대기
 
 ## Test Result
 
 - 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest assembleDebug --max-workers=1` → **1008 tests, 0 failed, 0 errors, 0 skipped (90 suites)** — 기존 983 + 신규 `ReaderPreloadTest` 22 + `LibraryUiModelTest` 3
 - `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,305,257 bytes
+- PR CI: `Build APK` run `50705841379` (head `44287b1`) **success** — `assembleDebug`·서명 확인 포함
 
 ## RAM 누수 점검 (필수 항목)
 
@@ -83,8 +84,9 @@
 
 ## Final Result
 
-- **PR**: (제출 후 기록)
-- **브랜치**: `feat/p2-4-reader-preload` (기준 `main` `84797f4`) · **커밋**: 구현 커밋 + 문서 커밋
+- **PR**: [#35](https://github.com/narcionv-dev/comic-viewer-android/pull/35) — `feat/p2-4-reader-preload` → `main` (**자동 병합하지 않음**)
+- **브랜치**: `feat/p2-4-reader-preload` (기준 `main` `84797f4`) · **커밋**: 구현 `9109c8e` + 문서 `44287b1` (+ 이 Final Result 문서 커밋)
+- **PR CI**: `Build APK` run `50705841379` (head `44287b1`) **success**
 - **변경 파일**: 신규 `ui/viewer/{ReaderPreloadPlan,ReaderImagePreloader}.kt`, 테스트 `ui/viewer/ReaderPreloadTest.kt`; 수정 `ui/viewer/{ComicImages,ChapterImage,PagedReader,WebtoonReader,ReaderScreen}.kt`, `ui/home/{LibraryUiModel,HomeScreen}.kt`, 테스트 `ui/home/LibraryUiModelTest.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
 - **로컬 검증**: `testDebugUnitTest` **1008/1008 통과(실패 0, 오류 0, 0 스킵, 90 스위트, 신규 25건)** · `assembleDebug` 성공(13,305,257 bytes debug APK)
 - **무수정 확인**: `core/`(`core/dig/*` 포함), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff` 무변경 · 새 권한·라이브러리 없음 · Coil 2.7.0 API만 사용
