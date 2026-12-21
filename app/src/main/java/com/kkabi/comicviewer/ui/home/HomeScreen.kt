@@ -74,6 +74,8 @@ import com.kkabi.comicviewer.core.SeriesFolder
 import com.kkabi.comicviewer.core.SeriesFolders
 import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 import com.kkabi.comicviewer.core.export.ShareExportResult
+import com.kkabi.comicviewer.core.library.LibraryFilterState
+import com.kkabi.comicviewer.core.library.LibraryItemMapper
 import com.kkabi.comicviewer.localapi.CookTap
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.browser.BrowserState
@@ -99,6 +101,7 @@ import com.kkabi.comicviewer.ui.dig.DigQueueSheet
 import com.kkabi.comicviewer.ui.error.ErrorUi
 import com.kkabi.comicviewer.ui.i18n.DigUiStrings
 import com.kkabi.comicviewer.ui.i18n.ErrorUiStrings
+import com.kkabi.comicviewer.ui.i18n.LibraryUiStrings
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
 import com.kkabi.comicviewer.ui.i18n.ShareStrings
 import com.kkabi.comicviewer.ui.i18n.UiStrings
@@ -112,6 +115,7 @@ import com.kkabi.comicviewer.ui.share.QuickShare
 import com.kkabi.comicviewer.ui.theme.Amber300
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.Teal300
+import kotlinx.coroutines.delay
 
 /** 홈의 두 구역. 위쪽 세그먼트로 만화와 소설을 오간다(브라우저는 두 구역이 함께 쓴다). */
 enum class HomeSection { COMIC, NOVEL }
@@ -477,7 +481,17 @@ fun HomeScreen(
                             )
 
                             2 -> LibraryList(
-                                items = vm.library,
+                                library = vm.library,
+                                favorites = vm.favorites,
+                                downloads = downloads,
+                                recents = vm.recent,
+                                filter = vm.libraryFilter,
+                                onQueryChange = vm::setLibraryQuery,
+                                onFilterChange = vm::updateLibraryFilter,
+                                onResetFilter = {
+                                    vm.resetLibraryFilter()
+                                    notify(LibraryUiStrings.filtersReset)
+                                },
                                 onOpen = open,
                                 onRemove = { url ->
                                     vm.removeFromLibrary(url)
@@ -753,7 +767,14 @@ private fun FavoriteList(
 
 @Composable
 private fun LibraryList(
-    items: List<FavoritesStore.LibraryEntry>,
+    library: List<FavoritesStore.LibraryEntry>,
+    favorites: List<FavoritesStore.Favorite>,
+    downloads: List<DownloadedChapterSummary>,
+    recents: List<ReaderPositionStore.RecentChapter>,
+    filter: LibraryFilterState,
+    onQueryChange: (String) -> Unit,
+    onFilterChange: (LibraryFilterState) -> Unit,
+    onResetFilter: () -> Unit,
     onOpen: (String) -> Unit,
     onRemove: (String) -> Unit,
     onClear: () -> Unit
@@ -761,7 +782,15 @@ private fun LibraryList(
     val strings = LocalStrings.current
     // "보관함 비우기"는 되돌릴 수 없으므로 확인 창을 거친다(즐겨찾기·저장본은 지우지 않는다는 것도 함께 알린다).
     var pendingClear by remember { mutableStateOf(false) }
-    if (items.isEmpty()) {
+
+    // P2-2: 저장소 네 곳(보관함·즐겨찾기·저장본·최근 기록)을 주소 기준으로 합친 뒤
+    // LibraryQueryEngine.apply로 검색·필터·정렬한 목록을 그린다(계산은 순수 모델이 맡는다).
+    val merged = remember(library, favorites, downloads, recents) {
+        LibraryItemMapper.merge(library, favorites, downloads, recents)
+    }
+    val result = remember(merged, filter) { LibraryUiModel.query(merged, filter) }
+
+    if (merged.isEmpty()) {
         EmptyState(
             icon = Icons.Filled.Home,
             title = strings.emptyLibraryTitle,
@@ -769,26 +798,65 @@ private fun LibraryList(
         )
         return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)
-    ) {
-        item(key = "library-clear") {
-            LibraryClearRow(count = items.size, onClick = { pendingClear = true })
+
+    // 검색어 입력: 글자는 바로 보여 주되 상태 반영은 잠깐(디바운스) 뒤에 한다. 비우면 즉시 반영.
+    var queryInput by rememberSaveable { mutableStateOf(filter.query) }
+    LaunchedEffect(queryInput) {
+        val applied = filter.query
+        if (queryInput != applied) {
+            val wait = LibraryUiModel.debounceMillis(applied, queryInput)
+            if (wait > 0L) delay(wait)
+            onQueryChange(queryInput)
         }
-        items(items = items, key = { it.url }) { item ->
-            val badge = if (item.finished) strings.finished else strings.reading
-            val time = if (item.lastReadAt > 0L) relativeTime(item.lastReadAt, strings) else ""
-            ChapterCard(
-                title = item.title,
-                subtitle = listOf(badge, time).filter { it.isNotBlank() }.joinToString(" · "),
-                seed = item.url,
-                fraction = null,
-                badgeText = if (item.finished) badge else null,
-                onOpen = { onOpen(item.url) },
-                onRemove = { onRemove(item.url) }
+    }
+    // 「필터 초기화」·복원처럼 밖에서 바뀐 검색어를 입력칸에 맞춘다.
+    LaunchedEffect(filter.query) {
+        if (filter.query != queryInput) queryInput = filter.query
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        LibraryFilterBar(
+            state = filter,
+            queryInput = queryInput,
+            summary = result.summary,
+            onQueryInputChange = { queryInput = it },
+            onStateChange = onFilterChange,
+            onReset = onResetFilter
+        )
+        Spacer(Modifier.height(8.dp))
+        if (result.items.isEmpty()) {
+            // 항목은 있지만 검색·필터로 모두 걸러진 경우: 안내 + 「필터 초기화」 버튼
+            LibraryEmptyResultView(
+                empty = result.emptyResult,
+                onReset = onResetFilter,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                item(key = "library-clear") {
+                    LibraryClearRow(count = library.size, onClick = { pendingClear = true })
+                }
+                items(items = result.items, key = { it.url }) { item ->
+                    val time = if (item.lastReadAtMillis > 0L) relativeTime(item.lastReadAtMillis, strings) else ""
+                    ChapterCard(
+                        title = item.title,
+                        subtitle = LibraryUiModel.cardSubtitle(item, time),
+                        seed = item.url,
+                        fraction = null,
+                        badgeText = LibraryUiModel.cardBadgePill(item),
+                        onOpen = { onOpen(item.url) },
+                        onRemove = { onRemove(item.url) }
+                    )
+                }
+            }
         }
     }
 
@@ -796,7 +864,7 @@ private fun LibraryList(
         AlertDialog(
             onDismissRequest = { pendingClear = false },
             title = { Text(strings.libraryClearTitle) },
-            text = { Text(strings.libraryClearBody.format(items.size)) },
+            text = { Text(strings.libraryClearBody.format(library.size)) },
             confirmButton = {
                 TextButton(
                     onClick = {

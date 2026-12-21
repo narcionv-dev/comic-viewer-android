@@ -24,6 +24,9 @@ import com.kkabi.comicviewer.core.dig.DigDownloadQueue
 import com.kkabi.comicviewer.core.dig.DigEnqueueRequest
 import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
 import com.kkabi.comicviewer.core.export.ShareExportResult
+import com.kkabi.comicviewer.core.library.LibraryFilterState
+import com.kkabi.comicviewer.core.library.LibraryReadFilter
+import com.kkabi.comicviewer.core.library.LibrarySort
 import com.kkabi.comicviewer.download.DownloadCenter
 import com.kkabi.comicviewer.localapi.ApiSettings
 import com.kkabi.comicviewer.ui.dig.DigNotice
@@ -31,6 +34,9 @@ import com.kkabi.comicviewer.ui.dig.DigUiModel
 import com.kkabi.comicviewer.ui.error.ErrorUi
 import com.kkabi.comicviewer.ui.data.AppSettings
 import com.kkabi.comicviewer.ui.data.SettingsStore
+import com.kkabi.comicviewer.ui.home.LibraryFilterSettings
+import com.kkabi.comicviewer.ui.home.LibraryToggle
+import com.kkabi.comicviewer.ui.home.LibraryUiModel
 import com.kkabi.comicviewer.ui.i18n.AppLanguage
 import com.kkabi.comicviewer.ui.theme.ThemeMode
 import com.kkabi.comicviewer.ui.viewer.AutoScrollSpeed
@@ -98,6 +104,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val readerUxStore = ReaderUxSettings.create(application)
 
     /**
+     * P2-2 보관함 검색·필터·정렬 상태의 저장 창구.
+     * 선명화·화면 방향·리더 UX와 같은 `SharedPreferences("kkabi_reader")`의 키 하나(`library_filter_state`)만
+     * 쓴 JSON 문자열 상태를 앱을 다시 켜거나 화면을 돌아와도 되살린다.
+     */
+    private val libraryFilterStore = LibraryFilterSettings.create(application)
+
+    /**
      * 회차 묶음 저장(지금 화부터 5·10·20·50·100화). 앱 전체가 함께 쓰는 하나이고,
      * 백그라운드에서도 이어지도록 포그라운드 서비스가 함께 깨어난다.
      */
@@ -150,6 +163,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     var library by mutableStateOf<List<FavoritesStore.LibraryEntry>>(emptyList())
+        private set
+
+    /**
+     * P2-2 보관함 검색·필터·정렬 상태(검색어·읽음 필터·다운로드/즐겨찾기 토글·정렬).
+     * 바꾸면 [libraryFilterStore]에 바로 저장되어 앱을 다시 켜거나 화면에 돌아와도 이어진다.
+     */
+    var libraryFilter by mutableStateOf(libraryFilterStore.current())
         private set
 
     var recent by mutableStateOf<List<ReaderPositionStore.RecentChapter>>(emptyList())
@@ -385,6 +405,46 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 refreshRecent()
             }
         }
+    }
+
+    // ------------------------------------------------------------ P2-2 보관함 검색·필터·정렬
+
+    /** 보관함 필터 상태를 통째로 바꾸고 바로 저장한다(검색어는 다듬어서 보관). */
+    fun updateLibraryFilter(state: LibraryFilterState) {
+        val normalized = LibraryUiModel.normalize(state)
+        if (libraryFilter == normalized) return
+        libraryFilter = normalized
+        libraryFilterStore.set(normalized)
+    }
+
+    /** 보관함 검색어만 바꾼다(빈 값·공백뿐이면 검색 없음). */
+    fun setLibraryQuery(query: String) {
+        updateLibraryFilter(LibraryUiModel.withQuery(libraryFilter, query))
+    }
+
+    /** 보관함 읽음 상태 필터를 고른다(전체·안 읽음·읽음·읽는 중·완결). */
+    fun chooseLibraryReadFilter(filter: LibraryReadFilter) {
+        updateLibraryFilter(LibraryUiModel.withReadFilter(libraryFilter, filter))
+    }
+
+    /** 「다운로드 완료」 토글을 켜고 끈다. */
+    fun toggleLibraryDownloadedOnly() {
+        updateLibraryFilter(LibraryUiModel.withToggle(libraryFilter, LibraryToggle.DOWNLOADED))
+    }
+
+    /** 「즐겨찾기」 토글을 켜고 끈다. */
+    fun toggleLibraryFavoritesOnly() {
+        updateLibraryFilter(LibraryUiModel.withToggle(libraryFilter, LibraryToggle.FAVORITES))
+    }
+
+    /** 보관함 정렬을 바꾼다(최근 읽은 순·제목 순). */
+    fun chooseLibrarySort(sort: LibrarySort) {
+        updateLibraryFilter(LibraryUiModel.withSort(libraryFilter, sort))
+    }
+
+    /** 보관함 검색어·필터·정렬을 모두 기본값으로 되돌린다(빈 결과의 「필터 초기화」). */
+    fun resetLibraryFilter() {
+        updateLibraryFilter(LibraryUiModel.reset())
     }
 
     fun setFinished(url: String, title: String, finished: Boolean, onResult: () -> Unit = {}) {

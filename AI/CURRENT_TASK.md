@@ -4,6 +4,90 @@
 
 ---
 
+## Task (2026-12-21) — P2-2 ui: 보관함 검색·필터·정렬 UI (`feat/p2-2-library-ui`)
+
+- 기준: `main` `2c69cbd`(PR #33 `P2-1` + PR #32 `P2-2 core/` 병합본) → 브랜치 `feat/p2-2-library-ui` (**자동 병합 금지**)
+- 범위: **`ui/home/LibraryUiModel.kt`·`LibraryFilterSettings.kt`·`LibraryFilterBar.kt`·`ui/i18n/LibraryUiStrings.kt` 신규 + 보관함 연결(`HomeScreen`·`ReaderViewModel`) + 단위 테스트 + AI 문서.**
+  `core/`(`core/library/`·`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`)·`ui/i18n/Strings.kt`(`UiStrings`, JVM 255 인자 한도)·`app/build.gradle.kts`·`.github/workflows/*`·`AndroidManifest.xml`·`res/values/strings.xml`·`pr12.diff` 무수정. 새 권한·새 라이브러리 없음.
+- 협업: 까비의 `core/library/` 공개 API(`LibraryItem`·`LibraryReadFilter`·`LibrarySort`·`LibraryFilterState`·`LibraryQueryEngine`·`LibraryItemMapper`)를 그대로 위에 붙이고 `core/`는 건드리지 않는다. 필터 상태는 `SharedPreferences("kkabi_reader")`의 새 키 `library_filter_state` 하나에만 둔다(`ui_settings` 백업 허용 9키·`core/backup` 허용 목록 무접촉).
+
+## Goal
+
+- 보관함(서재) 탭에 **검색창(제목·작가)·읽음 상태 필터 칩·토글 칩·정렬 선택·결과 요약·빈 결과 안내(필터 초기화)**를 붙이고, `LibraryItemMapper.merge(library, favorites, downloads, recents)` + `LibraryQueryEngine.apply(items, state)` 흐름을 기존 홈 화면과 자연스럽게 연결한다.
+- 순수 Kotlin UI 모델([LibraryUiModel])로 `LibraryFilterState` ↔ 화면 표시 상태(칩 목록·요약·빈 결과·카드 배지)·검색어 디바운스/즉시 반영 규칙을 분리해 단위 테스트로 고정한다.
+- 필터·정렬·검색 상태를 `SharedPreferences("kkabi_reader")`의 `library_filter_state`(=`LibraryFilterState.toJson()`)로 저장·복원해 앱 재실행·화면 복귀에도 유지한다.
+- 기존 기능(최근 기록·즐겨찾기·오프라인 저장됨 폴더·카드 열기/삭제·보관함 비우기·다운로드/즐겨찾기·저장 큐·오류 카드·브라우저 창)은 그대로 유지한다.
+
+## Requirements (구현 결과)
+
+- `ui/home/LibraryUiModel.kt`(신규, 순수 Kotlin — Android/Compose import 0):
+  - `sanitizeQuery`(빈 값·공백 → "", 최대 200자), `debounceMillis(previous, new)`(입력 중 220ms, 비우기·같은 값 → 0ms 즉시), `isImmediateQuery`, `displayQuery`, `normalize`
+  - 상태 변환: `withQuery`·`withReadFilter`·`withSort`·`withDownloadedOnly`·`withFavoritesOnly`·`withToggle`·`reset`·`filterActive`
+  - 칩 목록: `readFilterChips`(전체·안 읽음·읽음·읽는 중·완결), `toggleChips`(다운로드 완료·즐겨찾기), `sortChips`(최근 읽은 순·제목 순) — `LibraryReadFilterChip`·`LibraryToggleChip`·`LibrarySortChip`
+  - 결과: `summary(total, shown)` = "전체 N · 표시 M", `emptyResult(total, shown)`(total > 0 && shown == 0일 때만 visible, 「필터 초기화」 라벨), `query(items, state)`가 `LibraryQueryEngine.apply` 결과에 total/shown/summary/emptyResult/filterActive를 붙여 `LibraryQueryResult`로 돌려줌
+  - 카드: `badgeOf`/`badgeLabel`(완독·읽는 중·안 읽음)·`cardSubtitle`·`cardBadgePill`(완독만 알약)
+- `ui/i18n/LibraryUiStrings.kt`(신규): 검색창·필터 칩·토글·정렬·요약·빈 결과·배지·접근성 한국어 문구(`UiStrings` 무수정, 255 인자 한도 유지).
+- `ui/home/LibraryFilterSettings.kt`(신규) — `SharedPreferences("kkabi_reader")` 키 `library_filter_state` 하나에 `LibraryFilterState.toJson()` 저장, `fromJson(raw)` 복원(깨진 값·모르는 enum은 기본값). `applicationContext` 기준, Activity 미보관, `ui_settings` 9키·백업 허용 목록 무접촉.
+- `ui/home/LibraryFilterBar.kt`(신규) — `LibraryFilterBar`(검색창 + 읽음 필터 칩 줄 + 토글/정렬 칩 줄 + "전체 N · 표시 M" 요약·「필터 초기화」), `LibraryFilterChip`(`selected`·`contentDescription`·`stateDescription` semantics), `LibraryEmptyResultView`(빈 결과 안내 + 44dp 「필터 초기화」 버튼).
+- `ui/ReaderViewModel.kt` — `libraryFilter` 상태(`libraryFilterStore.current()`로 init에서 복원), `updateLibraryFilter`·`setLibraryQuery`·`chooseLibraryReadFilter`·`toggleLibraryDownloadedOnly`·`toggleLibraryFavoritesOnly`·`chooseLibrarySort`·`resetLibraryFilter`(바꾸면 바로 저장).
+- `ui/home/HomeScreen.kt` — 보관함 탭(`LibraryList`)이 `LibraryItemMapper.merge(vm.library, vm.favorites, downloads, vm.recent)` → `LibraryUiModel.query(merged, vm.libraryFilter)`를 그린다. 검색 입력은 `rememberSaveable` 입력값 + `LaunchedEffect` `delay(debounceMillis)`로 디바운스(비우면 즉시), 필터 초기화·복원 시 입력칸 동기화. 결과 0건이면 `LibraryEmptyResultView`, 목록 카드는 기존 `ChapterCard`·`LibraryClearRow`·비우기 확인 대화상자 그대로 사용. "필터 초기화" 시 `LibraryUiStrings.filtersReset` 스낵바.
+- 테스트: `app/src/test/java/com/kkabi/comicviewer/ui/home/LibraryUiModelTest.kt`(신규 29건) — 칩 3종·상태 변환·검색어 정리/200자·디바운스/즉시·filterActive·요약·빈 결과·`merge`→`query` 엔진 등가(기본/읽음 5종/토글/검색/작가/AND/제목 정렬/0건/빈 목록)·배지·`LibraryUiStrings`·`UiStrings` 무수정·`LibraryFilterSettings` 왕복/손상/정리/키 충돌·컴파일 클래스 연결·누수 계약.
+
+## Files
+
+- 신규: `ui/home/LibraryUiModel.kt`, `ui/home/LibraryFilterSettings.kt`, `ui/home/LibraryFilterBar.kt`, `ui/i18n/LibraryUiStrings.kt`, 테스트 `app/src/test/java/com/kkabi/comicviewer/ui/home/LibraryUiModelTest.kt`
+- 수정: `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- 무변경 확인: `core/`(`core/library/`·`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff`
+
+## Do Not
+
+- `core/`·`UiStrings`·`build.gradle.kts`·워크플로·매니페스트·`res/values/strings.xml`·`pr12.diff` 수정 금지
+- 새 권한·새 라이브러리 도입 금지
+- Activity/Context를 ViewModel·정적 필드에 보관 금지, 전역 CoroutineScope·백그라운드 루프 금지
+- 기존 목록 탭(최근·즐겨찾기·저장됨)·카드 동작·보관함 비우기·오프라인 저장·즐겨찾기·저장 큐·오류 안내 흐름 변경 금지
+- 자동 병합 금지(PR 단계 APK 없음)
+
+## Acceptance Criteria
+
+- [x] `ui/home/LibraryUiModel.kt`(순수 Kotlin, Android/Compose 참조 0) + `ui/i18n/LibraryUiStrings.kt`(`UiStrings` 무수정) 분리
+- [x] 검색창(제목·작가 실시간 검색 + 지우기)·읽음 상태 필터 칩 5종·토글 칩 2종·정렬 2종·"전체 N · 표시 M" 요약
+- [x] `LibraryItemMapper.merge` + `LibraryQueryEngine.apply` 연동, 결과 0건 시 빈 결과 안내 + 「필터 초기화」 버튼
+- [x] `SharedPreferences("kkabi_reader")` `library_filter_state`에 `toJson()` 저장·`fromJson()` 복원(깨진 값 기본값)
+- [x] TalkBack `contentDescription`/`selected`/`stateDescription` 접근성 라벨
+- [x] `testDebugUnitTest` **983건 통과(실패 0, 오류 0, 0 스킵, 89 스위트)** — 기존 954 + 신규 29 · `assembleDebug` 성공
+- [ ] PR CI 통과·검수·`main` 병합(까비) · 실기기 확인(에뮬레이터 없음)
+
+## Test Result
+
+- 로컬: `/workspace/toolchain/g.sh --offline testDebugUnitTest assembleDebug --max-workers=1` → **983 tests, 0 failed, 0 errors, 0 skipped (89 suites)** — 기존 954 + 신규 `LibraryUiModelTest` 29(0.4s)
+- `assembleDebug` 성공 — `app/build/outputs/apk/debug/app-debug.apk` 13,282,045 bytes
+
+## RAM 누수 점검 (필수 항목)
+
+| 점검 | 결과 |
+| --- | --- |
+| Activity/Context 보관 | **없음.** `LibraryUiModel`·`LibraryUiStrings`·화면 모델(`LibraryQueryResult`·`LibraryEmptyResult`·칩 모델)은 순수 Kotlin 불변 값·문자열이라 Android·Context·View·Composable을 참조하지 않는다(컴파일 클래스 검사: `Landroid/`·Compose UI·`MutableState`·`FavoritesStore` 0건). `LibraryFilterSettings`는 `applicationContext`의 `SharedPreferences`만 보관하고 Context·Activity 필드를 남기지 않는다(컴파일 검사: `Landroid/app/Activity;` 0건). `ReaderViewModel`은 기존처럼 `applicationContext`/`Application`만 쓰며 `libraryFilterStore`(SharedPreferences)와 값 상태만 들고 있다(`Landroid/app/Activity;` 0건). |
+| 코루틴·스코프 | 새 전역 스코프·스레드 없음(`GlobalScope` 0건 — 컴파일 검사). 검색어 디바운스는 `HomeScreen`의 `LaunchedEffect(queryInput)` 안 `delay` 하나뿐이라 입력이 바뀌거나 보관함 탭·화면이 사라지면 함께 취소된다. 별도 `DisposableEffect` 스코프·타이머·리스너 없음. |
+| 상태 정리 | 검색 입력값 `queryInput`은 `rememberSaveable` Compose 상태 하나(화면 수명과 함께 사라짐). `merged`·`result`는 `remember(library, favorites, downloads, recents)`·`remember(merged, filter)`로 계산한 목록 참조만 들며, 회전·화면 이탈로 컴포지션이 풀리면 함께 버려진다(정적 필드·싱글턴 보관 없음). `libraryFilter`는 검색어·필터 5값뿐인 작은 불변 데이터 클래스 하나. |
+| WebView / Bitmap | 새 WebView·Bitmap 없음(`LibraryUiModel`·`LibraryFilterBar`·`LibraryFilterSettings` 컴파일 검사 WebView 0건). 보관함 목록 카드는 기존 `ChapterCard`(표지 모노그램) 그대로다. |
+| 정적 상태 | `LibraryUiStrings`는 `const val`·순수 함수만, `LibraryUiModel`은 상태 없는 `object`와 enum/불변 `data class`, `LibraryFilterSettings`는 `SharedPreferences` 참조 하나(기존 `ReaderUxSettings`와 같은 패턴). 가변 정적 상태·리스너 등록 없음. |
+| 저장 쓰기 | `SharedPreferences.apply()` — 메모리 반영 후 디스크 쓰기는 백그라운드라 입력 중 화면을 막지 않는다. 한 줄 JSON(최대 검색어 200자)만 쓴다. |
+| 결론 | **새 누수 요인 0건** |
+
+## Final Result
+
+- **PR**: [#34](https://github.com/narcionv-dev/comic-viewer-android/pull/34) — `feat/p2-2-library-ui` → `main` (**자동 병합 금지**)
+- **브랜치**: `feat/p2-2-library-ui` (기준 `main` `2c69cbd`) · **커밋**: 구현 `efe406e` + 이 Final Result 문서 커밋
+- **변경 파일**: 신규 `ui/home/{LibraryUiModel,LibraryFilterSettings,LibraryFilterBar}.kt`, `ui/i18n/LibraryUiStrings.kt`, 테스트 `ui/home/LibraryUiModelTest.kt`; 수정 `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **로컬 검증**: `testDebugUnitTest` **983/983 통과(실패 0, 오류 0, 0 스킵, 89 스위트, 신규 29건)** · `assembleDebug` 성공(13,282,045 bytes debug APK)
+- **무수정 확인**: `core/`(`core/library/`·`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff` 무변경 · 새 권한·라이브러리 없음
+- **RAM 누수 요인 0건** — 순수 Kotlin 모델(Activity/Compose 참조 0), `applicationContext` SharedPreferences, `LaunchedEffect` 디바운스만, 새 WebView·Bitmap·정적 가변 상태 없음
+- **PR CI**: `Build APK` run `50701966829` 성공(`assembleDebug`)
+- **남은 것**: 검수·`main` 병합(까비) · 실기기에서 검색·필터·정렬·빈 결과 초기화·앱 재실행 후 상태 복원 확인(에뮬레이터 없음)
+- **참고**: `kkabi_reader`의 새 키 `library_filter_state`는 P0-1 백업 허용 목록 밖(기존 9키 백업 흐름 유지) · 기존 탭·카드·삭제·즐겨찾기·저장 큐·오류 안내 흐름 유지
+
+---
+
 ## Task (2026-12-21) — P2-1 리더 UX: 자동 스크롤 · 터치 영역 · 야간 색온도 · 방향 복원 보강 (`feat/p2-1-reader-ux`)
 
 - 기준: `main` `c05ecb4`(PR #31 `P1-dig-ui` 병합본, P0+P1 완결) → 브랜치 `feat/p2-1-reader-ux` (**자동 병합 금지**)
