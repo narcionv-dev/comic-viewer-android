@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -801,17 +802,46 @@ private fun LibraryList(
 
     // 검색어 입력: 글자는 바로 보여 주되 상태 반영은 잠깐(디바운스) 뒤에 한다. 비우면 즉시 반영.
     var queryInput by rememberSaveable { mutableStateOf(filter.query) }
+    // 디바운스가 끝난 뒤 비교할 최신 적용 검색어(기다리는 사이 초기화·복원으로 바뀌었는지 확인).
+    val appliedQuery by rememberUpdatedState(filter.query)
+    val filterActiveNow = LibraryUiModel.filterActive(filter)
+
+    // 「필터 초기화」: 입력칸과 대기 중인 디바운스를 같은 순간에 비운다.
+    // 다른 필터가 켜진 상태에서 검색어를 입력한 직후 220ms 안에 눌러도,
+    // 입력 중이던 검색어가 뒤늦게 setLibraryQuery로 되살아나지 않게 한다.
+    val resetFilters: () -> Unit = {
+        queryInput = ""
+        onResetFilter()
+    }
+
     LaunchedEffect(queryInput) {
         val applied = filter.query
         if (queryInput != applied) {
             val wait = LibraryUiModel.debounceMillis(applied, queryInput)
             if (wait > 0L) delay(wait)
-            onQueryChange(queryInput)
+            // 기다리는 사이 적용 검색어가 바뀌었으면 지금 입력칸 값을 덮어쓰지 않는다.
+            if (LibraryUiModel.shouldApplyDebouncedQuery(queryInput, applied, appliedQuery)) {
+                onQueryChange(queryInput)
+            }
         }
     }
     // 「필터 초기화」·복원처럼 밖에서 바뀐 검색어를 입력칸에 맞춘다.
-    LaunchedEffect(filter.query) {
-        if (filter.query != queryInput) queryInput = filter.query
+    // 검색어가 이미 ""인 상태에서 필터만 초기화돼도 놓치지 않도록,
+    // 활성 필터가 풀리는 순간(true→false)을 함께 본다.
+    var wasFilterActive by remember { mutableStateOf(filterActiveNow) }
+    var lastAppliedQuery by remember { mutableStateOf(filter.query) }
+    LaunchedEffect(filter.query, filterActiveNow) {
+        val resetToDefault = wasFilterActive && !filterActiveNow
+        val queryChangedExternally = filter.query != lastAppliedQuery
+        wasFilterActive = filterActiveNow
+        lastAppliedQuery = filter.query
+        val next = LibraryUiModel.syncedQueryInput(
+            input = queryInput,
+            appliedQuery = filter.query,
+            appliedQueryChanged = queryChangedExternally,
+            resetToDefault = resetToDefault
+        )
+        if (next != queryInput) queryInput = next
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -821,14 +851,14 @@ private fun LibraryList(
             summary = result.summary,
             onQueryInputChange = { queryInput = it },
             onStateChange = onFilterChange,
-            onReset = onResetFilter
+            onReset = resetFilters
         )
         Spacer(Modifier.height(8.dp))
         if (result.items.isEmpty()) {
             // 항목은 있지만 검색·필터로 모두 걸러진 경우: 안내 + 「필터 초기화」 버튼
             LibraryEmptyResultView(
                 empty = result.emptyResult,
-                onReset = onResetFilter,
+                onReset = resetFilters,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()

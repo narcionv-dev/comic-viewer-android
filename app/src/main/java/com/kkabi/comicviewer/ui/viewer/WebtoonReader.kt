@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -61,6 +62,7 @@ import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.HudOutline
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 맨 아래에서 한 번 더 당겨 다음 화를 열 때 필요한 거리. */
 private val PullThreshold = 48.dp
@@ -96,6 +98,8 @@ fun WebtoonReader(
     nextChapterLabel: String = "",
     nextChapterTapLabel: String = "",
     nextChapterLoadingLabel: String = "",
+    preloader: ReaderImagePreloader? = null,
+    preloadActive: Boolean = true,
     onZoomChange: (Boolean) -> Unit = {},
     onNextChapter: () -> Unit = {},
     onLastChapter: () -> Unit = {},
@@ -122,6 +126,28 @@ fun WebtoonReader(
 
     val footer = AutoNextChapter.footerVisible(chapter.hasNext)
     val itemCount = chapter.images.size + if (footer) 1 else 0
+
+    // P2-4 리더 이미지 프리로드: 맨 위 이미지 번호가 바뀌면 새 계획으로 갱신하고, 범위를 벗어난
+    // 오래된 요청만 취소한다(범위 안 요청은 유지). 화면 이탈·백그라운드에서는 모두 취소한다.
+    LaunchedEffect(
+        preloader, chapter.url, listState, chapter.images.size, refreshNonce, preloadActive
+    ) {
+        val target = preloader ?: return@LaunchedEffect
+        if (!preloadActive || chapter.images.isEmpty()) {
+            target.cancelAll()
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { index ->
+                target.preload(
+                    chapterUrl = chapter.url,
+                    images = chapter.images,
+                    currentIndex = index.coerceIn(0, chapter.images.size - 1),
+                    refreshNonce = refreshNonce
+                )
+            }
+    }
 
     // 맨 아래(마지막 항목까지)에 머무는 상태.
     val holdingAtEnd by remember(chapter.url, itemCount, restored, userInteracted) {

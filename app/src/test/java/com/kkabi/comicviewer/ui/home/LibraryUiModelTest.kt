@@ -167,6 +167,87 @@ class LibraryUiModelTest {
     }
 
     @Test
+    fun `디바운스 중 적용 검색어가 초기화·변경되면 늦은 입력을 덮어쓰지 않는다`() {
+        // 정상 입력 반영: 기다리는 사이 적용 검색어가 그대로이고 새 값이 다르면 반영한다.
+        assertTrue(LibraryUiModel.shouldApplyDebouncedQuery(input = "원피스", appliedAtStart = "", appliedNow = ""))
+        // 비우기 즉시 반영: 적용 검색어가 그대로이면 빈 값도 반영한다.
+        assertTrue(LibraryUiModel.shouldApplyDebouncedQuery(input = "", appliedAtStart = "원피스", appliedNow = "원피스"))
+        // 기다리는 사이 다른 값이 적용됐으면(복원·초기화 등) 뒤늦은 값으로 덮어쓰지 않는다.
+        assertFalse(LibraryUiModel.shouldApplyDebouncedQuery(input = "원피스", appliedAtStart = "", appliedNow = "나루토"))
+        assertFalse(LibraryUiModel.shouldApplyDebouncedQuery(input = "원피스", appliedAtStart = "나루토", appliedNow = ""))
+        // 이미 반영된 값과 같거나 공백뿐이면 부를 필요가 없다.
+        assertFalse(LibraryUiModel.shouldApplyDebouncedQuery(input = "원피스", appliedAtStart = "원피스", appliedNow = "원피스"))
+        assertFalse(LibraryUiModel.shouldApplyDebouncedQuery(input = "   ", appliedAtStart = "", appliedNow = ""))
+    }
+
+    @Test
+    fun `필터 초기화·복원 때만 검색 입력칸을 적용 검색어로 맞추고 입력 중에는 건드리지 않는다`() {
+        // 다른 필터가 켜진 상태에서 검색어를 입력한 뒤 「필터 초기화」: 입력칸을 비운다(초기화).
+        assertEquals(
+            "",
+            LibraryUiModel.syncedQueryInput(
+                input = "원피스",
+                appliedQuery = "",
+                appliedQueryChanged = false,
+                resetToDefault = true
+            )
+        )
+        // 검색어가 이미 ""인 상태에서 필터만 초기화돼도 입력칸을 비운다.
+        assertEquals(
+            "",
+            LibraryUiModel.syncedQueryInput(
+                input = "원피스",
+                appliedQuery = "",
+                appliedQueryChanged = false,
+                resetToDefault = true
+            )
+        )
+        // 필터 칩만 바꼈을 때(검색어는 그대로) 입력 중인 글자를 지우면 안 된다.
+        assertEquals(
+            "원피스",
+            LibraryUiModel.syncedQueryInput(
+                input = "원피스",
+                appliedQuery = "",
+                appliedQueryChanged = false,
+                resetToDefault = false
+            )
+        )
+        // 밖에서 복원·변경으로 적용 검색어가 바뀌면 그 값으로 맞춘다.
+        assertEquals(
+            "나루토",
+            LibraryUiModel.syncedQueryInput(
+                input = "원피스",
+                appliedQuery = "나루토",
+                appliedQueryChanged = true,
+                resetToDefault = false
+            )
+        )
+        // 공백뿐인 적용 검색어는 빈 값으로 맞춘다.
+        assertEquals(
+            "",
+            LibraryUiModel.syncedQueryInput(
+                input = "원피스",
+                appliedQuery = "   ",
+                appliedQueryChanged = true,
+                resetToDefault = false
+            )
+        )
+    }
+
+    @Test
+    fun `HomeScreen의 필터 초기화 경합 보완이 컴파일된 화면 모델에 연결돼 있다`() {
+        val model = compiledTexts("com/kkabi/comicviewer/ui/home", "LibraryUiModel")
+        assertTrue(model.contains("shouldApplyDebouncedQuery"))
+        assertTrue(model.contains("syncedQueryInput"))
+
+        val home = compiledTexts("com/kkabi/comicviewer/ui/home", "HomeScreenKt")
+        assertTrue(home.contains("shouldApplyDebouncedQuery"))
+        assertTrue(home.contains("syncedQueryInput"))
+        assertTrue(home.contains("rememberUpdatedState"))
+        assertTrue(home.contains("filterActive"))
+    }
+
+    @Test
     fun `필터 활성 여부는 검색어·읽음 필터·토글·정렬 중 하나라도 기본값이 아니면 참이다`() {
         assertFalse(LibraryUiModel.filterActive(LibraryFilterState.DEFAULT))
         assertFalse("공백 검색어는 활성 아님", LibraryUiModel.filterActive(LibraryFilterState(query = "   ")))

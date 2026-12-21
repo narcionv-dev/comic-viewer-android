@@ -105,6 +105,34 @@ object LibraryUiModel {
     /** 이 입력이 기다린 뒤가 아니라 곧바로 반영되어야 하는지(비우기·공백뿐). */
     fun isImmediateQuery(newQuery: String): Boolean = sanitizeQuery(newQuery).isEmpty()
 
+    /**
+     * 디바운스가 끝난 뒤 입력 중이던 [input]을 상태에 반영할지 판단한다.
+     *
+     * - 기다리는 사이 필터 초기화·복원으로 적용 검색어가 바뀌었으면([appliedAtStart] != [appliedNow]):
+     *   뒤늦은 값으로 덮어쓰지 않는다(false).
+     * - 이미 상태에 반영된 검색어와 같으면(공백 정리 후): 부를 필요가 없다(false).
+     * - 그 밖에는 true(정상 입력 반영·비우기).
+     */
+    fun shouldApplyDebouncedQuery(input: String, appliedAtStart: String, appliedNow: String): Boolean {
+        if (appliedNow != appliedAtStart) return false
+        val next = sanitizeQuery(input)
+        return next != sanitizeQuery(appliedNow)
+    }
+
+    /**
+     * 밖에서 필터 상태가 바뀌었을 때 검색 입력칸에 넣을 값.
+     *
+     * 적용 검색어가 바뀌었거나(복원·다른 곳의 변경), 활성 필터가 기본 상태로 초기화됐으면
+     * 검색어가 이미 ""여도 입력칸을 적용 검색어로 맞춘다(뒤늦은 디바운스가 되살아나지 않게).
+     * 그 밖에는 입력 중인 [input]을 그대로 둔다.
+     */
+    fun syncedQueryInput(
+        input: String,
+        appliedQuery: String,
+        appliedQueryChanged: Boolean,
+        resetToDefault: Boolean
+    ): String = if (appliedQueryChanged || resetToDefault) sanitizeQuery(appliedQuery) else input
+
     // ---------------------------------------------------------------- 상태 ↔ 화면
 
     /** 상태의 검색어를 화면 입력칸에 그대로 보여 줄 값으로 꺼낸다. */
