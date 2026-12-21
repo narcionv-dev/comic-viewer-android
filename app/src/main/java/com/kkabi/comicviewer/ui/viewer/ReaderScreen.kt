@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -167,6 +168,11 @@ fun ReaderScreen(
         LaunchedEffect(Unit) { onBack() }
         return
     }
+
+    // P2-4 리더 이미지 프리로더(현재 화 전용). 화면([ChapterImage])과 같은 Coil 로더를 쓰고,
+    // applicationContext만 보관한다. 화면 이탈·백그라운드(ON_STOP)에서 모두 취소한다.
+    val appContext = LocalContext.current.applicationContext
+    val readerPreloader = remember(appContext) { ReaderImagePreloader(appContext) }
 
     // 읽기 모드·반반 방향·회전은 **화(회차)가 아니라 사용자 설정**이다. 그래서 chapter.url을 키로 잡지 않는다.
     // (키를 잡으면 다음 화로 넘어갈 때마다 기본값으로 되돌아간다.)
@@ -487,6 +493,8 @@ fun ReaderScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         cacheCleared.value = true
         appForeground = false
+        // 리더 프리로드를 먼저 멈춘 뒤 캐시를 비운다(진행 중 요청이 쓰는 중에 지우지 않도록).
+        readerPreloader.cancelAll()
         vm.clearTempCache()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
@@ -499,6 +507,10 @@ fun ReaderScreen(
     // 뷰어를 떠나 홈으로 돌아갈 때도 임시 캐시를 비운다(저장해 둔 화는 그대로 남는다).
     DisposableEffect(Unit) {
         onDispose { vm.clearTempCache() }
+    }
+    // 화면이 사라지면 이 화면이 만든 리더 프리로드 요청과 대기열을 모두 정리한다.
+    DisposableEffect(readerPreloader) {
+        onDispose { readerPreloader.dispose() }
     }
 
     ReaderWindowEffects(barsVisible = barsVisible, keepScreenOn = vm.settings.keepScreenOn)
@@ -684,6 +696,8 @@ fun ReaderScreen(
                         nextChapterLabel = strings.autoNextHint,
                         nextChapterTapLabel = strings.autoNextTap,
                         nextChapterLoadingLabel = strings.autoNextLoading,
+                        preloader = readerPreloader,
+                        preloadActive = appForeground && restored,
                         onZoomChange = { webtoonZoomed = it },
                         onNextChapter = ::requestNextChapter,
                         onLastChapter = { notify(strings.lastChapter) },
@@ -708,6 +722,8 @@ fun ReaderScreen(
                         nextChapterLoading = vm.state.loading,
                         restored = restored,
                         tapZonePreset = vm.tapZonePreset,
+                        preloader = readerPreloader,
+                        preloadActive = appForeground && restored,
                         onNextChapter = ::requestNextChapter,
                         onLastPage = { notify(strings.lastChapter) },
                         onToggleBars = { barsVisible = !barsVisible },

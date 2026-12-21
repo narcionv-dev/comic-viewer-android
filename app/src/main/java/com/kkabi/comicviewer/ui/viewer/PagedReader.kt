@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,6 +31,7 @@ import com.kkabi.comicviewer.core.HalfPage
 import com.kkabi.comicviewer.core.HalfSide
 import com.kkabi.comicviewer.core.ImageSize
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /** 마지막 페이지에서 한 번 더 밀어 다음 화를 열 때 필요한 거리. */
@@ -63,11 +66,35 @@ fun PagedReader(
     nextChapterLoading: Boolean = false,
     restored: Boolean = true,
     tapZonePreset: TapZonePreset = TapZonePreset.DEFAULT,
+    preloader: ReaderImagePreloader? = null,
+    preloadActive: Boolean = true,
     onNextChapter: () -> Unit = {},
     onLastPage: () -> Unit = {},
     onUserInteract: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
+
+    // P2-4 리더 이미지 프리로드: 페이지가 바뀌면 새 계획으로 갱신하고, 범위를 벗어난
+    // 오래된 요청만 취소한다(범위 안 요청은 유지). 화면 이탈·백그라운드에서는 모두 취소한다.
+    LaunchedEffect(
+        preloader, chapter.url, pagerState, mode, halfPages, refreshNonce, preloadActive
+    ) {
+        val target = preloader ?: return@LaunchedEffect
+        if (!preloadActive || chapter.images.isEmpty()) {
+            target.cancelAll()
+            return@LaunchedEffect
+        }
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                target.preload(
+                    chapterUrl = chapter.url,
+                    images = chapter.images,
+                    currentIndex = PageMapping.imageOf(mode, page, halfPages),
+                    refreshNonce = refreshNonce
+                )
+            }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val width = constraints.maxWidth.toFloat()

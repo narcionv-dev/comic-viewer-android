@@ -53,6 +53,13 @@ object ComicImages {
     @Volatile
     private var installed: ImageLoader? = null
 
+    /**
+     * 화면([ChapterImage])과 리더 프리로더([ReaderImagePreloader])가 함께 쓰는 Coil 로더.
+     * [install] 전이면 Coil 전역 로더(기본)를 돌려준다. Activity 대신 applicationContext만 쓴다.
+     */
+    fun imageLoader(context: Context): ImageLoader =
+        installed ?: Coil.imageLoader(context.applicationContext)
+
     /** Coil 전역 로더로 한 번만 설치한다. 이미 설치돼 있으면 그대로 둔다. */
     fun install(context: Context) {
         if (installed != null) return

@@ -60,6 +60,13 @@ private val ImageBackdrop = Color(0xFF08080C)
 private const val AutoRetryDelayMs = 800L
 
 /**
+ * 뷰어 이미지의 메모리 캐시 키. 다시 받을 때마다([retryNonce]) 달라져, 앞서 실패한 결과에 막히지 않는다.
+ * 리더 프리로더([ReaderImagePreloader])도 같은 키로 채워, 화면이 프리로드한 그림을 바로 메모리 캐시에서 그린다.
+ */
+internal fun readerImageMemoryCacheKey(url: String, refreshNonce: Int = 0, retryNonce: Int = 0): String =
+    "$url#$refreshNonce-$retryNonce"
+
+/**
  * 만화 이미지 한 장. Referer와 모바일 UA를 붙여 요청한다(코어 추출기와 같은 규칙).
  *
  * - [lockAspect]가 true면 받은 크기의 비율로 높이를 잡는다. 세로 웹툰 목록에서
@@ -102,7 +109,7 @@ fun ChapterImage(
             .setHeader("Referer", image.referer)
             .setHeader("User-Agent", ComicExtractor.UA)
             // 다시 받을 때마다 메모리 캐시 키를 달리해, 앞서 실패한 결과에 막히지 않게 한다.
-            .memoryCacheKey("${image.url}#$refreshNonce-$retryNonce")
+            .memoryCacheKey(readerImageMemoryCacheKey(image.url, refreshNonce, retryNonce))
             .crossfade(120)
             .build()
     }
