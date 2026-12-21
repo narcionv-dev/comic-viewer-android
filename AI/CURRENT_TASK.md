@@ -76,8 +76,14 @@
 
 ## Final Result
 
-- **PR**: 생성 중
-- **브랜치**: `feat/p2-2-library-ui` (기준 `main` `2c69cbd`)
+- **PR**: [#34](https://github.com/narcionv-dev/comic-viewer-android/pull/34) — `feat/p2-2-library-ui` → `main` (**자동 병합 금지**)
+- **브랜치**: `feat/p2-2-library-ui` (기준 `main` `2c69cbd`) · **커밋**: 구현 `efe406e` + 이 Final Result 문서 커밋
+- **변경 파일**: 신규 `ui/home/{LibraryUiModel,LibraryFilterSettings,LibraryFilterBar}.kt`, `ui/i18n/LibraryUiStrings.kt`, 테스트 `ui/home/LibraryUiModelTest.kt`; 수정 `ui/ReaderViewModel.kt`, `ui/home/HomeScreen.kt`, `AI/CURRENT_TASK.md`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **로컬 검증**: `testDebugUnitTest` **983/983 통과(실패 0, 오류 0, 0 스킵, 89 스위트, 신규 29건)** · `assembleDebug` 성공(13,282,045 bytes debug APK)
+- **무수정 확인**: `core/`(`core/library/`·`core/parser/`·`core/dig/`·`core/error/`·`core/backup/`), `ui/i18n/Strings.kt`, `app/build.gradle.kts`, `.github/workflows/*`, `AndroidManifest.xml`, `res/values/strings.xml`, `pr12.diff` 무변경 · 새 권한·라이브러리 없음
+- **RAM 누수 요인 0건** — 순수 Kotlin 모델(Activity/Compose 참조 0), `applicationContext` SharedPreferences, `LaunchedEffect` 디바운스만, 새 WebView·Bitmap·정적 가변 상태 없음
+- **남은 것**: PR CI(`Build APK`) 통과·검수·`main` 병합(까비) · 실기기에서 검색·필터·정렬·빈 결과 초기화·앱 재실행 후 상태 복원 확인(에뮬레이터 없음)
+- **참고**: `kkabi_reader`의 새 키 `library_filter_state`는 P0-1 백업 허용 목록 밖(기존 9키 백업 흐름 유지) · 기존 탭·카드·삭제·즐겨찾기·저장 큐·오류 안내 흐름 유지
 
 ---
 
