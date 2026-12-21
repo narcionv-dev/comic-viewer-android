@@ -1,9 +1,10 @@
 name: Build APK
 
-# main에 푸시할 때마다, 그리고 손으로 돌릴 때마다 디버그 APK를 만든다.
+# main에 푸시할 때마다, 그리고 PR·손으로 돌릴 때마다 단위 테스트 후 release R8 APK를 만든다.
 # 서명: 저장소 시크릿 ANDROID_SIGNING_BUNDLE_BASE64(keystore + 비밀번호를 tar.gz로 묶어 base64)로
 #       고정 키 서명해, 기존에 설치된 앱 위에 업데이트 설치가 되게 한다.
-#       시크릿이 없으면 예전처럼 러너가 새로 만드는 debug 키로 서명한다(업데이트 설치 불가).
+#       시크릿이 없으면 unsigned release APK로 빌드한다(업데이트 설치 불가).
+# 검증: 고정 서명 지문(EXPECTED_SIGNING_SHA256) 일치 + 16KB 페이지 정렬(zipalign -c -P 16, arm64-v8a .so).
 on:
   push:
     branches: [main]
@@ -23,7 +24,7 @@ env:
 
 jobs:
   build:
-    name: assembleDebug
+    name: assembleRelease
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -57,7 +58,7 @@ jobs:
           gradle-version: '8.9'
 
       # 시크릿의 서명 번들을 러너 임시 폴더에 풀고, keystore가 열리는지 확인한 뒤
-      # 서명 값들을 뒤 단계로 넘긴다. 시크릿이 비어 있으면 아무것도 하지 않는다(디버그 서명 폴백).
+      # 서명 값들을 뒤 단계로 넘긴다. 시크릿이 비어 있으면 아무것도 하지 않는다(서명 없음).
       - name: Prepare signing keystore
         id: signing
         env:
@@ -68,7 +69,7 @@ jobs:
           rm -rf "$DIR" && mkdir -p "$DIR"
           if [ -z "${ANDROID_SIGNING_BUNDLE_BASE64:-}" ]; then
             echo "keystore=" >> "$GITHUB_OUTPUT"
-            echo "::warning title=고정 서명 키 없음::ANDROID_SIGNING_BUNDLE_BASE64 시크릿이 비어 있어 새로 만든 debug 키로 서명합니다. 이 APK는 기존 앱 위에 업데이트 설치되지 않습니다."
+            echo "::warning title=고정 서명 키 없음::ANDROID_SIGNING_BUNDLE_BASE64 시크릿이 비어 있어 서명하지 않은 release APK를 만듭니다. 이 APK는 기존 앱 위에 업데이트 설치되지 않습니다."
             exit 0
           fi
 
@@ -102,29 +103,40 @@ jobs:
       - name: Unit test core
         run: gradle testDebugUnitTest --no-daemon --stacktrace --warning-mode=summary
 
-      - name: Build debug APK
+      - name: Build release APK (R8 + shrinkResources)
         run: |
           if [ -n "${{ steps.signing.outputs.keystore }}" ]; then
             echo "고정 서명 키로 서명합니다."
           else
-            echo "서명 키가 없어 러너가 새로 만든 debug 키로 빌드합니다."
+            echo "서명 키가 없어 unsigned release APK로 빌드합니다."
           fi
-          gradle assembleDebug --no-daemon --stacktrace --warning-mode=summary
+          gradle assembleRelease --no-daemon --stacktrace --warning-mode=summary
 
       - name: Verify APK exists
+        id: apk
         run: |
-          ls -lh app/build/outputs/apk/debug/
-          test -f app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/release/
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            APK="app/build/outputs/apk/release/app-release.apk"
+          else
+            APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          fi
+          test -f "$APK"
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
 
       # 서명 인증서 지문을 로그·요약에 남기고, 고정 키로 빌드했을 때는 지문이 맞는지 확인한다.
       # (apksigner 버전에 따라 'Signer #1 ...' / 'V2 Signer ...' 로 출력이 달라서 지문 문자열만 뽑아 비교한다.)
       - name: Verify APK signing certificate
         run: |
           set -euo pipefail
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK="${{ steps.apk.outputs.apk }}"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           echo "apksigner: $APKSIGNER"
+          if [ -z "${{ steps.signing.outputs.keystore }}" ]; then
+            echo "::warning title=서명 검증 건너뜀::서명 키가 없어 unsigned release APK의 서명을 검증하지 않습니다."
+            exit 0
+          fi
           "$APKSIGNER" verify --print-certs --verbose "$APK" | tee signing-report.txt
 
           ACTUAL_SHA256="$(grep -iE 'certificate SHA-256 digest' signing-report.txt | head -n 1 | sed -E 's/.*digest: *//' | tr -d ' \r' | tr 'A-Z' 'a-z')"
@@ -139,20 +151,76 @@ jobs:
             echo "- 빌드: run #${{ github.run_number }} (attempt ${{ github.run_attempt }})"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ -n "${{ steps.signing.outputs.keystore }}" ]; then
-            if [ "$ACTUAL_SHA256" = "$EXPECTED_SIGNING_SHA256" ]; then
-              echo "✅ 고정 키 지문 일치: $ACTUAL_SHA256"
-            else
-              echo "::error title=서명 지문 불일치::APK 지문($ACTUAL_SHA256)이 기대값($EXPECTED_SIGNING_SHA256)과 다릅니다."
-              exit 1
-            fi
+          if [ "$ACTUAL_SHA256" = "$EXPECTED_SIGNING_SHA256" ]; then
+            echo "✅ 고정 키 지문 일치: $ACTUAL_SHA256"
+          else
+            echo "::error title=서명 지문 불일치::APK 지문($ACTUAL_SHA256)이 기대값($EXPECTED_SIGNING_SHA256)과 다릅니다."
+            exit 1
           fi
+
+      # Android 15 16KB 페이지 기기 호환: zipalign -P 16 검사와 함께 APK 안 arm64-v8a .so의
+      # 무압축(STORED)·16KB 데이터 오프셋·ELF PT_LOAD 정렬을 직접 확인한다.
+      - name: Verify 16KB page alignment
+        run: |
+          set -euo pipefail
+          APK="${{ steps.apk.outputs.apk }}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f | sort -V | tail -n 1)"
+          echo "zipalign: $ZIPALIGN"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK" | tee zipalign-report.txt
+
+          python3 - "$APK" <<'PY'
+          import struct, sys, zipfile
+          apk = sys.argv[1]
+          z = zipfile.ZipFile(apk)
+          names = [i.filename for i in z.infolist() if i.filename.startswith('lib/arm64-v8a/') and i.filename.endswith('.so')]
+          if not names:
+              sys.exit('arm64-v8a .so 없음')
+          with open(apk, 'rb') as f:
+              for name in names:
+                  i = z.getinfo(name)
+                  if i.compress_type != zipfile.ZIP_STORED:
+                      sys.exit(f'{name}: 무압축(STORED) 아님')
+                  f.seek(i.header_offset)
+                  lh = f.read(30)
+                  nlen, elen = struct.unpack('<HH', lh[26:30])
+                  data_off = i.header_offset + 30 + nlen + elen
+                  if data_off % 16384 != 0:
+                      sys.exit(f'{name}: 데이터 오프셋 {data_off}가 16KB 정렬 아님')
+                  data = z.read(name)
+                  if data[:4] != b'\x7fELF' or data[4] != 2:
+                      sys.exit(f'{name}: ELF64가 아님')
+                  e_phoff = struct.unpack_from('<Q', data, 0x20)[0]
+                  e_phentsize = struct.unpack_from('<H', data, 0x36)[0]
+                  e_phnum = struct.unpack_from('<H', data, 0x38)[0]
+                  aligns = []
+                  for k in range(e_phnum):
+                      off = e_phoff + k * e_phentsize
+                      if struct.unpack_from('<I', data, off)[0] == 1:
+                          aligns.append(struct.unpack_from('<Q', data, off + 48)[0])
+                  if not aligns or min(aligns) < 0x4000:
+                      sys.exit(f'{name}: PT_LOAD align {aligns} < 0x4000')
+                  print(f'OK {name}: STORED, data offset {data_off} (mod 16KB = 0), PT_LOAD align {[hex(a) for a in aligns]}')
+          PY
+          echo "- 16KB 정렬: \`zipalign -c -P 16\` 통과 · arm64-v8a .so 무압축/16KB 정렬 확인" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: comic-viewer-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: comic-viewer-release-apk
+          path: ${{ steps.apk.outputs.apk }}
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload R8 mapping
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comic-viewer-release-mapping
+          path: |
+            app/build/outputs/mapping/release/mapping.txt
+            app/build/outputs/mapping/release/seeds.txt
+            app/build/outputs/mapping/release/usage.txt
+          if-no-files-found: warn
           retention-days: 30
