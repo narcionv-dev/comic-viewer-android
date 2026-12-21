@@ -8,8 +8,10 @@ import com.kkabi.comicviewer.core.download.DownloadEngine
 import com.kkabi.comicviewer.core.error.RetryPolicy
 import com.kkabi.comicviewer.core.error.ViewerErrorCategory
 import com.kkabi.comicviewer.core.error.ViewerErrorScope
+import com.kkabi.comicviewer.core.parser.ConfiguredSiteSource
 import com.kkabi.comicviewer.core.parser.CountSource
 import com.kkabi.comicviewer.core.parser.DigImage
+import com.kkabi.comicviewer.core.parser.MutableConfiguredSiteSources
 import com.kkabi.comicviewer.core.parser.MutableSiteOrigins
 import com.kkabi.comicviewer.core.parser.ParserTestSupport
 import com.kkabi.comicviewer.core.parser.SiteIds
@@ -33,6 +35,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** P1 공통 영속 다운로드 큐·부분 실패 복구·장 수 대조 검증. */
 class DigDownloadQueueTest {
@@ -63,12 +66,14 @@ class DigDownloadQueueTest {
     private fun engine(
         policy: RetryPolicy = RetryPolicy(maxAttempts = 1, stepsMillis = listOf(1L), jitterRatio = 0.0),
         waits: MutableList<Long>? = null,
-        config: DownloadConfig = DownloadConfig(globalConcurrency = 8, hostConcurrency = 4)
+        config: DownloadConfig = DownloadConfig(globalConcurrency = 8, hostConcurrency = 4),
+        clock: () -> Long = System::currentTimeMillis
     ): DownloadEngine = DownloadEngine(
         httpClient = ParserTestSupport.client(),
         configProvider = DownloadConfigProvider { config },
         retryPolicy = policy,
-        sleeper = { millis -> waits?.add(millis) }
+        sleeper = { millis -> waits?.add(millis) },
+        clock = clock
     )
 
     private fun newQueue(
@@ -380,6 +385,32 @@ class DigDownloadQueueTest {
     }
 
     // ---------------------------------------------------------------- 재시도·429·CDN 폴백
+
+    @Test
+    fun `설정형 이미지 다운로드는 총 세 번 시도하고 backoff와 pacing을 유지한다`() = runBlocking {
+        server.imageFailuresByPath["/img/configured-retry.jpg"] = AtomicInteger(2)
+        val engineWaits = CopyOnWriteArrayList<Long>()
+        val policy = RetryPolicy(maxAttempts = 6, stepsMillis = listOf(10L, 20L, 30L, 40L, 50L), jitterRatio = 0.0)
+        val clock = AtomicLong(0L)
+        val parsers = SiteParserRegistry.create(
+            fetcher = ParserTestSupport.fetcher(),
+            configuredSources = MutableConfiguredSiteSources(
+                listOf(ConfiguredSiteSource("fixture", server.baseUrl))
+            )
+        )
+        val queue = newQueue(
+            engine = engine(policy, engineWaits, clock = { clock.getAndAdd(100L) }),
+            parsers = parsers
+        )
+        val url = "${server.baseUrl}/detail/4006"
+
+        queue.enqueue(listOf(request(url, listOf("/img/configured-retry.jpg"))))
+        assertTrue(queue.awaitIdle(15_000))
+
+        assertEquals(DigItemState.COMPLETED, queue.item(url)!!.state)
+        assertEquals(3, server.requestsTo("/img/configured-retry.jpg").size)
+        assertEquals(listOf(10L, 150L, 20L, 300L), engineWaits.toList())
+    }
 
     @Test
     fun `RetryPolicy에 따라 503을 다시 시도하고 성공한다`() = runBlocking {

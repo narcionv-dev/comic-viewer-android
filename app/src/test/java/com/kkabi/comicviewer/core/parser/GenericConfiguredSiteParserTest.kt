@@ -14,6 +14,18 @@ class GenericConfiguredSiteParserTest {
     private val sourceB = ConfiguredSiteSource("B", "https://beta.example.test", true, 2)
 
     @Test
+    fun `canHandle only accepts episode URLs on configured source origins`() {
+        val parser = GenericConfiguredSiteParser(
+            sourceProvider = MutableConfiguredSiteSources(listOf(sourceA)),
+            sourcePacingMillis = 0
+        )
+
+        assertTrue(parser.canHandle("https://alpha.example.test/episode/42.html"))
+        assertFalse(parser.canHandle("https://unmapped.example.test/episode/42.html"))
+        assertFalse(parser.canHandle("https://alpha.example.test/episode/not-an-id!"))
+    }
+
+    @Test
     fun `source priority is sorted and request failure falls through to next configured origin`() = runBlocking {
         val fetcher = FixtureFetcher(failAlpha = true)
         val parser = GenericConfiguredSiteParser(
@@ -21,7 +33,7 @@ class GenericConfiguredSiteParserTest {
             sourcePacingMillis = 0
         )
         val result = parser.extractImageUrls(
-            "https://unmapped.example.test/episode/42.html",
+            "https://alpha.example.test/episode/42.html",
             ParserContext(fetcher = fetcher, origin = "")
         ) as ParseOutcome.Success
 
@@ -48,7 +60,7 @@ class GenericConfiguredSiteParserTest {
             sourcePacingMillis = 0
         )
         val result = parser.extractImageUrls(
-            "https://unmapped.example.test/episode/42",
+            "https://alpha.example.test/episode/42",
             ParserContext(fetcher = fetcher, origin = "")
         ) as ParseOutcome.Success
 
@@ -64,7 +76,7 @@ class GenericConfiguredSiteParserTest {
             sourcePacingMillis = 0
         )
         val result = parser.extractImageUrls(
-            "https://unmapped.example.test/episode/42",
+            "https://alpha.example.test/episode/42",
             ParserContext(fetcher = fetcher, origin = "")
         )
 

@@ -812,7 +812,7 @@ class DigDownloadQueue(
                 minIntervalMillis = if (isConfiguredSource) {
                     maxOf(minIntervalMillis, GenericConfiguredSiteParser.DEFAULT_IMAGE_PACING_MS)
                 } else minIntervalMillis,
-                maxAttempts = if (isConfiguredSource) 1 else null,
+                maxAttempts = if (isConfiguredSource) 3 else null,
                 target = tmp,
                 label = record.title
             )
@@ -839,7 +839,7 @@ class DigDownloadQueue(
                     minIntervalMillis = if (isConfiguredSource) {
                         maxOf(minIntervalMillis, GenericConfiguredSiteParser.DEFAULT_IMAGE_PACING_MS)
                     } else minIntervalMillis,
-                    maxAttempts = if (isConfiguredSource) 1 else null,
+                    maxAttempts = if (isConfiguredSource) 3 else null,
                     target = tmp,
                     label = record.title
                 )

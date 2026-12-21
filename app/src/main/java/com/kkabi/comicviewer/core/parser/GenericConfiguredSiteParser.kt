@@ -18,7 +18,7 @@ class GenericConfiguredSiteParser(
         get() = orderedSources().firstOrNull()?.baseUrl
 
     override fun canHandle(url: String): Boolean =
-        orderedSources().isNotEmpty() && episodeIdFromUrl(url) != null
+        episodeIdFromUrl(url) != null && orderedSources().any { SiteHttp.sameOrigin(url, it.baseUrl) }
 
     override suspend fun listWorks(listUrl: String, ctx: ParserContext): ParseOutcome<WorkList> =
         ParseOutcome.Failure(ErrorClassifier.unsupportedSite(url = listUrl, causeCode = "WORKS_UNSUPPORTED"))
