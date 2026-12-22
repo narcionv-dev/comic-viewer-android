@@ -18,6 +18,7 @@ import com.kkabi.comicviewer.core.dig.DigEnqueueRequest
 import com.kkabi.comicviewer.core.dig.DigItemState
 import com.kkabi.comicviewer.core.dig.EnqueueResult
 import com.kkabi.comicviewer.core.parser.SiteParserRegistry
+import com.kkabi.comicviewer.localapi.ConfiguredSiteSourceSettings
 import com.kkabi.comicviewer.core.NovelBatchDownloader
 import com.kkabi.comicviewer.core.NovelChapter
 import com.kkabi.comicviewer.core.NovelExtractor
@@ -78,8 +79,14 @@ class DownloadCenter private constructor(context: Context) {
     /** 이미지 한 장을 받는 엔진(전역·호스트 동시성, 재시도, 응답 검증, 추적 로그). */
     private val engine = DownloadEngine(cookieBridge = cookieBridge, configProvider = downloadConfig)
 
-    /** P1 3사 통합 파서(쿡마나·kmana·마루마루). 큐·회차 열기가 같은 config.js 캐시를 공유한다. */
-    val siteParsers: SiteParserRegistry = SiteParserRegistry.default()
+    init {
+        ConfiguredSiteSourceSettings.initialize(appContext)
+    }
+
+    /** 기존 파서와 공통 configured parser를 한 registry로 공유한다. */
+    val siteParsers: SiteParserRegistry = SiteParserRegistry.create(
+        configuredSources = ConfiguredSiteSourceSettings
+    )
 
     /**
      * P1 영속 다운로드 큐(`filesDir/download_queue/queue_v1.json`).

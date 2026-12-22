@@ -76,12 +76,18 @@ class WebViewCollectorContractTest {
     }
 
     @Test
-    fun `기본 레지스트리는 3사 파서를 순서대로 노출한다`() {
+    fun `기본 레지스트리는 기존 파서와 설정형 공통 파서를 순서대로 노출한다`() {
         val registry = SiteParserRegistry.default()
-        assertEquals(listOf("cookmana", "kmana", "marumaru"), registry.parsers.map { it.id })
-        assertEquals(listOf("쿡마나", "kmana", "마루마루"), registry.parsers.map { it.displayName })
         assertEquals(
-            listOf("comic_cook_page_origin", "comic_k_page_origin", "novel_site_origin"),
+            listOf("cookmana", "kmana", "marumaru", GenericConfiguredSiteParser.ID),
+            registry.parsers.map { it.id }
+        )
+        assertEquals(
+            listOf("쿡마나", "kmana", "마루마루", GenericConfiguredSiteParser.DISPLAY_NAME),
+            registry.parsers.map { it.displayName }
+        )
+        assertEquals(
+            listOf("comic_cook_page_origin", "comic_k_page_origin", "novel_site_origin", GenericConfiguredSiteParser.TARGET_KEY),
             registry.parsers.map { it.siteTargetKey }
         )
         // 마루마루 소설 주소는 기존 소설 소스가 맡는다(파서가 가로채지 않는다).

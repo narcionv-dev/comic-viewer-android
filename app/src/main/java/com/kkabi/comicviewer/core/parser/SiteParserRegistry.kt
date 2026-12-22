@@ -15,7 +15,8 @@ class SiteParserRegistry(
     val origins: SiteOriginSource = ApiSettingsOrigins,
     val fetcher: PageFetcher = OkHttpPageFetcher(),
     val dom: DynamicDomCollector? = null,
-    val configCache: SiteConfigCache = SiteConfigCache()
+    val configCache: SiteConfigCache = SiteConfigCache(),
+    val configuredSources: ConfiguredSiteSourceProvider = EmptyConfiguredSiteSources
 ) {
 
     fun parserFor(url: String): SiteParser? =
@@ -25,7 +26,8 @@ class SiteParserRegistry(
         parsers.firstOrNull { it.id == id }
 
     /** [parser]의 지금 설정 origin(호출 시점 읽기). */
-    fun originOf(parser: SiteParser): String = origins.originFor(parser.id).trimEnd('/')
+    fun originOf(parser: SiteParser): String =
+        (parser.preferredOrigin ?: origins.originFor(parser.id)).trimEnd('/')
 
     /** [parser] 호출용 문맥. origin은 호출할 때마다 새로 읽는다(캐시 금지). */
     fun contextFor(parser: SiteParser): ParserContext = ParserContext(
@@ -61,11 +63,15 @@ class SiteParserRegistry(
     }
 
     companion object {
-        /** 기본 3사 파서(사이트별 클래스 분리, 공통 URL 조립 규칙만 공유). */
-        fun defaultParsers(origins: SiteOriginSource = ApiSettingsOrigins): List<SiteParser> = listOf(
+        /** 기존 parser 우선, 그 외 회차는 공통 configured parser 하나로 처리한다. */
+        fun defaultParsers(
+            origins: SiteOriginSource = ApiSettingsOrigins,
+            configuredSources: ConfiguredSiteSourceProvider = EmptyConfiguredSiteSources
+        ): List<SiteParser> = listOf(
             CookManaSiteParser(origins),
             KmanaSiteParser(origins),
-            MarumaruSpaParser(origins)
+            MarumaruSpaParser(origins),
+            GenericConfiguredSiteParser(configuredSources)
         )
 
         /** 앱 전체가 공유하는 기본 레지스트리. */
@@ -75,16 +81,18 @@ class SiteParserRegistry(
 
         /** 테스트·진단용으로 문맥을 바꿔 만드는 편의 팩토리. */
         fun create(
-            origins: SiteOriginSource,
-            fetcher: PageFetcher,
+            origins: SiteOriginSource = ApiSettingsOrigins,
+            fetcher: PageFetcher = OkHttpPageFetcher(),
             dom: DynamicDomCollector? = null,
-            configCache: SiteConfigCache = SiteConfigCache()
+            configCache: SiteConfigCache = SiteConfigCache(),
+            configuredSources: ConfiguredSiteSourceProvider = EmptyConfiguredSiteSources
         ): SiteParserRegistry = SiteParserRegistry(
-            parsers = defaultParsers(origins),
+            parsers = defaultParsers(origins, configuredSources),
             origins = origins,
             fetcher = fetcher,
             dom = dom,
-            configCache = configCache
+            configCache = configCache,
+            configuredSources = configuredSources
         )
     }
 }
