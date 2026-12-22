@@ -41,6 +41,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -97,6 +100,12 @@ class DigDownloadQueue(
     )
 
     private val lock = Any()
+
+    /** Lazily indexes completed metadata once; all reads and updates are serialized independently of queue state. */
+    private val completedIdentityLock = Any()
+    private var completedIdentityIndex: MutableMap<CompletedIdentity, MutableList<CachedCompletedChapter>>? = null
+    /** Successful metadata parses only. A failed parse is deliberately not recorded, so the next lookup retries it. */
+    private val completedDirectoryStates = LinkedHashMap<String, MetadataFingerprint>()
 
     /** 회차 동시성(1~3) — `setChapterConcurrency`로 바꿀 수 있다. */
     @Volatile
@@ -320,6 +329,7 @@ class DigDownloadQueue(
         val finalDir = finalDirFor(record.resolvedUrl)
         // 이미 완료된 회차의 장이 손상됐다면 완료 폴더를 부분 작업 폴더로 되돌려 그 장만 다시 받게 한다.
         if (finalDir.isDirectory && !partialDir.exists()) {
+            invalidateCompletedDirectory(finalDir)
             if (!finalDir.renameTo(partialDir)) {
                 runCatching { finalDir.copyRecursively(partialDir, overwrite = true) }
                 runCatching { finalDir.deleteRecursively() }
@@ -956,12 +966,16 @@ class DigDownloadQueue(
             partialDir.mkdirs()
             DigQueueJson.writeAtomic(File(partialDir, META_NAME), metaJson)
             File(partialDir, PROGRESS_NAME).delete()
-            if (finalDir.exists()) finalDir.deleteRecursively()
+            if (finalDir.exists()) {
+                invalidateCompletedDirectory(finalDir)
+                finalDir.deleteRecursively()
+            }
             if (!partialDir.renameTo(finalDir)) {
                 partialDir.copyRecursively(finalDir, overwrite = true)
                 partialDir.deleteRecursively()
             }
         }
+        registerCompletedDirectory(finalDir)
         synchronized(lock) {
             record.verifiedImages = ordered.size
             record.missingIndices = emptyList()
@@ -1393,14 +1407,129 @@ class DigDownloadQueue(
     private fun isCompletedIdentity(workId: String?, episodeId: String?): Boolean {
         val expectedWork = workId?.takeIf { it.isNotBlank() } ?: return false
         val expectedEpisode = episodeId?.takeIf { it.isNotBlank() } ?: return false
-        val directories = chaptersDir.listFiles()?.filter { it.isDirectory && !it.name.endsWith(PARTIAL_SUFFIX) }.orEmpty()
-        return directories.any { dir ->
-            val metaFile = File(dir, META_NAME)
-            if (!metaFile.isFile) return@any false
-            val root = runCatching { DigQueueJson.parse(metaFile.readText(Charsets.UTF_8)) }.getOrNull() as? Map<*, *>
-                ?: return@any false
-            root["workId"] == expectedWork && root["episodeId"] == expectedEpisode && hasCompleteFiles(dir, root)
+        val identity = CompletedIdentity(expectedWork, expectedEpisode)
+        synchronized(completedIdentityLock) {
+            val index = completedIdentityIndexLocked()
+            refreshCompletedIdentityIndexLocked(index)
+            val matches = index[identity] ?: return false
+            val iterator = matches.listIterator()
+            while (iterator.hasNext()) {
+                val cached = iterator.next()
+                val metadataFile = File(cached.directory, META_NAME)
+                if (!metadataFile.isFile) {
+                    iterator.remove()
+                    completedDirectoryStates.remove(cached.directory.absolutePath)
+                    continue
+                }
+                if (!hasCompleteFiles(cached.directory, cached.metadata)) {
+                    // Do not evict incomplete files from the cache: a later image repair must be visible.
+                    continue
+                }
+                return true
+            }
+            if (matches.isEmpty()) index.remove(identity)
+            return false
         }
+    }
+
+    /** Loads metadata once per queue instance. Image files are checked only for matching identities. */
+    private fun completedIdentityIndexLocked(): MutableMap<CompletedIdentity, MutableList<CachedCompletedChapter>> {
+        completedIdentityIndex?.let { return it }
+        val index = LinkedHashMap<CompletedIdentity, MutableList<CachedCompletedChapter>>()
+        completedIdentityIndex = index
+        return index
+    }
+
+    /**
+     * Reconciles external changes before every identity lookup. The directory listing scan is still O(N);
+     * only new/changed meta.json files are parsed. Partial directories are intentionally excluded.
+     */
+    private fun refreshCompletedIdentityIndexLocked(
+        index: MutableMap<CompletedIdentity, MutableList<CachedCompletedChapter>>
+    ) {
+        val directories = chaptersDir.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.endsWith(PARTIAL_SUFFIX) }
+        val seen = HashSet<String>()
+        for (directory in directories) {
+            val absolute = directory.absoluteFile
+            val path = absolute.absolutePath
+            seen += path
+            val fingerprint = metadataFingerprint(File(absolute, META_NAME))
+            val previous = completedDirectoryStates[path]
+            if (previous != null && previous == fingerprint) continue
+
+            removeCompletedDirectoryLocked(index, absolute)
+            completedDirectoryStates.remove(path)
+            if (fingerprint == null) continue
+            val metadata = readCompletedMetadata(absolute) ?: continue // retry on the next lookup
+            if (fingerprint != metadataFingerprint(File(absolute, META_NAME))) continue
+            completedDirectoryStates[path] = fingerprint
+            val workId = (metadata["workId"] as? String)?.takeIf { it.isNotBlank() }
+            val episodeId = (metadata["episodeId"] as? String)?.takeIf { it.isNotBlank() }
+            if (workId != null && episodeId != null) {
+                index.getOrPut(CompletedIdentity(workId, episodeId)) { ArrayList() }
+                    .add(CachedCompletedChapter(absolute, metadata))
+            }
+        }
+        completedDirectoryStates.keys.toList().filter { it !in seen }.forEach { path ->
+            removeCompletedDirectoryLocked(index, File(path))
+            completedDirectoryStates.remove(path)
+        }
+    }
+
+    private fun registerCompletedDirectory(directory: File) {
+        synchronized(completedIdentityLock) {
+            val index = completedIdentityIndexLocked()
+            removeCompletedDirectoryLocked(index, directory)
+            completedDirectoryStates.remove(directory.absoluteFile.absolutePath)
+            val fingerprint = metadataFingerprint(File(directory, META_NAME)) ?: return
+            val metadata = readCompletedMetadata(directory) ?: return
+            if (fingerprint != metadataFingerprint(File(directory, META_NAME))) return
+            completedDirectoryStates[directory.absoluteFile.absolutePath] = fingerprint
+            val workId = (metadata["workId"] as? String)?.takeIf { it.isNotBlank() } ?: return
+            val episodeId = (metadata["episodeId"] as? String)?.takeIf { it.isNotBlank() } ?: return
+            index.getOrPut(CompletedIdentity(workId, episodeId)) { ArrayList() }
+                .add(CachedCompletedChapter(directory.absoluteFile, metadata))
+        }
+    }
+
+    private fun invalidateCompletedDirectory(directory: File) {
+        synchronized(completedIdentityLock) {
+            val index = completedIdentityIndex ?: return
+            removeCompletedDirectoryLocked(index, directory)
+            completedDirectoryStates.remove(directory.absoluteFile.absolutePath)
+        }
+    }
+
+    private fun removeCompletedDirectoryLocked(
+        index: MutableMap<CompletedIdentity, MutableList<CachedCompletedChapter>>,
+        directory: File
+    ) {
+        val path = directory.absolutePath
+        val iterator = index.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            entry.value.removeAll { it.directory.absolutePath == path }
+            if (entry.value.isEmpty()) iterator.remove()
+        }
+    }
+
+    private fun readCompletedMetadata(directory: File): Map<*, *>? {
+        val metadataFile = File(directory, META_NAME)
+        if (!metadataFile.isFile) return null
+        return runCatching { DigQueueJson.parse(metadataFile.readText(Charsets.UTF_8)) as? Map<*, *> }
+            .getOrNull()
+    }
+
+    private fun metadataFingerprint(file: File): MetadataFingerprint? {
+        if (!file.isFile) return null
+        val attributes = runCatching {
+            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull()
+        val lastModifiedNanos = attributes?.lastModifiedTime()?.to(java.util.concurrent.TimeUnit.NANOSECONDS)
+            ?: file.lastModified() * 1_000_000L
+        val fileKey = attributes?.fileKey()?.toString()
+        return MetadataFingerprint(file.length(), lastModifiedNanos, fileKey)
     }
 
     private fun hasCompleteFiles(dir: File, root: Map<*, *>): Boolean {
@@ -1415,6 +1544,19 @@ class DigDownloadQueue(
     }
 
     // ---------------------------------------------------------------- 내부 값
+
+    private data class CompletedIdentity(val workId: String, val episodeId: String)
+
+    private data class CachedCompletedChapter(
+        val directory: File,
+        val metadata: Map<*, *>
+    )
+
+    private data class MetadataFingerprint(
+        val length: Long,
+        val lastModifiedNanos: Long,
+        val fileKey: String?
+    )
 
     private class ItemRecord(
         val id: String,

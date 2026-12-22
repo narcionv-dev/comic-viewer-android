@@ -573,6 +573,142 @@ class DigDownloadQueueTest {
     }
 
     @Test
+    fun `완료 identity 인덱스는 새 완료와 재시작에서 재사용하고 삭제된 저장본은 무효화한다`() = runBlocking {
+        val workId = "work-cache-test"
+        val episodeId = "episode-cache-test"
+        val queue = newQueue()
+        val firstUrl = "${server.baseUrl}/detail/cache-1"
+        queue.enqueue(listOf(request(firstUrl, listOf("/img/1.jpg")).copy(workId = workId, episodeId = episodeId)))
+        assertTrue(queue.awaitIdle(15_000))
+        assertEquals(DigItemState.COMPLETED, queue.item(firstUrl)!!.state)
+        assertTrue(queue.remove(firstUrl)) // 완료 폴더는 남기고 큐 레코드만 없앤다.
+
+        val sameQueueDuplicate = queue.enqueue(
+            listOf(request("${server.baseUrl}/detail/cache-2", listOf("/img/2.jpg")).copy(workId = workId, episodeId = episodeId))
+        )
+        assertTrue(sameQueueDuplicate.enqueued.isEmpty())
+        assertEquals(SkippedReason.ALREADY_COMPLETED, sameQueueDuplicate.skipped.single().reason)
+        queue.close()
+
+        // 새 인스턴스는 기존 meta.json을 한 번 인덱싱해 다른 URL의 같은 회차를 식별한다.
+        val restarted = newQueue()
+        restarted.pause()
+        val afterRestart = restarted.enqueue(
+            listOf(request("${server.baseUrl}/detail/cache-3", listOf("/img/3.jpg")).copy(workId = workId, episodeId = episodeId))
+        )
+        assertTrue(afterRestart.enqueued.isEmpty())
+        assertEquals(SkippedReason.ALREADY_COMPLETED, afterRestart.skipped.single().reason)
+
+        // 다른 화면/보관함 경로에서 완료 폴더가 지워져도 캐시가 stale hit를 만들지 않는다.
+        assertTrue(finalDir(firstUrl).deleteRecursively())
+        val afterExternalDelete = restarted.enqueue(
+            listOf(request("${server.baseUrl}/detail/cache-4", listOf("/img/4.jpg")).copy(workId = workId, episodeId = episodeId))
+        )
+        assertEquals(1, afterExternalDelete.enqueued.size)
+        assertTrue(afterExternalDelete.skipped.isEmpty())
+        restarted.close()
+    }
+
+    @Test
+    fun `손상된 완료와 같은 폴더 재저장 시 identity 인덱스를 갱신한다`() = runBlocking {
+        val queue = newQueue()
+        val url = "${server.baseUrl}/detail/cache-replace"
+        val oldIdentity = request(url, listOf("/img/1.jpg")).copy(workId = "old-work", episodeId = "old-episode")
+        queue.enqueue(listOf(oldIdentity))
+        assertTrue(queue.awaitIdle(15_000))
+        assertEquals(DigItemState.COMPLETED, queue.item(url)!!.state)
+
+        // 디코딩 실패는 완료 디렉터리를 partial로 옮기고 기존 identity 인덱스를 무효화한다.
+        assertTrue(queue.reportImageDecodeFailure(url, 0))
+        assertTrue(queue.remove(url))
+
+        queue.pause()
+        val replacement = oldIdentity.copy(workId = "new-work", episodeId = "new-episode")
+        assertEquals(1, queue.enqueue(listOf(replacement)).enqueued.size)
+        queue.resume()
+        assertTrue(queue.awaitIdle(15_000))
+        assertEquals(DigItemState.COMPLETED, queue.item(url)!!.state)
+        assertTrue(queue.remove(url))
+
+        queue.pause()
+        val newIdentityDuplicate = queue.enqueue(
+            listOf(request("${server.baseUrl}/detail/cache-new-id", listOf("/img/2.jpg")).copy(workId = "new-work", episodeId = "new-episode"))
+        )
+        assertTrue(newIdentityDuplicate.enqueued.isEmpty())
+        assertEquals(SkippedReason.ALREADY_COMPLETED, newIdentityDuplicate.skipped.single().reason)
+
+        val oldIdentityAgain = queue.enqueue(
+            listOf(request("${server.baseUrl}/detail/cache-old-id", listOf("/img/3.jpg")).copy(workId = "old-work", episodeId = "old-episode"))
+        )
+        assertEquals(1, oldIdentityAgain.enqueued.size)
+        queue.close()
+    }
+
+    @Test
+    fun `완료 meta json이 외부에서 교체되면 identity 인덱스를 새 값으로 다시 읽는다`() = runBlocking {
+        val queue = newQueue()
+        val originalUrl = "${server.baseUrl}/detail/cache-metadata-update"
+        val oldWorkId = "work-cache-test"
+        val oldEpisodeId = "episode-cache-test"
+        queue.enqueue(
+            listOf(request(originalUrl, listOf("/img/1.jpg")).copy(workId = oldWorkId, episodeId = oldEpisodeId))
+        )
+        assertTrue(queue.awaitIdle(15_000))
+        assertTrue(queue.remove(originalUrl))
+
+        val metadataFile = File(finalDir(originalUrl), "meta.json")
+        val previousTimestamp = metadataFile.lastModified()
+        val updatedMetadata = metadataFile.readText()
+            .replace("\"workId\": \"work-cache-test\"", "\"workId\": \"work-other-test\"")
+            .replace("\"episodeId\": \"episode-cache-test\"", "\"episodeId\": \"episode-other-test\"")
+        assertTrue(updatedMetadata != metadataFile.readText())
+        metadataFile.writeText(updatedMetadata)
+        assertTrue(metadataFile.setLastModified(previousTimestamp + 5_000L))
+
+        queue.pause()
+        // 이전 identity를 조회하지 않아도 변경된 새 identity가 먼저 발견되어야 한다.
+        val updatedIdentityRequest = request("${server.baseUrl}/detail/cache-new-after-update", listOf("/img/3.jpg"))
+            .copy(workId = "work-other-test", episodeId = "episode-other-test")
+        val updatedIdentityResult = queue.enqueue(listOf(updatedIdentityRequest))
+        assertTrue(updatedIdentityResult.enqueued.isEmpty())
+        assertEquals(SkippedReason.ALREADY_COMPLETED, updatedIdentityResult.skipped.single().reason)
+
+        val oldIdentityRequest = request("${server.baseUrl}/detail/cache-old-after-update", listOf("/img/2.jpg"))
+            .copy(workId = oldWorkId, episodeId = oldEpisodeId)
+        val oldIdentityResult = queue.enqueue(listOf(oldIdentityRequest))
+        assertEquals(1, oldIdentityResult.enqueued.size)
+        queue.close()
+    }
+
+    @Test
+    fun `초기 인덱스 이후 외부 완료 항목 추가와 이미지 복구를 감지한다`() = runBlocking {
+        val queue = newQueue()
+        queue.pause()
+        val seed = request("${server.baseUrl}/detail/cache-seed", listOf("/img/1.jpg"))
+            .copy(workId = "seed", episodeId = "seed")
+        assertEquals(1, queue.enqueue(listOf(seed)).enqueued.size)
+        assertTrue(queue.remove(seed.url))
+
+        val external = File(chaptersDir, "external-completed")
+        assertTrue(external.mkdirs())
+        File(external, "meta.json").writeText(
+            """{"workId":"external-work","episodeId":"external-episode","imageCount":1,"images":[{"file":"001.jpg"}]}"""
+        )
+        val image = File(external, "001.jpg")
+        image.writeBytes(LocalHttpServer.fakeJpeg("/img/1.jpg"))
+        val candidate = request("${server.baseUrl}/detail/external-check", listOf("/img/2.jpg"))
+            .copy(workId = "external-work", episodeId = "external-episode")
+        assertEquals(SkippedReason.ALREADY_COMPLETED, queue.enqueue(listOf(candidate)).skipped.single().reason)
+
+        assertTrue(image.delete())
+        assertEquals(1, queue.enqueue(listOf(candidate)).enqueued.size)
+        assertTrue(queue.remove(candidate.url))
+        image.writeBytes(LocalHttpServer.fakeJpeg("/img/1.jpg"))
+        assertEquals(SkippedReason.ALREADY_COMPLETED, queue.enqueue(listOf(candidate)).skipped.single().reason)
+        queue.close()
+    }
+
+    @Test
     fun `partial의 검증 파일은 건너뛰고 목록과 크기가 다른 파일만 다시 받는다`() = runBlocking {
         val url = "${server.baseUrl}/detail/5002"
         val images = (1..4).map { it to "${server.baseUrl}/img/$it.jpg" }
