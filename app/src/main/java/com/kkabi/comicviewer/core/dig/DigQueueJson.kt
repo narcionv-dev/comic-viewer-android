@@ -8,6 +8,7 @@ import com.kkabi.comicviewer.core.error.ViewerErrorScope
 import com.kkabi.comicviewer.core.parser.CountSource
 import com.kkabi.comicviewer.core.parser.DigImage
 import java.io.File
+import java.io.IOException
 
 /** 검증을 통과해 확정된 이미지 한 장의 기록(`progress.json` · `meta.json`). */
 internal data class VerifiedEntry(
@@ -89,18 +90,29 @@ internal object DigQueueJson {
     fun q(value: String): String = NovelJson.quote(value)
     fun qOrNull(value: String?): String = NovelJson.quoteOrNull(value)
 
-    /** 임시 파일에 쓰고 rename하는 원자적 쓰기. */
+    /** 임시 파일에 쓰고 rename하는 원자적 쓰기. 쓰거나 옮기지 못하면 [IOException]을 던진다. */
     fun writeAtomic(file: File, text: String) {
         val parent = file.parentFile
-        if (parent != null && !parent.exists()) parent.mkdirs()
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("저장 폴더를 만들지 못했어요: ${parent.name}")
+        }
         val tmp = File(parent, file.name + ".tmp")
-        tmp.writeText(text, Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            if (file.exists()) file.delete()
+        var targetTouched = false
+        try {
+            tmp.writeText(text, Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
-                tmp.copyTo(file, overwrite = true)
-                tmp.delete()
+                targetTouched = true
+                if (file.exists()) file.delete()
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    tmp.delete()
+                }
             }
+        } catch (error: IOException) {
+            // 실패하면 임시 파일과 일부만 쓰인 대상을 남기지 않는다(기존 정상 파일은 보존).
+            runCatching { tmp.delete() }
+            if (targetTouched) runCatching { if (file.isFile) file.delete() }
+            throw error
         }
     }
 

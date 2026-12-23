@@ -27,10 +27,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -706,6 +709,155 @@ class DigDownloadQueueTest {
         image.writeBytes(LocalHttpServer.fakeJpeg("/img/1.jpg"))
         assertEquals(SkippedReason.ALREADY_COMPLETED, queue.enqueue(listOf(candidate)).skipped.single().reason)
         queue.close()
+    }
+
+    // ---------------------------------------------------------------- 디스크 실패
+
+    @Test
+    fun `meta json 저장이 실패하면 완료로 표시하지 않고 실패 사유를 남기며 완료 캐시에도 오르지 않는다`() = runBlocking {
+        val url = "${server.baseUrl}/detail/7001"
+        val workId = "disk-meta-work"
+        val episodeId = "disk-meta-episode"
+        val partial = partialDir(url)
+        partial.mkdirs()
+        // meta.json.tmp 자리를 비어 있지 않은 폴더로 막아 writeAtomic(meta.json)을 실패시킨다.
+        val blocker = File(partial, "meta.json.tmp")
+        assertTrue(blocker.mkdirs())
+        File(blocker, "keep").writeText("block")
+
+        val queue = newQueue()
+        queue.enqueue(
+            listOf(request(url, listOf("/img/1.jpg", "/img/2.jpg")).copy(workId = workId, episodeId = episodeId))
+        )
+        assertTrue(queue.awaitIdle(15_000))
+
+        val item = queue.item(url)!!
+        assertEquals(DigItemState.FAILED, item.state)
+        val error = item.error!!
+        assertEquals(DigDownloadQueue.CAUSE_STORAGE_WRITE_FAILED, error.causeCode)
+        assertEquals(ViewerErrorCategory.UNKNOWN, error.category)
+        assertEquals(ViewerErrorScope.CHAPTER_IMAGE, error.scope)
+        assertFalse(error.retryable)
+        assertTrue(error.safeSummary.contains("저장하지 못했어요"))
+        // 완료 폴더·보관함에는 올라가지 않고, 검증된 장은 .partial에 재시도용으로 남는다.
+        assertFalse(finalDir(url).exists())
+        assertFalse(ChapterDownloadStore(chaptersDir).isDownloaded(url))
+        assertTrue(File(partial, "001.jpg").isFile)
+        assertTrue(File(partial, "002.jpg").isFile)
+        assertFalse(File(partial, "meta.json").isFile)
+
+        // 완료 identity 캐시에도 오르지 않아, 같은 회차를 새 주소로 다시 넣을 수 있다(중복 스킵 아님).
+        assertTrue(queue.remove(url))
+        queue.pause()
+        val candidate = request("${server.baseUrl}/detail/7001-other", listOf("/img/3.jpg"))
+            .copy(workId = workId, episodeId = episodeId)
+        val result = queue.enqueue(listOf(candidate))
+        assertEquals(1, result.enqueued.size)
+        assertTrue(result.skipped.isEmpty())
+        queue.close()
+    }
+
+    @Test
+    fun `완료 폴더로 이동이 실패하면 완료로 표시하지 않고 실패로 남기며 권한이 돌아오면 재시도로 완료한다`() = runBlocking {
+        val url = "${server.baseUrl}/detail/7002"
+        val workId = "disk-move-work"
+        val episodeId = "disk-move-episode"
+        val partial = partialDir(url)
+        assertTrue(partial.mkdirs())
+        File(partial, "001.jpg").writeBytes(LocalHttpServer.fakeJpeg("/img/1.jpg"))
+
+        val queue = newQueue()
+        assertTrue(chaptersDir.setWritable(false))
+        try {
+            assumeFalse("쓰기 권한을 막을 수 없는 환경에서는 건너뛴다", chaptersDir.canWrite())
+            queue.enqueue(listOf(request(url, listOf("/img/1.jpg")).copy(workId = workId, episodeId = episodeId)))
+            assertTrue(queue.awaitIdle(15_000))
+
+            val item = queue.item(url)!!
+            assertEquals(DigItemState.FAILED, item.state)
+            assertEquals(DigDownloadQueue.CAUSE_STORAGE_WRITE_FAILED, item.error!!.causeCode)
+            assertFalse(finalDir(url).exists())
+            assertFalse(ChapterDownloadStore(chaptersDir).isDownloaded(url))
+            assertTrue(server.requests.isEmpty())
+        } finally {
+            chaptersDir.setWritable(true)
+        }
+
+        // 권한이 돌아온 뒤 재시도하면 이미 받은 장은 다시 받지 않고 완료한다.
+        assertTrue(queue.retry(url))
+        assertTrue(queue.awaitIdle(15_000))
+        assertEquals(DigItemState.COMPLETED, queue.item(url)!!.state)
+        assertTrue(File(finalDir(url), "meta.json").isFile)
+        assertTrue(File(finalDir(url), "001.jpg").isFile)
+        assertFalse(partial.exists())
+        assertTrue(server.requests.isEmpty())
+
+        // 이제야 완료 identity 캐시에 등록되어 같은 회차의 다른 주소는 건너뛴다.
+        queue.pause()
+        val duplicate = queue.enqueue(
+            listOf(
+                request("${server.baseUrl}/detail/7002-other", listOf("/img/2.jpg"))
+                    .copy(workId = workId, episodeId = episodeId)
+            )
+        )
+        assertTrue(duplicate.enqueued.isEmpty())
+        assertEquals(SkippedReason.ALREADY_COMPLETED, duplicate.skipped.single().reason)
+        queue.close()
+    }
+
+    @Test
+    fun `이미지 임시 파일을 확정하지 못하면 그 장을 저장 실패로 남기고 완료하지 않는다`() = runBlocking {
+        val url = "${server.baseUrl}/detail/7003"
+        val partial = partialDir(url)
+        assertTrue(partial.mkdirs())
+        // 001.jpg 자리를 비어 있지 않은 폴더로 막아 tmp→dest 이동을 실패시킨다.
+        val blocker = File(partial, "001.jpg")
+        assertTrue(blocker.mkdirs())
+        File(blocker, "keep").writeText("block")
+
+        val queue = newQueue()
+        queue.enqueue(
+            listOf(
+                request(url, listOf("/img/1.jpg"))
+                    .copy(workId = "disk-image-work", episodeId = "disk-image-episode")
+            )
+        )
+        assertTrue(queue.awaitIdle(15_000))
+
+        val item = queue.item(url)!!
+        assertEquals(DigItemState.FAILED, item.state)
+        assertEquals(DigDownloadQueue.CAUSE_STORAGE_WRITE_FAILED, item.error!!.causeCode)
+        assertFalse(finalDir(url).exists())
+        assertFalse(File(partial, "001.jpg.tmp").exists())
+        assertTrue(File(partial, "001.jpg").isDirectory)
+        assertEquals(1, server.requestsTo("/img/1.jpg").size)
+
+        // 막힌 자리를 치우고 재시도하면 그 장만 다시 받아 완료한다.
+        assertTrue(blocker.deleteRecursively())
+        assertTrue(queue.retry(url))
+        assertTrue(queue.awaitIdle(15_000))
+        assertEquals(DigItemState.COMPLETED, queue.item(url)!!.state)
+        assertEquals(2, server.requestsTo("/img/1.jpg").size)
+        assertTrue(File(finalDir(url), "001.jpg").isFile)
+        queue.close()
+    }
+
+    @Test
+    fun `원자적 쓰기는 실패를 삼키지 않고 임시 파일을 남기지 않는다`() {
+        val dir = File(tempDir, "atomic-test").apply { mkdirs() }
+        val target = File(dir, "data.json")
+        val tmpBlock = File(dir, "data.json.tmp")
+        assertTrue(tmpBlock.mkdirs())
+        File(tmpBlock, "keep").writeText("block")
+
+        assertThrows(IOException::class.java) { DigQueueJson.writeAtomic(target, "{\"ok\":true}") }
+        assertFalse(target.exists())
+
+        // 막힌 자리를 치우면 다시 정상적으로 쓴다.
+        assertTrue(tmpBlock.deleteRecursively())
+        DigQueueJson.writeAtomic(target, "{\"ok\":true}")
+        assertEquals("{\"ok\":true}", target.readText())
+        assertFalse(File(dir, "data.json.tmp").exists())
     }
 
     @Test
