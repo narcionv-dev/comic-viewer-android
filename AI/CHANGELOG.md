@@ -13,7 +13,29 @@
 ---
 
 
-## 2026-12-21 (P2-3 빌드·품질: R8·리소스 축소·16KB 페이지 정렬 — `app/build.gradle.kts`·`proguard-rules.pro`·CI, `feat/p2-3-r8-16kb`)
+## 2026-12-23 (일본어 만화 OCR → 한국어 온디바이스 번역 → Overlay/배경 복원(Inpainting) 합성 — `core/translation/`·`ui/translation/`, `feat/manga-ja-ko-translation`)
+- **날짜**: 2026-12-23
+- **작업 내용**:
+  - 의존성(`app/build.gradle.kts`): `com.google.mlkit:text-recognition-japanese:16.0.1`(번들 일본어 OCR), `com.google.mlkit:translate:17.0.3`(온디바이스 ja→ko 번역), `org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1`(ML Kit Task await), 테스트 `kotlinx-coroutines-test:1.8.1`. 기존 Compose/Coil 2.7.0/OkHttp/DataStore 버전 불변
+  - `core/translation/`(신규, 순수 Kotlin 중심 + Android 어댑터) — `TranslationModels`(`IntBox`·`OcrRegion`·`TranslationRegion`·`TextOrientation`·`OcrRegionType(DIALOGUE/SFX/CAPTION/UNKNOWN)`·`TranslationMode(ORIGINAL/OVERLAY/RENDERED, 기본 OVERLAY)`·`TranslationEngineType`·`TranslationCacheKey(imageHash·sourceLanguage·targetLanguage·ocrVersion·translationVersion·processingVersion)`), `TranslationSettings`(enabled·translateDialogue·translateSfx·mode·fontSizeSp·fontWeight·backgroundEnabled·backgroundOpacity·paddingDp·engine·cloudConsentAccepted, `normalized()`·JSON 왕복, `EXTERNAL_TRANSFER_NOTICE`), `TranslationSettingsStore`(`SharedPreferences("kkabi_translation")`의 `translation_settings_v1` JSON)
+  - `TranslationCoordinateMapper`(순수 Kotlin) — OCR↔원본(`ocrToOriginal`/`originalToOcr`/`originalToOcrBox`), Fit/FillWidth/FillHeight 배치, 원본↔뷰어, `applyZoomPan`/`inverseZoomPan`, 90° 단위 `rotateRect`, 반반 자르기 `subFramePlacement`, 전체 `mapOcrToScreen`/`mapScreenToOriginal`
+  - `OcrEngine` + `MlKitJapaneseOcrEngine` — 긴 변 1600px 이하로 축소 OCR 후 원본 좌표 역변환, 블록/줄/confidence/가로·세로 판단, 축소본 recycle. `PageImage` 추상화(`BitmapPageImage` Android 구현: `readPixels`/`copyWithPixels`로 원본 불변)
+  - `MangaTextGrouper`(순수 Kotlin) — 세로쓰기 오른쪽→왼쪽 열·위→아래 순서 복원, 같은 블록/바짝 붙은 줄만 말풍선 병합, 떨어진 말풍선 분리, 일본어+영어/숫자 유지, 대사/효과음/캡션/미정 분류, 일본어 없는 줄 제외
+  - `TranslationEngine` + `OnDeviceTranslationEngine`(ML Kit `Translator` ja→ko, `RemoteModelManager`로 ja·ko 모델 설치 확인, `downloadModelIfNeeded`/`deleteDownloadedModel`, 모델 없음 `ModelMissing`·실패 격리) + `CloudTranslationEngine` 확장 스텁(기본 OFF, 고지 문의 `CloudBlocked`, 네트워크 코드 없음·API 키 없음)
+  - `InpaintingEngine` + `TextMaskGenerator`(글자 상자+여백 마스크, 16M 픽셀 상한) + `LocalInpaintingEngine`(테두리 색 균일도로 단색·흰 말풍선 판별해 복원, 복잡 배경은 `Unsupported` → Overlay fallback, 원본 픽셀 불변) + `CloudInpaintingEngine` 스텁(기본 OFF)
+  - `TranslationImageRenderer`·`TranslationTextLayout` + `AndroidTranslationImageRenderer`(원본 복사→배경 상자→한국어 자동 줄바꿈·글자 크기 자동 축소, OOM은 호출부 fallback) + `AndroidRenderedImageStore`(PNG 캐시) — `TranslationImageRenderer`는 원본 비트맵을 고치지 않음
+  - `TranslationCache`(순수 Kotlin 디스크 JSON: `entries/<imageHash>.json`, 키 버전 불일치 자동 삭제·무효화, 깨진 JSON/필드 누락 삭제·복구, 원자적 쓰기, `renderedImageId`·`trim`)
+  - `PageTranslationProcessor` — 상태 `Idle`/`OcrRunning`/`Translating`/`Rendering`/`Done`/`ModelMissing`/`Error`, 현재 페이지 우선(`requestPage`가 이전 Job 취소·늦은 콜백 무시), OCR·번역·복원·렌더 실패/OOM 격리, Inpainting 실패·복잡 배경·OOM → `fallbackToOverlay`, 합성 이미지 캐시
+  - `TranslationModelManager` — OCR(번들) 버전/번역 모델 설치 상태·버전·내려받기·삭제·클라우드 스텁 상태
+  - `ui/translation/`(신규) — `TranslationRepository`(캐시+엔진+모델관리자+설정+Coil 페이지 이미지 로더), `TranslationSession`(Compose 상태·페이지 요청/취소·모델 다운로드·dispose), `TranslationUiModels`(영역 필터·표시 모드 fallback·배지·모드 전환), `TranslationUiStrings`(별도 문구 파일 — `UiStrings` 무수정), `TranslationOverlay`(원본 위 별도 레이어, 뷰어 배치로 좌표 매핑, 줄바꿈·글자 크기 자동 축소·배경/투명도/여백, 터치 비간섭), `TranslationImage`(합성 이미지 표시), `TranslationBadge`(HUD 모드 알약·비차단 진행 배지), `TranslationSettingsSection`(대사/효과음 ON/OFF, 모드 3종, 글자 크기·굵기, 배경·투명도·여백, 온디바이스/클라우드 전환+외부 전송 경고 대화상자, 모델 관리)
+  - 뷰어 연결 — `ChapterImage`가 `TranslationRenderSpec`을 받아 원본 대신 합성 이미지(`RENDERED`) 또는 원본+`TranslationOverlay`(`OVERLAY`)를 같은 좌표 공간(ZoomBox 확대·웹툰 확대·본문 회전·반반 자르기 안쪽)에 그림. `PagedReader`(1장·2장·반반)·`WebtoonReader`에 `translationFor` 배관. `ReaderScreen`이 `TranslationSession` 생성·현재 장 요청/취소·ON_STOP 취소·ON_START 재요청, 상단 HUD 번역 모드 알약(원문/번역/이미지)·상태 배지(OCR 분석 중.../번역 중.../이미지 복원 중.../완료/모델 미설치·눌러서 받기)·`ViewSettingsSheet` 번역 구역 연결
+  - `app/proguard-rules.pro` — ML Kit Text Recognition Japanese/Translate keep 규칙(공개 API·`com.google.android.gms.internal.mlkit_**`·native 메서드·annotation 속성) + dontwarn 추가
+  - 테스트 신규 7파일 90건: `core/translation/{TranslationCoordinateMapperTest,MangaTextGrouperTest,TranslationCacheTest,InpaintingTest,PageTranslationProcessorTest,TranslationModelsTest,TranslationTestSupport}.kt`, `ui/translation/TranslationUiModelsTest.kt`
+- **변경 파일**: 신규 `core/translation/*.kt` 17개, `ui/translation/*.kt` 7개, 테스트 8파일; 수정 `app/build.gradle.kts`, `app/proguard-rules.pro`, `ui/viewer/{ChapterImage,PagedReader,ReaderScreen,ViewSettingsSheet,WebtoonReader}.kt`, `AI/CHANGELOG.md`, `AI/MAP.md`
+- **변경 이유**: 일본어 만화 자동 OCR→한국어 온디바이스 번역→원본 위 Overlay / 배경 복원(Inpainting) 합성 기능 통합 구현
+- **테스트 결과**: 로컬 `--offline --no-daemon :app:testDebugUnitTest --max-workers=1` **1108건 통과(실패 0, 오류 0, 0 스킵)** — 기존 1018 + 신규 90. `:app:lintDebug` **0 errors, 26 warnings**(기존 경고 수준 이하). `:app:assembleDebug` 성공(121,394,170 bytes, ML Kit `.so` 4종 포함 — `zipalign -c -P 16` 통과·arm64-v8a `.so` 전부 STORED·데이터 오프셋 16KB 배수·PT_LOAD `0x4000`). 로컬 `:app:assembleRelease`(R8)는 이 작업 환경의 프로세스 데이터 세그먼트 상한(`ulimit -d` 2GB 하드 리밋)으로 데몬 JVM이 R8 단계에서 메모리 확보 실패(mmapped commit)해 실행 못 함 → GitHub Actions `Build APK`(release R8 + 16KB 검증) 결과로 확인
+- **주의사항**: `applicationId`·고정 서명 키/지문·`AndroidManifest.xml`·권한·`ui/i18n/Strings.kt`(`UiStrings`)·`res/values/strings.xml`·기존 `core/` 파일 무수정. ML Kit `.so`(libmlkit_google_ocr_pipeline.so 11MB·libtranslate_jni.so 16MB × 4 ABI)로 APK가 커짐(debug 121MB). 번역 캐시는 `cacheDir/translation_cache`(백업 제외), 설정은 `kkabi_translation`(백업 허용 목록 밖). 클라우드 번역/인페인팅은 스텁·기본 OFF·고지 문의 확인, 실제 외부 전송 0. PR #39로 생성, `main` 병합은 하지 않음.
+
 - **날짜**: 2026-12-21
 - **작업 내용**:
   - `app/build.gradle.kts` — release `isMinifyEnabled = true`·`isShrinkResources = true`·`proguardFiles(proguard-android-optimize.txt, proguard-rules.pro)`, `packaging.jniLibs.useLegacyPackaging = false` (arm64-v8a 포함 기존 ABI 유지, `.so` 무압축·16KB 정렬)

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -51,7 +54,13 @@ import com.kkabi.comicviewer.core.ComicImage
 import com.kkabi.comicviewer.core.HalfSide
 import com.kkabi.comicviewer.core.ImageFilter
 import com.kkabi.comicviewer.core.ImageSize
+import com.kkabi.comicviewer.core.translation.ImagePlacement
+import com.kkabi.comicviewer.core.translation.TranslationCoordinateMapper
+import com.kkabi.comicviewer.core.translation.TranslationMode
 import com.kkabi.comicviewer.ui.i18n.LocalStrings
+import com.kkabi.comicviewer.ui.translation.TranslationImage
+import com.kkabi.comicviewer.ui.translation.TranslationOverlay
+import com.kkabi.comicviewer.ui.translation.TranslationRenderSpec
 import kotlinx.coroutines.delay
 
 private val ImageBackdrop = Color(0xFF08080C)
@@ -92,7 +101,9 @@ fun ChapterImage(
     errorAlignment: Alignment = Alignment.Center,
     sharpening: SharpeningLevel = SharpeningLevel.OFF,
     onSize: ((ImageSize) -> Unit)? = null,
-    onDecodeFailure: (() -> Unit)? = null
+    onDecodeFailure: (() -> Unit)? = null,
+    // 일본어 번역 표시(원본 위 Overlay 또는 합성 이미지). null이면 기존과 똑같이 원본만 그린다.
+    translation: TranslationRenderSpec? = null
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -154,19 +165,60 @@ fun ChapterImage(
     // 선명화는 그림에만 건다(로딩 표시·실패 안내는 원래대로). 단계별 Modifier는 캐시에서 꺼내 쓴다.
     val sharpen = remember(sharpening) { sharpeningModifier(sharpening) }
 
-    Box(
+    BoxWithConstraints(
         modifier = sized.background(ImageBackdrop),
         contentAlignment = alignment
     ) {
-        Image(
-            painter = painter,
-            contentDescription = null,
-            contentScale = contentScale,
-            alignment = alignment,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(sharpen)
-        )
+        // 합성(번역 이미지) 모드: 원본 대신 복원·합성한 이미지를 같은 자리에 그린다.
+        // 합성 결과가 없으면(실패·OOM·복잡 배경) 번역 스펙이 OVERLAY로 내려와 원본+Overlay로 그린다.
+        val rendered = translation?.takeIf { spec ->
+            spec.mode == TranslationMode.RENDERED && spec.renderedBitmap != null && !spec.renderedBitmap.isRecycled
+        }?.renderedBitmap
+        if (rendered != null) {
+            TranslationImage(
+                bitmap = rendered,
+                contentScale = contentScale,
+                alignment = alignment,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(sharpen)
+            )
+        } else {
+            Image(
+                painter = painter,
+                contentDescription = null,
+                contentScale = contentScale,
+                alignment = alignment,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(sharpen)
+            )
+        }
+        // 원본 위 번역 Overlay — ZoomBox·웹툰 확대·본문 회전·반반 자르기와 같은 좌표 공간 안에 그려진다.
+        if (rendered == null && translation != null && translation.regions.isNotEmpty() && size != null && size.isValid) {
+            val containerWidth = constraints.maxWidth.toFloat()
+            val containerHeight = constraints.maxHeight.toFloat()
+            if (constraints.hasBoundedWidth && constraints.hasBoundedHeight && containerWidth > 0f && containerHeight > 0f) {
+                val placement = placementFor(
+                    contentScale = contentScale,
+                    imageWidth = size.width,
+                    imageHeight = size.height,
+                    containerWidth = containerWidth,
+                    containerHeight = containerHeight,
+                    alignment = alignment
+                )
+                if (placement.isValid) {
+                    TranslationOverlay(
+                        placement = placement,
+                        imageWidth = size.width,
+                        imageHeight = size.height,
+                        regions = translation.regions,
+                        settings = translation.settings,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
         when (state) {
             is AsyncImagePainter.State.Loading -> Box(
                 modifier = Modifier.fillMaxSize(),
@@ -273,7 +325,8 @@ fun HalfPageImage(
     refreshNonce: Int = 0,
     sharpening: SharpeningLevel = SharpeningLevel.OFF,
     onSize: ((ImageSize) -> Unit)? = null,
-    onDecodeFailure: (() -> Unit)? = null
+    onDecodeFailure: (() -> Unit)? = null,
+    translation: TranslationRenderSpec? = null
 ) {
     if (side == HalfSide.FULL) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -285,7 +338,8 @@ fun HalfPageImage(
                 refreshNonce = refreshNonce,
                 sharpening = sharpening,
                 onSize = onSize,
-                onDecodeFailure = onDecodeFailure
+                onDecodeFailure = onDecodeFailure,
+                translation = translation
             )
         }
         return
@@ -302,7 +356,8 @@ fun HalfPageImage(
             errorAlignment = if (side == HalfSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
             sharpening = sharpening,
             onSize = onSize,
-            onDecodeFailure = onDecodeFailure
+            onDecodeFailure = onDecodeFailure,
+            translation = translation
         )
     }
 }
@@ -329,3 +384,33 @@ private fun Modifier.halfPageFrame(side: HalfSide): Modifier = layout { measurab
 }
 
 private const val DefaultPlaceholderRatio = 0.7f
+
+/**
+ * 이미지가 컨테이너 안에 실제로 그려진 자리를 구한다(ContentScale별).
+ * Fit은 정렬([alignment])을 반영하고, FillWidth·FillHeight는 한쪽에 꽉 찬 자리다.
+ */
+private fun placementFor(
+    contentScale: ContentScale,
+    imageWidth: Int,
+    imageHeight: Int,
+    containerWidth: Float,
+    containerHeight: Float,
+    alignment: Alignment
+): ImagePlacement {
+    // Alignment의 가로·세로 편향(-1~1)을 0~1 비율로 바꾼다. (예: CenterStart → 0, Center → 0.5)
+    val probe = alignment.align(IntSize(1000, 1000), IntSize.Zero, LayoutDirection.Ltr)
+    val alignX = (probe.x / 1000f).coerceIn(0f, 1f)
+    val alignY = (probe.y / 1000f).coerceIn(0f, 1f)
+    return when (contentScale) {
+        ContentScale.FillWidth -> TranslationCoordinateMapper.fillWidthPlacement(imageWidth, imageHeight, containerWidth)
+        ContentScale.FillHeight -> TranslationCoordinateMapper.fillHeightPlacement(imageWidth, imageHeight, containerHeight)
+        else -> TranslationCoordinateMapper.fitPlacement(
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            containerWidth = containerWidth,
+            containerHeight = containerHeight,
+            alignX = alignX,
+            alignY = alignY
+        )
+    }
+}

@@ -30,6 +30,7 @@ import com.kkabi.comicviewer.core.ComicImage
 import com.kkabi.comicviewer.core.HalfPage
 import com.kkabi.comicviewer.core.HalfSide
 import com.kkabi.comicviewer.core.ImageSize
+import com.kkabi.comicviewer.ui.translation.TranslationRenderSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -70,7 +71,9 @@ fun PagedReader(
     preloadActive: Boolean = true,
     onNextChapter: () -> Unit = {},
     onLastPage: () -> Unit = {},
-    onUserInteract: () -> Unit = {}
+    onUserInteract: () -> Unit = {},
+    // 장 번호 → 번역 표시 스펙(지금 보고 있는 장만 값이 있고 나머지는 null). 기본 null이면 번역 없음.
+    translationFor: ((Int) -> TranslationRenderSpec?)? = null
 ) {
     val scope = rememberCoroutineScope()
 
@@ -183,7 +186,8 @@ fun PagedReader(
                         refreshNonce = refreshNonce,
                         sharpening = sharpening,
                         onReportSize = onReportSize,
-                        onImageDecodeFailure = onImageDecodeFailure
+                        onImageDecodeFailure = onImageDecodeFailure,
+                        translationFor = translationFor
                     )
 
                     ReaderMode.SPLIT -> SplitViewPage(
@@ -194,7 +198,8 @@ fun PagedReader(
                         refreshNonce = refreshNonce,
                         sharpening = sharpening,
                         onReportSize = onReportSize,
-                        onImageDecodeFailure = onImageDecodeFailure
+                        onImageDecodeFailure = onImageDecodeFailure,
+                        translationFor = translationFor
                     )
 
                     else -> SingleViewPage(
@@ -204,7 +209,8 @@ fun PagedReader(
                         refreshNonce = refreshNonce,
                         sharpening = sharpening,
                         onReportSize = onReportSize,
-                        onImageDecodeFailure = onImageDecodeFailure
+                        onImageDecodeFailure = onImageDecodeFailure,
+                        translationFor = translationFor
                     )
                 }
             }
@@ -220,7 +226,8 @@ private fun SingleViewPage(
     refreshNonce: Int,
     sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit,
-    onImageDecodeFailure: ((Int) -> Unit)? = null
+    onImageDecodeFailure: ((Int) -> Unit)? = null,
+    translationFor: ((Int) -> TranslationRenderSpec?)? = null
 ) {
     val image = chapter.images.getOrNull(page) ?: return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -232,7 +239,8 @@ private fun SingleViewPage(
             refreshNonce = refreshNonce,
             sharpening = sharpening,
             onSize = { size -> onReportSize(page, size) },
-            onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(page) } }
+            onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(page) } },
+            translation = translationFor?.invoke(page)
         )
     }
 }
@@ -246,7 +254,8 @@ private fun SpreadPage(
     refreshNonce: Int,
     sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit,
-    onImageDecodeFailure: ((Int) -> Unit)? = null
+    onImageDecodeFailure: ((Int) -> Unit)? = null,
+    translationFor: ((Int) -> TranslationRenderSpec?)? = null
 ) {
     val firstIndex = page * 2
     val first = chapter.images.getOrNull(firstIndex)
@@ -268,6 +277,7 @@ private fun SpreadPage(
             sharpening = sharpening,
             onReportSize = onReportSize,
             onImageDecodeFailure = onImageDecodeFailure,
+            translationFor = translationFor,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -280,6 +290,7 @@ private fun SpreadPage(
             sharpening = sharpening,
             onReportSize = onReportSize,
             onImageDecodeFailure = onImageDecodeFailure,
+            translationFor = translationFor,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -295,8 +306,9 @@ private fun SpreadSlot(
     refreshNonce: Int,
     sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit,
+    modifier: Modifier = Modifier,
     onImageDecodeFailure: ((Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    translationFor: ((Int) -> TranslationRenderSpec?)? = null
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (image != null) {
@@ -308,7 +320,8 @@ private fun SpreadSlot(
                 refreshNonce = refreshNonce,
                 sharpening = sharpening,
                 onSize = { size -> onReportSize(index, size) },
-                onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(index) } }
+                onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(index) } },
+                translation = translationFor?.invoke(index)
             )
         }
     }
@@ -323,7 +336,8 @@ private fun SplitViewPage(
     refreshNonce: Int,
     sharpening: SharpeningLevel,
     onReportSize: (Int, ImageSize) -> Unit,
-    onImageDecodeFailure: ((Int) -> Unit)? = null
+    onImageDecodeFailure: ((Int) -> Unit)? = null,
+    translationFor: ((Int) -> TranslationRenderSpec?)? = null
 ) {
     val halfPage = halfPages.getOrNull(page) ?: return
     val image = chapter.images.getOrNull(halfPage.imgIdx) ?: return
@@ -336,7 +350,8 @@ private fun SplitViewPage(
             refreshNonce = refreshNonce,
             sharpening = sharpening,
             onSize = { size -> onReportSize(halfPage.imgIdx, size) },
-            onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(halfPage.imgIdx) } }
+            onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(halfPage.imgIdx) } },
+            translation = translationFor?.invoke(halfPage.imgIdx)
         )
     }
 }

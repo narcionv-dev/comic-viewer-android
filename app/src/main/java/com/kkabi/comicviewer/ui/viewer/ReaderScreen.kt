@@ -109,6 +109,7 @@ import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.HalfSplitHelper
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
+import com.kkabi.comicviewer.core.translation.TranslationMode
 import com.kkabi.comicviewer.ui.ReaderViewModel
 import com.kkabi.comicviewer.ui.components.AppGlyphs
 import com.kkabi.comicviewer.ui.components.BatchSaveCard
@@ -132,6 +133,11 @@ import com.kkabi.comicviewer.ui.i18n.pageCounter
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.HudOutline
 import com.kkabi.comicviewer.ui.theme.HudScrim
+import com.kkabi.comicviewer.ui.translation.TranslationModePill
+import com.kkabi.comicviewer.ui.translation.TranslationRenderSpec
+import com.kkabi.comicviewer.ui.translation.TranslationSession
+import com.kkabi.comicviewer.ui.translation.TranslationStatusBadge
+import com.kkabi.comicviewer.ui.translation.TranslationUiModels
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -173,6 +179,12 @@ fun ReaderScreen(
     // applicationContext만 보관한다. 화면 이탈·백그라운드(ON_STOP)에서 모두 취소한다.
     val appContext = LocalContext.current.applicationContext
     val readerPreloader = remember(appContext) { ReaderImagePreloader(appContext) }
+    // 일본어 만화 OCR·번역 세션(현재 페이지 우선·이전 작업 취소·캐시·모델 관리).
+    // applicationContext만 들고 있으며 화면을 떠날 때 코루틴·엔진을 정리한다.
+    val translationSession = remember(appContext) { TranslationSession(appContext) }
+    DisposableEffect(translationSession) {
+        onDispose { translationSession.dispose() }
+    }
 
     // 읽기 모드·반반 방향·회전은 **화(회차)가 아니라 사용자 설정**이다. 그래서 chapter.url을 키로 잡지 않는다.
     // (키를 잡으면 다음 화로 넘어갈 때마다 기본값으로 되돌아간다.)
@@ -330,6 +342,42 @@ fun ReaderScreen(
     val currentPage = pagerState?.currentPage ?: imageIndex
     val currentImageIndex =
         if (pagerState != null) PageMapping.imageOf(mode, currentPage, halfPages) else imageIndex
+
+    // ---- 일본어 번역 ----
+    // 설정은 세션의 Compose 상태라 설정 시트에서 바꾸면 여기까지 바로 반영된다.
+    val translationSettings = translationSession.settings
+    val translationPageUi = translationSession.pageUi
+    val translationModelStatus = translationSession.modelStatus
+    val translationModelBusy = translationSession.modelBusy
+    val translationSpec = remember(translationPageUi, translationSettings) {
+        TranslationRenderSpec.from(translationPageUi, translationSettings)
+    }
+    // 지금 보고 있는 장에만 번역을 그린다(웹툰 모드 여러 장 중 현재 장 우선).
+    val translationFor: (Int) -> TranslationRenderSpec? = { index ->
+        if (index == currentImageIndex) translationSpec else null
+    }
+    // 현재 페이지·설정이 바뀌면 이전 작업을 취소하고 새로 번역한다(백그라운드·복원 전에는 쉰다).
+    LaunchedEffect(
+        chapter.url,
+        currentImageIndex,
+        translationSettings,
+        translationSession.modelNonce,
+        restored,
+        appForeground
+    ) {
+        val image = chapter.images.getOrNull(currentImageIndex)
+        if (
+            image == null ||
+            !translationSettings.enabled ||
+            translationSettings.mode == TranslationMode.ORIGINAL ||
+            !restored ||
+            !appForeground
+        ) {
+            translationSession.clear()
+        } else {
+            translationSession.requestPage(chapter.url, currentImageIndex, image, translationSettings)
+        }
+    }
 
     // 페이지가 멈춘 뒤 잠깐 기다렸다 저장한다(넘기는 동안 계속 쓰지 않도록).
     LaunchedEffect(chapter.url, restored, mode, halfPages) {
@@ -495,6 +543,8 @@ fun ReaderScreen(
         appForeground = false
         // 리더 프리로드를 먼저 멈춘 뒤 캐시를 비운다(진행 중 요청이 쓰는 중에 지우지 않도록).
         readerPreloader.cancelAll()
+        // 번역 작업도 바로 멈춘다(화면이 없을 때 리소스를 쓰지 않도록).
+        translationSession.onBackground()
         vm.clearTempCache()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
@@ -706,7 +756,8 @@ fun ReaderScreen(
                         onImageDecodeFailure = if (offlineChapter) {
                             { index -> vm.reportDigImageDecodeFailure(chapter.url, index) }
                         } else null,
-                        onUserInteract = { userInteracted = true }
+                        onUserInteract = { userInteracted = true },
+                        translationFor = translationFor
                     )
 
                     paged != null -> PagedReader(
@@ -731,7 +782,8 @@ fun ReaderScreen(
                         onImageDecodeFailure = if (offlineChapter) {
                             { index -> vm.reportDigImageDecodeFailure(chapter.url, index) }
                         } else null,
-                        onUserInteract = { userInteracted = true }
+                        onUserInteract = { userInteracted = true },
+                        translationFor = translationFor
                     )
                 }
             }
@@ -814,6 +866,27 @@ fun ReaderScreen(
                         color = Color.White.copy(alpha = 0.9f)
                     )
                 }
+            }
+        }
+
+        // 일본어 번역 진행 상태 배지(작은 비차단 알약). 모델 미설치일 때만 눌러서 내려받는다.
+        if (translationSettings.enabled) {
+            val translationStatus = translationPageUi.status
+            val badgeVisible = TranslationUiModels.badgeText(translationStatus, translationModelBusy) != null
+            AnimatedVisibility(
+                visible = badgeVisible,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 116.dp),
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(150))
+            ) {
+                TranslationStatusBadge(
+                    status = translationStatus,
+                    downloadingModel = translationModelBusy,
+                    onClick = { translationSession.downloadModel(notify) }
+                )
             }
         }
 
@@ -932,7 +1005,10 @@ fun ReaderScreen(
                 onOpenSettings = { sheetOpen = true },
                 onDownload = onDownloadClick,
                 digSnapshot = digSnapshot,
-                onOpenDigQueue = { digSheetOpen = true }
+                onOpenDigQueue = { digSheetOpen = true },
+                translationVisible = translationSettings.enabled,
+                translationMode = translationSettings.effectiveMode(),
+                onCycleTranslationMode = { translationSession.cycleMode() }
             )
         }
 
@@ -1042,6 +1118,12 @@ fun ReaderScreen(
                 sheetOpen = false
                 digSheetOpen = true
             },
+            translationSettings = translationSettings,
+            translationModel = translationModelStatus,
+            translationModelBusy = translationModelBusy,
+            onTranslationChange = { next -> translationSession.updateSettings { next } },
+            onTranslationDownloadModel = { translationSession.downloadModel(notify) },
+            onTranslationDeleteModel = { translationSession.deleteModel(notify) },
             onDismiss = { sheetOpen = false }
         )
     }
@@ -1164,7 +1246,10 @@ private fun TopReaderBar(
     onOpenSettings: () -> Unit,
     onDownload: () -> Unit,
     digSnapshot: DigQueueSnapshot,
-    onOpenDigQueue: () -> Unit
+    onOpenDigQueue: () -> Unit,
+    translationVisible: Boolean = false,
+    translationMode: TranslationMode = TranslationMode.ORIGINAL,
+    onCycleTranslationMode: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     Column(
@@ -1256,6 +1341,10 @@ private fun TopReaderBar(
             if (autoScrollVisible) {
                 Spacer(Modifier.width(6.dp))
                 AutoScrollPill(active = autoScrollOn, onClick = onToggleAutoScroll)
+            }
+            if (translationVisible) {
+                Spacer(Modifier.width(6.dp))
+                TranslationModePill(mode = translationMode, onClick = onCycleTranslationMode)
             }
             Spacer(Modifier.weight(1f))
             DigQueueBadge(
