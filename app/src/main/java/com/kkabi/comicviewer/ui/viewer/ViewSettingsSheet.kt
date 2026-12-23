@@ -44,6 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kkabi.comicviewer.core.HalfOrder
 import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
+import com.kkabi.comicviewer.core.translation.TranslationModelStatus
+import com.kkabi.comicviewer.core.translation.TranslationSettings
+import com.kkabi.comicviewer.ui.translation.TranslationSettingsSection
 import com.kkabi.comicviewer.ui.components.ModeGlyph
 import com.kkabi.comicviewer.ui.components.PillChoiceGrid
 import com.kkabi.comicviewer.ui.components.SectionLabel
@@ -106,7 +109,14 @@ fun ViewSettingsSheet(
     onDismiss: () -> Unit,
     digSnapshot: DigQueueSnapshot? = null,
     onAddToDigQueue: (() -> Unit)? = null,
-    onOpenDigQueue: (() -> Unit)? = null
+    onOpenDigQueue: (() -> Unit)? = null,
+    // 일본어 번역 설정 구역(람다가 null이면 구역을 그리지 않는다 — 기존 호출 불변).
+    translationSettings: TranslationSettings? = null,
+    translationModel: TranslationModelStatus? = null,
+    translationModelBusy: Boolean = false,
+    onTranslationChange: ((TranslationSettings) -> Unit)? = null,
+    onTranslationDownloadModel: (() -> Unit)? = null,
+    onTranslationDeleteModel: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -320,6 +330,18 @@ fun ViewSettingsSheet(
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp)
             )
+
+            if (translationSettings != null && onTranslationChange != null) {
+                Spacer(Modifier.height(4.dp))
+                TranslationSettingsSection(
+                    settings = translationSettings,
+                    modelStatus = translationModel,
+                    modelBusy = translationModelBusy,
+                    onSettingsChange = onTranslationChange,
+                    onDownloadModel = { onTranslationDownloadModel?.invoke() },
+                    onDeleteModel = { onTranslationDeleteModel?.invoke() }
+                )
+            }
 
             Spacer(Modifier.height(2.dp))
             if (onAddToDigQueue != null) {

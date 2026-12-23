@@ -117,7 +117,13 @@ dependencies {
     // 이어보기 위치 저장
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
+    // 일본어 만화 OCR·한국어 온디바이스 번역(ML Kit) — OCR 모델은 앱에 포함(번들), 번역 모델은 필요할 때 내려받는다.
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

@@ -61,6 +61,7 @@ import com.kkabi.comicviewer.core.ComicChapter
 import com.kkabi.comicviewer.core.ImageSize
 import com.kkabi.comicviewer.ui.theme.Coral400
 import com.kkabi.comicviewer.ui.theme.HudOutline
+import com.kkabi.comicviewer.ui.translation.TranslationRenderSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -103,7 +104,9 @@ fun WebtoonReader(
     onZoomChange: (Boolean) -> Unit = {},
     onNextChapter: () -> Unit = {},
     onLastChapter: () -> Unit = {},
-    onUserInteract: () -> Unit = {}
+    onUserInteract: () -> Unit = {},
+    // 장 번호 → 번역 표시 스펙(지금 보고 있는 장만 값이 있고 나머지는 null). 기본 null이면 번역 없음.
+    translationFor: ((Int) -> TranslationRenderSpec?)? = null
 ) {
     // 확대 배율은 회차마다 1배에서 시작한다(다음 화로 넘어가면 이전 화의 확대가 남지 않게).
     var scale by remember(chapter.url) { mutableFloatStateOf(1f) }
@@ -298,7 +301,8 @@ fun WebtoonReader(
                     refreshNonce = refreshNonce,
                     sharpening = sharpening,
                     onSize = { size -> onReportSize(index, size) },
-                    onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(index) } }
+                    onDecodeFailure = onImageDecodeFailure?.let { callback -> { callback(index) } },
+                    translation = translationFor?.invoke(index)
                 )
             }
             if (footer) {

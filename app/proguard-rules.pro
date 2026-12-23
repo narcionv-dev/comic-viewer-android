@@ -55,3 +55,28 @@
 # 5) R8 크래시 스택을 mapping.txt로 추적하기 쉽도록 줄번호·소스 파일 이름 유지
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# 6) 일본어 만화 OCR·온디바이스 번역 (ML Kit Text Recognition Japanese · ML Kit Translate)
+#    - OCR: com.google.mlkit:text-recognition-japanese 16.0.1 (번들 모델, libmlkit_google_ocr_pipeline.so)
+#      → com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions + TextRecognition.getClient(...)
+#    - 번역: com.google.mlkit:translate 17.0.3 (libtranslate_jni.so) + RemoteModelManager(모델 설치 확인·삭제)
+#    - ML Kit 내부는 리플렉션·JNI·ServiceLoader(Registrar)·생성 proto 필드를 쓰므로 관련 클래스와
+#      멤버를 이름 그대로 유지한다. AAR가 제공하는 consumer 규칙 위에 안전하게 한 겹 더 둔다.
+-keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.mlkit.nl.translate.** { *; }
+-keep class com.google.mlkit.common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_bundled_common.** { *; }
+-keep class com.google.mlkit.vision.text.japanese.** { *; }
+-keepclasseswithmembernames,includedescriptorclasses class com.google.mlkit.** {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class com.google.android.gms.internal.mlkit_** {
+    native <methods>;
+}
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.internal.mlkit_**
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.datatransport.**
+-dontwarn org.checkerframework.**
