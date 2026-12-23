@@ -10,6 +10,7 @@ import com.kkabi.comicviewer.core.download.ImageValidation
 import com.kkabi.comicviewer.core.error.ErrorClassifier
 import com.kkabi.comicviewer.core.error.RetryPolicy
 import com.kkabi.comicviewer.core.error.ViewerError
+import com.kkabi.comicviewer.core.error.ViewerErrorCategory
 import com.kkabi.comicviewer.core.error.ViewerErrorScope
 import com.kkabi.comicviewer.core.parser.CountSource
 import com.kkabi.comicviewer.core.parser.DigImage
@@ -41,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -330,11 +332,13 @@ class DigDownloadQueue(
         // 이미 완료된 회차의 장이 손상됐다면 완료 폴더를 부분 작업 폴더로 되돌려 그 장만 다시 받게 한다.
         if (finalDir.isDirectory && !partialDir.exists()) {
             invalidateCompletedDirectory(finalDir)
-            if (!finalDir.renameTo(partialDir)) {
-                runCatching { finalDir.copyRecursively(partialDir, overwrite = true) }
+            // 복사까지 실패했으면 유일한 정상 저장본인 완료 폴더를 지우지 않는다.
+            val moved = finalDir.renameTo(partialDir) ||
+                runCatching { finalDir.copyRecursively(partialDir, overwrite = true) }.getOrDefault(false)
+            if (moved) {
                 runCatching { finalDir.deleteRecursively() }
+                runCatching { File(partialDir, META_NAME).delete() }
             }
-            runCatching { File(partialDir, META_NAME).delete() }
         }
         // progress.json이 없으면 남은 파일·매직바이트로 검증 지점을 먼저 재구성해 둔다(다른 정상 장 보호).
         if (!File(partialDir, PROGRESS_NAME).isFile) {
@@ -626,7 +630,10 @@ class DigDownloadQueue(
 
         // 3) .partial 폴더와 검증 지점 대조
         val partialDir = partialDirFor(record.resolvedUrl)
-        if (!partialDir.exists()) partialDir.mkdirs()
+        if (!partialDir.isDirectory && !partialDir.mkdirs() && !partialDir.isDirectory) {
+            finishFailure(record, storageError("작업 폴더를 만들지 못했어요."), null)
+            return
+        }
         val progressLock = Any()
         val verified: LinkedHashMap<Int, VerifiedEntry> = synchronized(lock) {
             reconcilePartial(record, imageList, partialDir)
@@ -829,8 +836,7 @@ class DigDownloadQueue(
         )
         when (first) {
             is DownloadResult.Success -> {
-                finalizeImage(record, index, image, fileName, image.url, first, tmp, partialDir, verified, verifiedLock, imageList, totalExpected)
-                return null
+                return finalizeImage(record, index, image, fileName, image.url, first, tmp, partialDir, verified, verifiedLock, imageList, totalExpected)
             }
             is DownloadResult.Cancelled -> throw CancellationException("이미지 저장이 취소됐어요.")
             else -> Unit
@@ -856,8 +862,7 @@ class DigDownloadQueue(
             )
             when (second) {
                 is DownloadResult.Success -> {
-                    finalizeImage(record, index, image, fileName, fallbackUrl, second, tmp, partialDir, verified, verifiedLock, imageList, totalExpected)
-                    return null
+                    return finalizeImage(record, index, image, fileName, fallbackUrl, second, tmp, partialDir, verified, verifiedLock, imageList, totalExpected)
                 }
                 is DownloadResult.Cancelled -> throw CancellationException("이미지 저장이 취소됐어요.")
                 else -> result = second
@@ -896,12 +901,21 @@ class DigDownloadQueue(
         verifiedLock: Any,
         imageList: List<DigImage>,
         totalExpected: Int
-    ) {
+    ): FailureInfo? {
         val dest = File(partialDir, fileName)
-        if (dest.exists()) dest.delete()
-        if (!tmp.renameTo(dest)) {
-            tmp.copyTo(dest, overwrite = true)
-            tmp.delete()
+        try {
+            if (dest.exists() && !dest.delete()) {
+                throw IOException("이미지 파일을 덮어쓸 수 없어요: $fileName")
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                // 정리하지 못한 .tmp는 다음 검증 지점 재구성에서도 지운다.
+                tmp.delete()
+            }
+        } catch (error: IOException) {
+            // 검증에 실패한 부분 파일을 남기지 않고, 이 장만 저장 실패로 보고한다.
+            runCatching { tmp.delete() }
+            return FailureInfo(index, storageError("이미지 파일을 확정하지 못했어요."), browser = null, retryable = false)
         }
         val entry = VerifiedEntry(
             index = index,
@@ -925,6 +939,7 @@ class DigDownloadQueue(
                 publishLocked()
             }
         }
+        return null
     }
 
     private fun shouldTryFallback(result: DownloadResult): Boolean = when (result) {
@@ -962,19 +977,38 @@ class DigDownloadQueue(
             episodeId = record.episodeId,
             sourceCollectedAtMillis = record.sourceCollectedAtMillis
         )
-        runCatching {
-            partialDir.mkdirs()
-            DigQueueJson.writeAtomic(File(partialDir, META_NAME), metaJson)
+        var stage = "작업 폴더를 만들지 못했어요."
+        var canCleanFinalDir = false
+        val completed = try {
+            if (!partialDir.isDirectory && !partialDir.mkdirs() && !partialDir.isDirectory) {
+                throw IOException(stage)
+            }
+            stage = "완료 정보를 쓰지 못했어요."
+            val metaFile = File(partialDir, META_NAME)
+            DigQueueJson.writeAtomic(metaFile, metaJson)
+            if (!metaFile.isFile) throw IOException(stage)
             File(partialDir, PROGRESS_NAME).delete()
             if (finalDir.exists()) {
                 invalidateCompletedDirectory(finalDir)
-                finalDir.deleteRecursively()
+                stage = "기존 완료 폴더를 정리하지 못했어요."
+                if (!finalDir.deleteRecursively() && finalDir.exists()) throw IOException(stage)
             }
+            canCleanFinalDir = true
+            stage = "완료 폴더로 옮기지 못했어요."
             if (!partialDir.renameTo(finalDir)) {
                 partialDir.copyRecursively(finalDir, overwrite = true)
-                partialDir.deleteRecursively()
+                // 복사가 끝났으면 원본 정리는 실패해도 완료 폴더는 유효하다.
+                runCatching { partialDir.deleteRecursively() }
             }
+            if (!File(finalDir, META_NAME).isFile) throw IOException(stage)
+            true
+        } catch (error: Exception) {
+            // 일부만 만들어진 완료 폴더를 남기지 않는다. .partial의 검증 파일은 재시도용으로 남긴다.
+            if (canCleanFinalDir) runCatching { if (finalDir.exists()) finalDir.deleteRecursively() }
+            finishFailure(record, storageError(stage), null)
+            false
         }
+        if (!completed) return
         registerCompletedDirectory(finalDir)
         synchronized(lock) {
             record.verifiedImages = ordered.size
@@ -992,6 +1026,19 @@ class DigDownloadQueue(
             emit(DigQueueEvent.ItemFinished(record.resolvedUrl, DigItemState.COMPLETED))
         }
     }
+
+    /**
+     * 기기의 저장소에 쓰거나 옮기지 못했을 때의 오류. 네트워크 오류와 구분되도록 [ViewerErrorCategory.UNKNOWN]과
+     * 전용 원인 코드를 쓰고, 자동 재시도로 디스크를 반복해서 두드리지 않도록 retryable은 false로 둔다.
+     */
+    private fun storageError(detail: String): ViewerError = ViewerError(
+        category = ViewerErrorCategory.UNKNOWN,
+        retryable = false,
+        suggestedWaitMs = null,
+        safeSummary = "기기에 저장하지 못했어요. $detail",
+        causeCode = CAUSE_STORAGE_WRITE_FAILED,
+        scope = ViewerErrorScope.CHAPTER_IMAGE
+    )
 
     private fun finishFailure(record: ItemRecord, error: ViewerError, browser: BrowserChallenge?) {
         synchronized(lock) {
@@ -1621,6 +1668,7 @@ class DigDownloadQueue(
         const val SAFETY_MARGIN_MIN_BYTES = 20L * 1024 * 1024
 
         const val GENERIC_PARSER_ID = "generic"
+        const val CAUSE_STORAGE_WRITE_FAILED = "STORAGE_WRITE_FAILED"
         private const val PARTIAL_SUFFIX = ".partial"
         private const val HASH_CHARS = 16
         private const val DEFAULT_UA =

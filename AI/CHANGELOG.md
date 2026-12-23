@@ -13,6 +13,14 @@
 ---
 
 
+## 2026-12-23 (디스크 실패를 완료로 표시하던 문제 수정 — `core/dig/DigDownloadQueue.kt`·`core/dig/DigQueueJson.kt`, `fix/dig-disk-failure-status`)
+- **날짜**: 2026-12-23
+- **작업 내용**: `completeItem`의 `runCatching`이 `meta.json` 쓰기·완료 폴더 이동 실패를 삼키고 `COMPLETED`로 표시하던 문제를 실패(`FAILED`·`STORAGE_WRITE_FAILED`)로 남기도록 수정. 이미지 `tmp→dest` 확정·작업 폴더 생성 실패도 실패로 보고, `DigQueueJson.writeAtomic`은 실패 시 임시 파일을 정리하고 예외를 전파
+- **변경 파일**: `app/src/main/java/com/kkabi/comicviewer/core/dig/DigDownloadQueue.kt`, `app/src/main/java/com/kkabi/comicviewer/core/dig/DigQueueJson.kt`, `app/src/test/java/com/kkabi/comicviewer/core/dig/DigDownloadQueueTest.kt`, `AI/CHANGELOG.md`
+- **변경 이유**: 디스크 쓰기/이동 실패가 완료로 보이던 문제 수정 요청(노션 `[Muse] 후속` 2026-12-23)
+- **테스트 결과**: `testDebugUnitTest` 1112건 통과(실패 0) · `lintDebug` 0 error · PR CI 확인 예정
+- **주의사항**: `queue_v1.json` 상태 스냅샷·`progress.json` 진행 지점 쓰기는 기존처럼 best-effort(완료 판정은 `meta.json`+검증 파일). 디스크 계열 오류는 자동 재시도 없이 `FAILED`로 남고 수동 재시도에서는 검증된 장을 다시 받지 않는다
+
 ## 2026-12-23 (arm64-v8a 전용 경량 빌드 — `app/build.gradle.kts`, `fix/abi-arm64-only`)
 - **날짜**: 2026-12-23
 - **작업 내용**: `defaultConfig`에 `ndk { abiFilters += "arm64-v8a" }` 추가 — 4 ABI(arm64-v8a·armeabi-v7a·x86·x86_64)에 들어가던 ML Kit `.so`를 arm64-v8a 하나만 담아 release APK를 약 30MB로 줄인다
