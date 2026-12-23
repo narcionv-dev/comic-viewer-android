@@ -36,6 +36,10 @@ android {
         // 같은 키로 서명하면 versionCode만 크면 기존 앱 위에 덮어 설치된다.
         versionCode = ciRunNumber
         versionName = "1.0.$ciRunNumber" + if (ciRunAttempt > 1) ".$ciRunAttempt" else ""
+        // 경량 빌드: 채팅 첨부 용량 제한 대응 — arm64-v8a 전용으로 줄인다(ML Kit .so 4 ABI → 1 ABI).
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {
@@ -87,7 +91,7 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         // P2-3: Android 15 16KB 페이지 기기 호환 — .so를 무압축(STORED)으로 담고 16KB 정렬한다.
-        // arm64-v8a를 포함한 기존 ABI(arm64-v8a·armeabi-v7a·x86·x86_64)는 그대로 유지한다.
+        // ABI는 arm64-v8a 전용(defaultConfig.ndk.abiFilters)으로만 담는다.
         jniLibs {
             useLegacyPackaging = false
         }
