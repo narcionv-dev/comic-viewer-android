@@ -13,6 +13,14 @@
 ---
 
 
+## 2026-12-23 (arm64-v8a 전용 경량 빌드 — `app/build.gradle.kts`, `fix/abi-arm64-only`)
+- **날짜**: 2026-12-23
+- **작업 내용**: `defaultConfig`에 `ndk { abiFilters += "arm64-v8a" }` 추가 — 4 ABI(arm64-v8a·armeabi-v7a·x86·x86_64)에 들어가던 ML Kit `.so`를 arm64-v8a 하나만 담아 release APK를 약 30MB로 줄인다
+- **변경 파일**: `app/build.gradle.kts`, `AI/CHANGELOG.md`
+- **변경 이유**: 104.7MB release APK(`61b1f21`)가 채팅 첨부 용량 제한에 걸려 `arm64-v8a` 전용 경량 빌드로 재빌드 요청
+- **테스트 결과**: `Build APK` CI로 확인 예정
+- **주의사항**: `applicationId`·권한·고정 서명·versionCode/versionName 계산 로직 무수정. arm64-v8a 기기 전용(32비트·x86·에뮬레이터 설치 불가)
+
 ## 2026-12-23 (일본어 만화 OCR → 한국어 온디바이스 번역 → Overlay/배경 복원(Inpainting) 합성 — `core/translation/`·`ui/translation/`, `feat/manga-ja-ko-translation`)
 - **날짜**: 2026-12-23
 - **작업 내용**:
