@@ -122,6 +122,21 @@ class KmanaSiteParser(
         var retryableError: ViewerError? = null
         var blockedError: ViewerError? = null
         var configError: ViewerError? = null
+        var config: ConfigJs? = null
+        var configTried = false
+
+        suspend fun ensureConfig(): ConfigJs? {
+            if (config != null) return config
+            if (!configTried) {
+                configTried = true
+                try {
+                    config = ctx.configCache.loadOrThrow(ctx)
+                } catch (failure: SiteParserFailure) {
+                    configError = failure.error
+                }
+            }
+            return config
+        }
 
         // 1단계: 정적 HTML — 회차 페이지에 심긴 스크립트 변수 + config.js 의 dealSrc 조립
         val pageOutcome = ctx.fetcher.get(resolved, accept = SiteHttp.ACCEPT_HTML)
@@ -138,60 +153,62 @@ class KmanaSiteParser(
                 val vars = FamilyHtml.scriptVars(html)
                 val urls = vars["urls"]
                 if (urls.isNotBlank()) {
-                    val config = try {
-                        ctx.configCache.loadOrThrow(ctx)
+                    val cfg = ensureConfig()
+                    if (cfg == null) {
+                        // 회차 페이지가 urls를 심어 뒀는데 config.js를 못 읽으면 범용 <img> 폴백으로 넘어가지 않는다.
+                        return ParseOutcome.Failure(
+                            configError ?: ErrorClassifier.parseOrEmpty(url = resolved, causeCode = "CONFIG_MISSING")
+                        )
+                    }
+                    val parentId = vars["parentId"].ifBlank { workId }
+                    val id = vars["id"].ifBlank { episodeId }
+                    val built = try {
+                        KmanaUrlBuilder.build(
+                            urlsRaw = urls,
+                            folder = if (vars.has("folder")) vars["folder"] else "",
+                            folder2 = if (vars.has("folder2")) vars["folder2"] else "",
+                            parentId = parentId,
+                            id = id,
+                            config = cfg
+                        )
                     } catch (failure: SiteParserFailure) {
                         configError = failure.error
-                        null
+                        emptyList()
                     }
-                    if (config != null) {
-                        val parentId = vars["parentId"].ifBlank { workId }
-                        val id = vars["id"].ifBlank { episodeId }
-                        val built = try {
-                            KmanaUrlBuilder.build(
-                                urlsRaw = urls,
-                                folder = if (vars.has("folder")) vars["folder"] else "",
-                                folder2 = if (vars.has("folder2")) vars["folder2"] else "",
-                                parentId = parentId,
-                                id = id,
-                                config = config
-                            )
-                        } catch (failure: SiteParserFailure) {
-                            configError = failure.error
-                            emptyList()
+                    if (built.isNotEmpty()) {
+                        val title = vars["toonTitle"].ifBlank { FamilyHtml.pageTitle(html).orEmpty() }
+                        val series = vars["parentTitle"].ifBlank {
+                            FamilyHtml.metaContent(html, "og:novel:book_name", "og:novel:series_name").orEmpty()
                         }
-                        if (built.isNotEmpty()) {
-                            val title = vars["toonTitle"].ifBlank { FamilyHtml.pageTitle(html).orEmpty() }
-                            val series = vars["parentTitle"].ifBlank {
-                                FamilyHtml.metaContent(html, "og:novel:book_name", "og:novel:series_name").orEmpty()
-                            }
-                            val (prevId, nextId) = routeSwitchIds(html)
-                            val (linkPrev, linkNext) = FamilyHtml.prevNext(html, resolved)
-                            val prevUrl = prevId?.let { "$origin/detail/$parentId/$it" } ?: linkPrev
-                            val nextUrl = nextId?.let { "$origin/detail/$parentId/$it" } ?: linkNext
-                            val hosts = (built.mapNotNull { it.cdnHost } + built.mapNotNull { it.fallbackCdnHost }).distinct()
-                            return ParseOutcome.Success(
-                                ExtractedEpisode(
-                                    pageUrl = resolved,
-                                    title = title.takeIf { it.isNotBlank() },
-                                    workId = parentId,
-                                    episodeId = id,
-                                    images = built,
-                                    expectedCount = built.size,
-                                    expectedCountSource = CountSource.PAGE_DISPLAYED,
-                                    prevUrl = prevUrl,
-                                    nextUrl = nextUrl,
-                                    cdnHosts = hosts,
-                                    seriesTitle = series.takeIf { it.isNotBlank() },
-                                    seriesKey = "$origin/detail/$parentId"
-                                ),
-                                ExtractionStage.STATIC_HTML
-                            )
-                        }
+                        val (prevId, nextId) = routeSwitchIds(html)
+                        val (linkPrev, linkNext) = FamilyHtml.prevNext(html, resolved)
+                        val prevUrl = prevId?.let { "$origin/detail/$parentId/$it" } ?: linkPrev
+                        val nextUrl = nextId?.let { "$origin/detail/$parentId/$it" } ?: linkNext
+                        val hosts = (built.mapNotNull { it.cdnHost } + built.mapNotNull { it.fallbackCdnHost }).distinct()
+                        return ParseOutcome.Success(
+                            ExtractedEpisode(
+                                pageUrl = resolved,
+                                title = title.takeIf { it.isNotBlank() },
+                                workId = parentId,
+                                episodeId = id,
+                                images = built,
+                                expectedCount = built.size,
+                                expectedCountSource = CountSource.PAGE_DISPLAYED,
+                                prevUrl = prevUrl,
+                                nextUrl = nextUrl,
+                                cdnHosts = hosts,
+                                seriesTitle = series.takeIf { it.isNotBlank() },
+                                seriesKey = "$origin/detail/$parentId"
+                            ),
+                            ExtractionStage.STATIC_HTML
+                        )
                     }
+                    return ParseOutcome.Failure(
+                        configError ?: ErrorClassifier.parseOrEmpty(url = resolved, causeCode = "NO_IMAGES")
+                    )
                 }
-                // 임베드 스크립트가 없으면 범용 <img> 규칙
-                val staticUrls = FamilyHtml.staticImages(html, resolved, registry)
+                // 임베드 스크립트가 없으면 범용 <img> 규칙 — 단, 설정된 CDN의 실제 만화 경로만 채택한다.
+                val staticUrls = FamilyHtml.staticImages(html, resolved, registry, ensureConfig())
                 if (staticUrls.isNotEmpty()) {
                     val images = staticUrls.take(CookManaUrlBuilder.MAX_IMAGES).mapIndexed { index, url ->
                         DigImage(index = index, url = url, cdnHost = SiteHttp.hostOf(url), referer = resolved)

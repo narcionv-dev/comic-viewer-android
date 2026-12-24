@@ -101,9 +101,9 @@ class ManatokiComicSiteSource : GenericComicSiteSource() {
     private fun pickManatokiUrl(element: Element, hash: String?): String? {
         if (hash != null) {
             val value = element.attr("data-$hash")
-            if (ComicUrls.isUsable(value)) return value.trim()
+            if (ComicUrls.isUsable(value) && !isPlaceholder(value)) return value.trim()
         }
-        return pickUrl(element)
+        return pickUrl(element, hash)
     }
 
     /** 이 계열이 쓰는 자리표시자(`/img/cang`, `blank.gif`)인지. */

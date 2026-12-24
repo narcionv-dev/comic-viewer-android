@@ -4,6 +4,52 @@
 
 ---
 
+## 후속 수정 (2026-12-24) — 쿡마나 광고 오분류 수정 (PR #42 보강)
+
+- 배경: PR #42 실서버 스모크에서 `cookmana.com/detail/1836471`이 `const urls` 임베드 없이 `/js/detail-images.js`로 클라이언트 로딩하고 UI 아이콘·광고 13장만 있는데, API·config 실패 시 이 13장을 `Success(STATIC_HTML)`로 반환하는 오분류 확인(`work/pr42-smoke-evidence/REPORT.md` 이슈 A).
+- 수정:
+  - `CookManaSiteParser`: API가 `data.urls`를 준 경우 `config.js` 실패 시 정적 HTML 폴백 금지(`configError` 반환). 임베드 스크립트 조립 실패도 `configError`로 실패.
+  - `FamilyHtml.staticImages` + `isComicContentUrl`: 범용 `<img>` static 폴백은 `config.js` CDN 호스트의 `/kr/`·`/image_pst-123/`·`/toon_pst-123/` 실제 만화 경로만 채택(설정 실패 시 0장). `KmanaSiteParser`에도 같은 규칙 적용.
+  - `ComicExtractor.SKIP_PATTERNS`: `icon-`(경로 조각 시작)·`290x125`·광고 호스트(`angle777899.com`·`live-008.com`) 추가.
+- 회귀 테스트: 2026-12-24 실서버 HTML 최소 픽스처(`COOK_PAGE_CLIENT_LOADED`)로 ① API·config 모두 실패 → `Failure`(광고·UI 13장 미반환) ② API 성공·config 실패 → `Failure` ③ API+config 정상 → `Success` 10장, kmana 실서버 30장 `STATIC_HTML` 성공.
+- 결과: `:app:testDebugUnitTest` **1,217건 통과(실패 0)**, `:app:lintDebug` **0 errors, 25 warnings**. `main` 병합·최종 APK는 이어서 진행.
+- 범위 제외: 마루마루 기본 도메인(`118→120`), `ResponseValidator` 401 죽은 코드.
+
+---
+
+## Task (2026-12-24) — 다운로드 엔진 리팩터링 (`feat/download-engine-refactor`)
+
+- 기준: `main` `2399c76`(PR #41 병합본, `v1.0.134`) → 브랜치 `feat/download-engine-refactor`
+- 범위: **`core/download/` · `core/source/` · `core/error/RetryPolicy` · `core/ChapterDownloadStore` · `download/`(DownloadCenter·DownloadSnapshot·AndroidImageDecodeVerifier) · 단위 테스트 · AI 문서.**
+  `applicationId`·고정 서명 지문·`AndroidManifest.xml`·권한·`arm64-v8a` 단독 빌드·기존 UI 화면·기존 파서(`core/parser/` 3사 파서·`GenericComicSiteSource`/`ManatokiComicSiteSource` 동작)·`UiStrings`·의존성 무수정.
+
+## Goal
+
+- 사용자가 첨부한 48항목 설계 프롬프트(다운로드 엔진 아키텍처·오류 분류·소스 계층·URL 탐색·응답 검증·재시도·동시성·파일 규칙·중복·임시 파일·기록·WebView 세션·백그라운드·진행률)에 맞춰 기존 다운로드 엔진을 **기존 UI·기존 파서를 깨뜨리지 않으면서** 확장·리팩터링한다.
+- 기존 `DigDownloadQueue`·`ChapterDownloadStore`·`ChapterBatchDownloader`·`DownloadService`·1,112건 테스트가 그대로 통과해야 한다.
+- 20가지 핵심 테스트 시나리오를 단위 테스트로 빠짐없이 작성하고 `lintDebug` 0 errors와 PR CI `Build APK`까지 확인한다.
+
+## 구현 결과
+
+- **표준 모델**: `DownloadErrorType` 13종(픽셋 prompt 표기:`NETWORK_ERROR`·`TIMEOUT`·`HTTP_403`·`HTTP_404`·`HTTP_429`·`HTTP_5XX`·`INVALID_IMAGE`·`HTML_RESPONSE`·`LOGIN_REQUIRED`·`NEEDS_BROWSER`·`PARSE_ERROR`·`STORAGE_ERROR`·`UNKNOWN`)· `DownloadError`(사용자 문장·탐지용 상세 마스킹)· `DownloadStatus` 8종(`QUEUED`·`DOWNLOADING`·`PAUSED`·`COMPLETED`·`FAILED`·`CANCELLED`·`NEEDS_BROWSER`·`SKIPPED`).
+- **소스 계층**: `ComicSiteSource`에 `normalizeUrl`·`getWorkId`·`requiresBrowser`·`allowedCookieDomains`·`getEpisodes`·`getPages(episode, session)` 기본 구현 추가, `EpisodeSelection`(ALL/CURRENT/SINGLE/MULTIPLE/RANGE), `SourceRegistry`(전용 → 기존 파서 어댑터 → Generic → 미지원 오류), `LegacySiteParserSource`(기존 3사 파서 재사용), `ComicUrls` URL 정규화·workId/episodeId.
+- **URL 탐색**: `ImageUrlDiscoverer`(지연 로딩 속성 우선순위·placeholder 제외·`display:none` 옵션·랜덤 `data-*` 키·`SrcsetParser` 3전략). `GenericComicSiteSource`가 위임하도록 리팩터링(기존 테스트 보존).
+- **응답 검증**: `ResponseValidator`(상태·Content-Type·Content-Length·설정 가능한 최소 본문 크기·매직바이트·HTML/Cloudflare/캡차/로그인 판정).
+- **재시도·제한**: `RetryPolicy.forDownloadEngine()`(4회·1/2/4/8초·지터, 기존 정책 불변) · `ConcurrencyLimiter`(전역 8·호스트 4) · `HostRateLimiter`(호스트 간격·429 적응형·회복).
+- **파일·중복·기록**: `FileNameResolver`(`{title}/{episode}/{page}`), `DuplicateResolver`(source+workId+episodeId+pageIndex+urlHash+파일 존재/크기/디코딩), `TempFileManager`(`.download`→원자적 이동·고아 정리), `DownloadRepository`(`records_v1.json`).
+- **엔진·스케줄러**: `DownloadEngine`이 새 제한기·검증기·임시 파일·쿠키 허용 도메인을 사용, `DownloadScheduler`(`DownloadJobSpec`→회차/페이지 Task·진행률·취소·일시정지/이어받기·실패 항목만 재시도·저장 공간 사전 검사), `OkHttpSourceSession`, `AndroidImageDecodeVerifier`. `DownloadCenter` 연결·`DownloadSnapshot.Kind.DOWNLOAD_ENGINE`·알림/취소에 포함.
+- **테스트 101건 신규**: 20개 시나리오 전부(URL 정규화·Source 선택·회차 선택·중복·파일명·placeholder·srcset·지연 속성·랜덤 data-*·HTML 거부·매직바이트·RetryPolicy·429·HostLimiter·GlobalLimiter·취소·임시 파일 복구·저장 공간 부족·NeedsBrowser·기존 파일 skip).
+
+## Acceptance Criteria
+
+- [x] `:app:testDebugUnitTest` **1,213건 통과**(기존 1,112 + 신규 101, 실패 0)
+- [x] `:app:lintDebug` **0 errors, 31 warnings**(신규 경고 0)
+- [x] `arm64-v8a` 단독 빌드·권한·고정 서명·기존 UI/파서 무손상
+- [x] PR #42 생성·CI `Build APK` **success**(run `51472952504`, 2026-12-24 00:31 UTC — 단위 테스트·release R8·고정 서명 지문 `203f025e…02fc9`·`zipalign -c -P 16`·arm64-v8a `.so` 16KB 정렬 검증 통과, APK 33,398,942B/`v1.0.135`)
+- [ ] 실사이트·실기기 회귀는 미검증(실서버 접근 없이 로컬 HTTP 서버로만 검증)
+
+---
+
 ## Task (2026-12-21) — P2-3 빌드·품질: R8·리소스 축소·16KB 페이지 정렬·최종 APK (`feat/p2-3-r8-16kb`)
 
 - 기준: `main` `b15fc46`(PR #35 P2-4 병합본) → 브랜치 `feat/p2-3-r8-16kb`

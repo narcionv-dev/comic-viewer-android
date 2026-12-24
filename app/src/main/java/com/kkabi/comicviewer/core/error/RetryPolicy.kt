@@ -77,6 +77,17 @@ class RetryPolicy(
         /** 이미지 다운로드 기본값(기존 `core/download/RetryPolicy`와 같은 값). */
         fun download(): RetryPolicy = RetryPolicy()
 
+        /**
+         * 다운로드 엔진 기본값 — 최대 4번 시도(처음 1번 + 재시도 3번), 1초 → 2초 → 4초 → 8초(+지터).
+         *
+         * 기존 [download]의 6번 시도는 P1 큐·기존 화면 호환이라 그대로 두고, 엔진의 새 기본값만
+         * 이 정책을 쓴다.
+         */
+        fun forDownloadEngine(): RetryPolicy = RetryPolicy(
+            maxAttempts = 4,
+            stepsMillis = listOf(1_000L, 2_000L, 4_000L, 8_000L)
+        )
+
         /** 페이지·소설 추출 기본값 — 최대 3번 시도, 300ms → 800ms. */
         fun viewer(): RetryPolicy = RetryPolicy(
             maxAttempts = 3,

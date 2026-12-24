@@ -246,10 +246,17 @@ class ComicExtractor(
         private const val ERROR_BODY_HINT_BYTES = 16L * 1024
         private const val MAX_IMAGES = 120
 
-        /** 광고·아이콘·로고처럼 만화 이미지가 아닌 것들을 거른다. */
+        /**
+         * 광고·아이콘·로고처럼 만화 이미지가 아닌 것들을 거른다.
+         *
+         * `icon-`은 경로 조각의 시작(`/icon-full-screen.png`, `_icon-x.png`)일 때만 거르고,
+         * `290x125`는 쿡마나 상세 페이지의 광고 배너 크기 파일 이름이다. 실제 만화 이미지 경로
+         *(`/kr/...`)는 이 패턴에 걸리지 않는다.
+         */
         val SKIP_PATTERNS = Regex(
             "(favicon|logo|avatar|profile|emoji|emoticon|sticker|badge|button|arrow|spinner|loading|" +
-                "banner|adserver|doubleclick|googlesyndication|1x1|pixel|blank\\.gif|spacer|\\.svg(\\?|$))",
+                "banner|adserver|doubleclick|googlesyndication|1x1|pixel|blank\\.gif|spacer|" +
+                "(?:^|[/_\\-])icon-|290x125|angle777899\\.com|live-008\\.com|\\.svg(\\?|$))",
             RegexOption.IGNORE_CASE
         )
 

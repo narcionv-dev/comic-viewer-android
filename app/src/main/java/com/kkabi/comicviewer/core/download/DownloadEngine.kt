@@ -12,9 +12,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,7 +24,6 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.SocketTimeoutException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
@@ -56,7 +52,15 @@ data class DownloadRequest(
     /** 파일로 저장할 곳. null이면 메모리로 받는다. */
     val target: File? = null,
     /** 로그에 남길 짧은 이름(화 제목 등). */
-    val label: String = ""
+    val label: String = "",
+    /** 이보다 작은 본문은 오류 응답으로 본다(사이트·엔진 설정으로 바꿀 수 있다). */
+    val minBodySize: Long = ImageValidation.MIN_BYTES,
+    /**
+     * 쿠키를 보내도 되는 도메인 목록(소스가 허용한 곳만).
+     *
+     * 비어 있으면 요청 호스트와 Referer 호스트에만 보낸다(모든 사이트에 무조건 쿠키를 보내지 않는다).
+     */
+    val cookieDomains: Set<String> = emptySet()
 )
 
 /**
@@ -89,11 +93,11 @@ class DownloadEngine(
     /** HTTP 클라이언트. 테스트는 짧은 타임아웃의 클라이언트를 넣는다. */
     val httpClient: OkHttpClient = defaultClient(),
     /** 브라우저 세션 공급자(없으면 익명 요청). */
-    private val cookieBridge: CookieBridge = CookieBridge.None,
+    val cookieBridge: CookieBridge = CookieBridge.None,
     /** 동시성·속도 설정 공급자. 요청마다 읽으므로 설정을 바꾸면 다음 요청부터 적용된다. */
     private val configProvider: DownloadConfigProvider = DownloadConfigProvider.Default,
-    /** 재시도 횟수·백오프. */
-    private val retryPolicy: RetryPolicy = RetryPolicy(),
+    /** 재시도 횟수·백오프(기본: 최대 4번 시도, 1초→2초→4초→8초 + 지터). */
+    private val retryPolicy: RetryPolicy = RetryPolicy.forDownloadEngine(),
     /** 추적 로그(기본은 남기지 않음). */
     private val logger: DownloadLog = DownloadLog.None,
     /** 대기 함수. 테스트는 즉시 돌려주는 값을 넣어 빠르게 검증한다. */
@@ -107,18 +111,14 @@ class DownloadEngine(
     /** 지금 적용 중인 설정(읽기용). */
     val config: DownloadConfig get() = configProvider.current().normalized()
 
-    /**
-     * 전역 동시성 세마포어. 설정값(1~8)별로 하나씩 만들어 둔다.
-     * 설정을 바꾸면 새 값의 세마포어를 쓰므로, 이미 받고 있는 요청은 그대로 끝난다.
-     */
-    private val globalSemaphores = ConcurrentHashMap<Int, Semaphore>()
+    /** 전역·호스트 동시성 제한기(기본: 전역 8 · 호스트 4). */
+    private val limiter = ConcurrencyLimiter(configProvider)
 
-    /** 호스트·상한별 세마포어(`"host#n"`). */
-    private val hostSemaphores = ConcurrentHashMap<String, Semaphore>()
+    /** 호스트별 최소 간격·429 적응형 백오프. */
+    private val rateLimiter = HostRateLimiter(clock = clock, sleeper = sleeper)
 
-    /** 호스트별 최소 간격(초당 요청 수 제한) 계산용. */
-    private val paceLocks = ConcurrentHashMap<String, Mutex>()
-    private val nextAllowedAt = ConcurrentHashMap<String, AtomicLong>()
+    /** 응답 검증기(상태·형식·Content-Length·매직바이트·HTML·차단 표식). */
+    private val validator = ResponseValidator()
 
     private val traceCounter = AtomicLong(0L)
 
@@ -183,7 +183,7 @@ class DownloadEngine(
             currentCoroutineContext().ensureActive()
             attempt++
             val config = configProvider.current().normalized()
-            pace(host, maxOf(request.minIntervalMillis, config.hostIntervalMillis()))
+            rateLimiter.pace(host, maxOf(request.minIntervalMillis, config.hostIntervalMillis()))
 
             val result = withLimits(host, request.hostConcurrency) {
                 attemptDownload(traceId, request, host, attempt)
@@ -191,6 +191,7 @@ class DownloadEngine(
 
             when (result) {
                 is DownloadResult.Success -> {
+                    rateLimiter.onSuccess(host)
                     logger.event(
                         DownloadLog.Event.SUCCESS,
                         traceId,
@@ -239,6 +240,7 @@ class DownloadEngine(
 
                 is DownloadResult.RetryableError -> {
                     lastRetryable = result
+                    if (result.reason == DownloadFailureReason.RATE_LIMITED) rateLimiter.onRateLimited(host)
                     if (attempt >= maxAttempts) break
                     val wait = (result.retryAfterMillis ?: retryPolicy.backoffMillis(attempt)).coerceAtLeast(0L)
                     logger.event(
@@ -277,41 +279,12 @@ class DownloadEngine(
      *
      * 전역 상한은 설정값([DownloadConfig.globalConcurrency]), 호스트 상한은 설정값과 소스가 요청한 값 중
      * 작은 쪽을 쓴다(사이트가 4장을 넘기지 말라고 하면 설정이 4여도 4로 자른다).
+     * 429를 받은 호스트는 [HostRateLimiter]의 적응형 벌점만큼 한시적으로 상한을 낮춘다.
      */
-    private suspend fun <T> withLimits(host: String, requestedHostLimit: Int, block: suspend () -> T): T {
-        val config = configProvider.current().normalized()
-        val globalLimit = config.globalConcurrency.coerceIn(1, MAX_HOST_LIMIT)
-        val hostLimit = minOf(requestedHostLimit.coerceAtLeast(1), config.hostConcurrency)
-            .coerceIn(1, MAX_HOST_LIMIT)
-        val global = globalSemaphores.computeIfAbsent(globalLimit) { Semaphore(it) }
-        global.acquire()
-        try {
-            val semaphore = hostSemaphores.computeIfAbsent("$host#$hostLimit") { Semaphore(hostLimit) }
-            semaphore.acquire()
-            try {
-                return block()
-            } finally {
-                semaphore.release()
-            }
-        } finally {
-            global.release()
+    private suspend fun <T> withLimits(host: String, requestedHostLimit: Int, block: suspend () -> T): T =
+        limiter.withPermits(host, requestedHostLimit, { base -> rateLimiter.effectiveHostLimit(host, base) }) {
+            block()
         }
-    }
-
-    /** 호스트별 최소 간격을 지킨다([DownloadRequest.minIntervalMillis] > 0일 때). */
-    private suspend fun pace(host: String, minIntervalMillis: Long) {
-        if (minIntervalMillis <= 0L) return
-        val lock = paceLocks.computeIfAbsent(host) { Mutex() }
-        val waitMillis = lock.withLock {
-            val now = clock()
-            val slot = nextAllowedAt.computeIfAbsent(host) { AtomicLong(0L) }
-            val allowed = slot.get()
-            val wait = (allowed - now).coerceAtLeast(0L)
-            slot.set(maxOf(allowed, now) + minIntervalMillis)
-            wait
-        }
-        if (waitMillis > 0L) sleeper(waitMillis)
-    }
 
     // ---------------------------------------------------------------- 한 번의 시도
 
@@ -357,6 +330,7 @@ class DownloadEngine(
                 } catch (io: IOException) {
                     // 취소로 끊긴 것이면 CancellationException으로 넘긴다(재시도하지 않는다).
                     currentCoroutineContext().ensureActive()
+                    request.target?.let { TempFileManager.cleanupTemp(it) }
                     val timeout = io is SocketTimeoutException || io is InterruptedIOException
                     DownloadResult.RetryableError(
                         traceId = traceId,
@@ -399,92 +373,60 @@ class DownloadEngine(
             )
         }
 
+        val declaredLength = body.contentLength().takeIf { it >= 0L }
         val head = peekHead(body)
-        val looksHtml = contentType?.startsWith("text/html", true) == true || ImageValidation.looksLikeHtml(head)
-        val marker = ImageValidation.findChallengeMarker(head, request.challengeMarkers)
-        val cloudflare = response.header("Server")?.contains("cloudflare", true) == true
 
-        // 1) 브라우저가 필요한 차단 페이지인가 — 자동으로 풀지 않고 그대로 알린다.
-        if (looksHtml && marker != null) {
-            return DownloadResult.NeedsBrowser(
+        // 1) 헤더·앞부분 검증(상태·차단 표식·Content-Type·Content-Length·HTML·매직바이트).
+        when (
+            val verdict = validator.validateHead(
+                statusCode = code,
+                contentType = contentType,
+                contentLength = declaredLength,
+                serverHeader = response.header("Server"),
+                head = head,
+                challengeMarkers = request.challengeMarkers,
+                minBodySize = request.minBodySize
+            )
+        ) {
+            is ResponseVerdict.NeedsBrowser -> return DownloadResult.NeedsBrowser(
                 traceId = traceId,
-                reason = reasonForMarker(marker),
+                reason = verdict.reason,
                 host = host,
                 originalUrl = request.url,
                 retryToken = "br-" + newTraceId().removePrefix("dl-"),
-                statusCode = code
+                statusCode = verdict.statusCode ?: code
             )
-        }
-        if (looksHtml && cloudflare && (code == 403 || code == 503)) {
-            return DownloadResult.NeedsBrowser(
+
+            is ResponseVerdict.Retryable -> return DownloadResult.RetryableError(
                 traceId = traceId,
-                reason = "cloudflare",
-                host = host,
-                originalUrl = request.url,
-                retryToken = "br-" + newTraceId().removePrefix("dl-"),
-                statusCode = code
-            )
-        }
-
-        // 2) 상태 코드 — 재시도할 것과 아닌 것을 나눈다.
-        if (code == 429) {
-            return DownloadResult.RetryableError(
-                traceId,
-                DownloadFailureReason.RATE_LIMITED,
-                "요청이 너무 잦아요(429).",
-                code,
-                retryAfterMillis(response),
-                attempt
-            )
-        }
-        if (code in RETRYABLE_STATUS) {
-            return DownloadResult.RetryableError(
-                traceId,
-                DownloadFailureReason.SERVER_ERROR,
-                "서버가 잠시 응답하지 못해요($code).",
-                code,
-                null,
-                attempt
-            )
-        }
-        if (!response.isSuccessful) {
-            return DownloadResult.PermanentError(
-                traceId,
-                reasonForStatus(code),
-                "HTTP $code",
-                code,
-                attempt
-            )
-        }
-
-        // 3) 200인데 HTML이면 오류 페이지다.
-        if (looksHtml) {
-            return DownloadResult.PermanentError(
-                traceId,
-                DownloadFailureReason.HTML_PAGE,
-                "서버가 이미지 대신 HTML을 보냈어요(${contentType ?: "형식 없음"}).",
-                code,
-                attempt
-            )
-        }
-
-        // 4) 형식 선확인(매직바이트·Content-Type) — 잘못된 본문을 디스크에 쓰지 않는다.
-        when (val verdict = ImageValidation.inspect(head, 0L, contentType, finished = false)) {
-            is ImageValidation.Verdict.Rejected -> return DownloadResult.PermanentError(
-                traceId,
-                verdict.reason,
-                verdict.detail,
-                code,
-                attempt
+                reason = verdict.reason,
+                detail = verdict.detail,
+                statusCode = code,
+                retryAfterMillis = if (verdict.reason == DownloadFailureReason.RATE_LIMITED) {
+                    retryAfterMillis(response)
+                } else {
+                    verdict.retryAfterMillis
+                },
+                attempts = attempt
             )
 
-            is ImageValidation.Verdict.Accepted -> Unit
+            is ResponseVerdict.Reject -> return DownloadResult.PermanentError(
+                traceId = traceId,
+                reason = verdict.reason,
+                detail = verdict.detail,
+                statusCode = code,
+                attempts = attempt
+            )
+
+            is ResponseVerdict.Accept -> Unit
         }
 
-        // 5) 본문 저장(파일이면 스트리밍).
+        // 2) 본문 저장(파일이면 `.download` 임시 파일로 스트리밍 — 메모리에 쌓지 않는다).
+        val target = request.target
         val stored = try {
-            storeBody(body, request.target)
+            storeBody(body, target)
         } catch (io: IOException) {
+            if (target != null) TempFileManager.cleanupTemp(target)
             return DownloadResult.RetryableError(
                 traceId,
                 DownloadFailureReason.IO,
@@ -494,6 +436,7 @@ class DownloadEngine(
                 attempt
             )
         } catch (tooLarge: BodyTooLarge) {
+            if (target != null) TempFileManager.cleanupTemp(target)
             return DownloadResult.PermanentError(
                 traceId,
                 DownloadFailureReason.TOO_LARGE,
@@ -503,28 +446,76 @@ class DownloadEngine(
             )
         }
 
-        // 6) 다 받은 뒤 최종 검증(크기·최종 매직바이트).
-        when (val verdict = ImageValidation.inspect(head, stored.size, contentType, finished = true)) {
-            is ImageValidation.Verdict.Rejected -> {
-                request.target?.let { runCatching { it.delete() } }
-                return DownloadResult.PermanentError(
-                    traceId,
-                    verdict.reason,
-                    verdict.detail,
-                    code,
-                    attempt
-                )
-            }
-
-            is ImageValidation.Verdict.Accepted -> {
+        // 3) 다 받은 뒤 최종 검증(크기·Content-Length 일치·최종 매직바이트).
+        when (
+            val verdict = validator.validateComplete(
+                head = head,
+                actualLength = stored.size,
+                contentType = contentType,
+                declaredLength = declaredLength,
+                minBodySize = request.minBodySize
+            )
+        ) {
+            is ResponseVerdict.Accept -> {
+                if (target != null) {
+                    // 검증을 통과한 것만 원자적으로 최종 파일 이름으로 옮긴다.
+                    val committed = runCatching { TempFileManager.commit(TempFileManager.tempFileFor(target), target) }
+                        .getOrDefault(false)
+                    if (!committed) {
+                        TempFileManager.cleanupTemp(target)
+                        return DownloadResult.RetryableError(
+                            traceId,
+                            DownloadFailureReason.IO,
+                            "검증한 파일을 최종 이름으로 옮기지 못했어요.",
+                            code,
+                            null,
+                            attempt
+                        )
+                    }
+                }
                 return DownloadResult.Success(
                     traceId = traceId,
                     size = stored.size,
                     mime = verdict.mime,
-                    file = request.target,
+                    file = target,
                     bytes = stored.bytes,
                     attempts = attempt,
                     contentType = contentType
+                )
+            }
+
+            is ResponseVerdict.Retryable -> {
+                if (target != null) TempFileManager.cleanupTemp(target)
+                return DownloadResult.RetryableError(
+                    traceId = traceId,
+                    reason = verdict.reason,
+                    detail = verdict.detail,
+                    statusCode = verdict.statusCode ?: code,
+                    retryAfterMillis = null,
+                    attempts = attempt
+                )
+            }
+
+            is ResponseVerdict.Reject -> {
+                if (target != null) TempFileManager.cleanupTemp(target)
+                return DownloadResult.PermanentError(
+                    traceId = traceId,
+                    reason = verdict.reason,
+                    detail = verdict.detail,
+                    statusCode = verdict.statusCode ?: code,
+                    attempts = attempt
+                )
+            }
+
+            is ResponseVerdict.NeedsBrowser -> {
+                if (target != null) TempFileManager.cleanupTemp(target)
+                return DownloadResult.NeedsBrowser(
+                    traceId = traceId,
+                    reason = verdict.reason,
+                    host = host,
+                    originalUrl = request.url,
+                    retryToken = "br-" + newTraceId().removePrefix("dl-"),
+                    statusCode = verdict.statusCode ?: code
                 )
             }
         }
@@ -539,14 +530,15 @@ class DownloadEngine(
         }
 
         target.parentFile?.mkdirs()
+        // 최종 파일 이름으로 바로 쓰지 않는다 — `.download` 임시 파일로 받고 검증 뒤 옮긴다.
+        val temp = TempFileManager.tempFileFor(target)
         try {
-            FileOutputStream(target).use { out -> writeBody(body, out) }
+            FileOutputStream(temp).use { out -> writeBody(body, out) }
         } catch (error: Throwable) {
-            runCatching { target.delete() }
+            runCatching { temp.delete() }
             throw error
         }
-        // 검증에 쓸 앞부분은 이미 peek로 읽어 두었다(head). 파일은 다시 읽지 않는다.
-        return Stored(target.length(), null)
+        return Stored(temp.length(), null)
     }
 
     private fun writeBody(body: ResponseBody, out: OutputStream) {
@@ -580,7 +572,7 @@ class DownloadEngine(
             val referer = request.referer?.takeIf { it.isNotBlank() }
             if (referer != null) builder.header("Referer", referer)
         }
-        if (!hasHeader("Cookie")) {
+        if (!hasHeader("Cookie") && isCookieHostAllowed(request, host)) {
             cookieBridge.cookieFor(host)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
         }
         if (!hasHeader("User-Agent")) {
@@ -596,6 +588,23 @@ class DownloadEngine(
     }
 
     /** 본문을 소비하지 않고 앞부분만 복사한다. */
+    /**
+     * 이 호스트에 쿠키를 보내도 되는지.
+     *
+     * 소스가 허용 도메인([DownloadRequest.cookieDomains])을 주면 그 도메인과 하위 도메인에만 보낸다.
+     * 주지 않으면 요청 호스트와 Referer 호스트에만 보낸다(모든 사이트에 무조건 쿠키를 보내지 않는다).
+     */
+    private fun isCookieHostAllowed(request: DownloadRequest, host: String): Boolean {
+        val target = host.trim().lowercase()
+        if (target.isEmpty()) return false
+        val allowed = if (request.cookieDomains.isEmpty()) {
+            listOfNotNull(target, ComicUrls.host(request.referer.orEmpty()))
+        } else {
+            request.cookieDomains.map { it.trim().lowercase().trimStart('.') }.filter { it.isNotEmpty() }
+        }
+        return allowed.any { domain -> target == domain || target.endsWith(".$domain") }
+    }
+
     private fun peekHead(body: ResponseBody): ByteArray = runCatching {
         val peeked = body.source().peek()
         peeked.use { source ->
@@ -612,20 +621,6 @@ class DownloadEngine(
             val instant = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.parse(raw, java.time.Instant::from)
             (instant.toEpochMilli() - clock()).coerceIn(0L, MAX_RETRY_AFTER_SECONDS * 1000L)
         }.getOrNull()
-    }
-
-    private fun reasonForStatus(code: Int): DownloadFailureReason = when (code) {
-        404, 410 -> DownloadFailureReason.NOT_FOUND
-        401, 403, 407 -> DownloadFailureReason.FORBIDDEN
-        429 -> DownloadFailureReason.RATE_LIMITED
-        in 500..599 -> DownloadFailureReason.SERVER_ERROR
-        else -> DownloadFailureReason.BAD_REQUEST
-    }
-
-    private fun reasonForMarker(marker: String): String = when {
-        marker.contains("captcha") -> "captcha"
-        marker.contains("ddos") -> "ddos_guard"
-        else -> "cloudflare"
     }
 
     private fun newTraceId(): String {
@@ -656,9 +651,6 @@ class DownloadEngine(
 
         /** `Retry-After`는 최대 5분까지만 존중한다(그보다 길면 사용자에게 안내하는 편이 낫다). */
         private const val MAX_RETRY_AFTER_SECONDS = 300L
-
-        /** 지수 백오프로 다시 시도할 가치가 있는 5xx. */
-        private val RETRYABLE_STATUS = setOf(500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 527, 529, 599)
 
         /**
          * 만화 사이트는 느릴 때가 있어 넉넉히 잡되, 한 번의 호출이 영영 끝나지 않게 `callTimeout`으로 상한을 둔다.

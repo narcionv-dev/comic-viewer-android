@@ -5,6 +5,7 @@ import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.NovelBatchDownloader
 import com.kkabi.comicviewer.core.dig.DigItemState
 import com.kkabi.comicviewer.core.dig.DigQueueSnapshot
+import com.kkabi.comicviewer.core.download.DownloadProgress
 
 /**
  * 지금 도는 저장 작업을 **알림 하나로** 요약한 값.
@@ -39,7 +40,10 @@ data class DownloadSnapshot(
         CHAPTER,
 
         /** P1 영속 다운로드 큐(회차 여러 개를 동시 2~3으로 받는다). */
-        DIG_QUEUE
+        DIG_QUEUE,
+
+        /** 다운로드 엔진 스케줄러(회차 선택·중복 건너뜀·재시도). */
+        DOWNLOAD_ENGINE
     }
 
     /** 알림을 띄워야 하는지(도는 작업이 있는지). */
@@ -67,12 +71,30 @@ object DownloadSnapshots {
         comicProgress: ChapterBatchDownloader.BatchProgress?,
         novelProgress: NovelBatchDownloader.BatchProgress?,
         chapterStates: Map<String, DownloadState>,
-        digSnapshot: DigQueueSnapshot? = null
+        digSnapshot: DigQueueSnapshot? = null,
+        schedulerProgress: DownloadProgress? = null
     ): DownloadSnapshot = when {
         comicProgress?.running == true -> comicBatch(comicProgress)
         novelProgress?.running == true -> novelBatch(novelProgress)
         digSnapshot != null && digActive(digSnapshot) -> digQueue(digSnapshot)
+        schedulerProgress != null && schedulerProgress.running -> downloadEngine(schedulerProgress)
         else -> chapters(chapterStates)
+    }
+
+    /** 다운로드 엔진 스케줄러의 진행을 알림 값으로. */
+    fun downloadEngine(progress: DownloadProgress): DownloadSnapshot {
+        val parts = ArrayList<String>(3)
+        parts.add("${progress.completedPages}/${progress.totalPages}장")
+        if (progress.failedCount > 0) parts.add("${progress.failedCount} 실패")
+        if (progress.skippedCount > 0) parts.add("${progress.skippedCount} 건너뜀")
+        val speed = progress.bytesPerSecond
+        if (speed > 0L) parts.add("%.1f MB/s".format(speed / 1_048_576.0))
+        return DownloadSnapshot(
+            kind = DownloadSnapshot.Kind.DOWNLOAD_ENGINE,
+            title = "다운로드 중",
+            detail = parts.joinToString(" · "),
+            percent = progress.percent.coerceIn(0, 100)
+        )
     }
 
     /** P1 큐에 지금 돌거나 대기 중인 항목이 있는지(일시정지 상태의 대기 항목만 있으면 false). */

@@ -116,4 +116,114 @@ object ComicUrls {
         val url = first.substringBefore(' ').trim()
         return url.ifEmpty { null }
     }
+
+    // ---------------------------------------------------------------- 주소 정규화(SDK 소스 공용)
+
+    /** 추적용으로 붙는 쿼리(콘텐츠 식별과 무관하므로 정규화에서 뺀다). */
+    private val TRACKING_QUERY_NAMES = setOf(
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+        "fbclid", "gclid", "yclid", "igshid", "mc_cid", "mc_eid", "_ga", "ref", "referer"
+    )
+
+    /** 콘텐츠 식별에 쓰이는 쿼리 이름(지우지 않는다). */
+    private val IDENTIFYING_QUERY_NAMES = setOf(
+        "id", "no", "num", "idx", "wr_id", "bo_table", "work_id", "workid", "toon_id",
+        "series_id", "episode_id", "episodeid", "chapter_id", "chapterid", "chapter", "ep",
+        "part", "volume", "vol", "post", "seq", "page"
+    )
+
+    /**
+     * 소스가 공유하는 URL 정규화.
+     *
+     * - 호스트 소문자·기본 포트 제거, 조각(`#…`) 제거
+     * - `m.` / `mobile.` 호스트를 데스크톱 호스트로 통일
+     * - 끝 슬래시 통일(루트 제외)
+     * - 추적 쿼리(`utm_*`·`fbclid` 등)만 빼고 콘텐츠 식별 쿼리는 남긴다(이름 순).
+     *
+     * 해석할 수 없으면 null. 원래 문구 그대로 비교해야 하는 주소는 [normalize]를 쓴다.
+     */
+    fun canonicalize(
+        url: String,
+        dropTracking: Boolean = true,
+        stripTrailingSlash: Boolean = true,
+        unifyMobileHost: Boolean = true
+    ): String? {
+        val parsed = normalize(url)?.toHttpUrlOrNull() ?: return null
+        var host = parsed.host.lowercase()
+        if (unifyMobileHost) {
+            val stripped = when {
+                host.startsWith("m.") -> host.removePrefix("m.")
+                host.startsWith("mobile.") -> host.removePrefix("mobile.")
+                else -> host
+            }
+            if (stripped.contains('.')) host = stripped
+        }
+        var path = parsed.encodedPath
+        if (stripTrailingSlash) path = path.trimEnd('/').ifEmpty { "/" }
+        val queryNames = parsed.queryParameterNames
+            .filterNot { dropTracking && it.lowercase() in TRACKING_QUERY_NAMES }
+            .sorted()
+        val builder = parsed.newBuilder()
+            .host(host)
+            .encodedPath(path)
+            .fragment(null)
+            .query(null)
+        for (name in queryNames) {
+            for (value in parsed.queryParameterValues(name)) builder.addQueryParameter(name, value)
+        }
+        return builder.build().toString()
+    }
+
+    /** 주소가 같은 리소스인지(정규화 비교). */
+    fun sameResource(a: String, b: String): Boolean {
+        val left = canonicalize(a) ?: a.trim()
+        val right = canonicalize(b) ?: b.trim()
+        return left == right
+    }
+
+    /**
+     * 주소에서 작품 ID를 뽑는다(쿼리 `work_id` 계열·`/work/{id}/…` 꼴).
+     * 찾지 못하면 null(호출부가 작품 주소 해시를 대신 쓴다).
+     */
+    fun workId(url: String): String? {
+        val parsed = normalize(url)?.toHttpUrlOrNull() ?: return null
+        for (name in WORK_ID_QUERIES) {
+            parsed.queryParameter(name)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+        val markerAt = segments.indexOfFirst { it.lowercase() in WORK_PATH_MARKERS }
+        if (markerAt >= 0 && markerAt + 1 < segments.size) {
+            val candidate = segments[markerAt + 1]
+            // 뒤에 다른 조각이 더 있을 때만 작품 ID로 본다(`/comic/1234` 하나만 있으면 회차 주소일 수 있다).
+            if (markerAt + 2 < segments.size && looksLikeId(candidate)) return candidate
+        }
+        return null
+    }
+
+    /**
+     * 주소에서 회차 ID를 뽑는다(쿼리 `episode_id`·`wr_id` 계열, 또는 마지막 경로 조각).
+     * 찾지 못하면 null.
+     */
+    fun episodeId(url: String): String? {
+        val parsed = normalize(url)?.toHttpUrlOrNull() ?: return null
+        for (name in EPISODE_ID_QUERIES) {
+            parsed.queryParameter(name)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+        val last = segments.lastOrNull() ?: return null
+        val withoutExt = last.substringBefore('.')
+        return if (looksLikeId(withoutExt)) withoutExt else null
+    }
+
+    private fun looksLikeId(value: String): Boolean =
+        value.isNotBlank() && value.length <= 64 && value.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+
+    private val WORK_ID_QUERIES = listOf("work_id", "workId", "workid", "toon_id", "series_id", "book_id", "parent_id")
+    private val EPISODE_ID_QUERIES = listOf(
+        "episode_id", "episodeId", "episodeid", "chapter_id", "chapterId", "chapterid",
+        "wr_id", "no", "num", "idx", "id", "ep"
+    )
+    private val WORK_PATH_MARKERS = setOf(
+        "work", "works", "toon", "webtoon", "series", "comic", "book", "manga", "title"
+    )
 }
