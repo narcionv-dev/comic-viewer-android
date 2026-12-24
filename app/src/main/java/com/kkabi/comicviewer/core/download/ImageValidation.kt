@@ -40,7 +40,8 @@ object ImageValidation {
         head: ByteArray,
         totalSize: Long,
         contentType: String?,
-        finished: Boolean = true
+        finished: Boolean = true,
+        minBytes: Long = MIN_BYTES
     ): Verdict {
         if (finished && totalSize <= 0L) {
             return Verdict.Rejected(DownloadFailureReason.EMPTY_BODY, "응답 본문이 비어 있어요.")
@@ -58,10 +59,10 @@ object ImageValidation {
         if (looksLikeSvg(head)) {
             return Verdict.Rejected(DownloadFailureReason.NOT_IMAGE, "SVG는 만화 이미지로 쓰지 않아요.")
         }
-        if (finished && totalSize < MIN_BYTES) {
+        if (finished && totalSize < minBytes.coerceAtLeast(0L)) {
             return Verdict.Rejected(
                 DownloadFailureReason.TOO_SMALL,
-                "이미지가 ${MIN_BYTES}B보다 작아요(${totalSize}B)."
+                "이미지가 ${minBytes}B보다 작아요(${totalSize}B)."
             )
         }
 

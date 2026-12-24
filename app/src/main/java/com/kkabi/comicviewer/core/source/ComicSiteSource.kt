@@ -1,5 +1,7 @@
 package com.kkabi.comicviewer.core.source
 
+import com.kkabi.comicviewer.core.download.DownloadErrors
+
 /**
  * 만화 사이트 한 곳을 알아보고, 회차 페이지에서 이미지 목록을 뽑는 규칙.
  *
@@ -64,6 +66,82 @@ interface ComicSiteSource {
 
     /** 이 사이트에서 1초에 몇 장까지 요청해도 되는지. 0이면 제한하지 않는다(엔진 기본값). */
     val maxPerSecond: Double get() = 0.0
+
+    // ---------------------------------------------------------------- 다운로드 엔진 v2 계약(기본 구현 제공)
+
+    /** `srcset` 후보 선택 전략(기본: 첫 후보). */
+    val srcsetStrategy: SrcsetStrategy get() = SrcsetStrategy.FIRST
+
+    /** `display:none`·`hidden` 안의 이미지를 뺄지(기본: 뺀다). */
+    val excludeHiddenImages: Boolean get() = true
+
+    /** 주소를 이 소스의 표준형으로 바꾼다([resolve]와 같은 규칙). */
+    fun normalizeUrl(url: String): String = resolve(url)
+
+    /** 주소에서 작품 ID를 뽑는다(모르면 null). */
+    fun getWorkId(url: String): String? = ComicUrls.workId(url)
+
+    /** 이 주소가 브라우저 흐름을 필요로 할 수 있는지. */
+    fun requiresBrowser(url: String): Boolean = browserRequirement().mayNeedBrowser
+
+    /**
+     * 이 주소의 요청에만 쿠키를 보내도 되는 도메인 목록.
+     *
+     * 기본은 주소의 호스트 하나다. 모든 사이트에 쿠키를 무조건 보내지 않기 위해
+     * 다운로드 엔진은 이 목록 + 요청 호스트에만 `Cookie` 헤더를 싣는다.
+     */
+    fun allowedCookieDomains(url: String): Set<String> = setOfNotNull(ComicUrls.host(url))
+
+    /**
+     * [url]이 작품·회차 목록 페이지일 때 회차 목록을 돌려준다.
+     * 기본은 [url] 하나만 [Episode]로 감싸 돌려준다(정적 소스는 회차 목록을 모른다).
+     */
+    suspend fun getEpisodes(url: String, session: SourceSession): List<Episode> {
+        val normalized = normalizeUrl(url)
+        val id = ComicUrls.episodeId(normalized) ?: ComicUrls.dedupeKey(normalized)
+        return listOf(Episode(id = id, title = "", url = normalized, number = null))
+    }
+
+    /**
+     * [episode] 페이지를 [session]으로 받아 이미지 목록을 뽑는다.
+     *
+     * 페이지를 받은 뒤 [extractPages]로 추출한다. 차단 페이지면 [SourceResult.NeedsBrowser],
+     * 이미지를 하나도 못 찾으면 [SourceResult.Failure]를 돌려준다(조용한 성공 금지).
+     */
+    suspend fun getPages(episode: Episode, session: SourceSession): SourceResult {
+        val url = normalizeUrl(episode.url)
+        val headers = buildRequest(url, url).headers
+            .filterKeys { !it.equals("Referer", ignoreCase = true) }
+        return when (val fetched = session.getPage(url, headers)) {
+            is SourcePageResult.NeedsBrowser -> SourceResult.NeedsBrowser(
+                reason = fetched.reason,
+                host = fetched.host,
+                url = fetched.url,
+                statusCode = fetched.statusCode
+            )
+
+            is SourcePageResult.Failure -> SourceResult.Failure(fetched.error)
+            is SourcePageResult.Ok -> {
+                val page = fetched.page
+                val extraction = extractPages(page.body, page.url)
+                if (extraction.images.isEmpty()) {
+                    SourceResult.Failure(
+                        DownloadErrors.parse("이미지를 찾지 못했어요(0장): ${ComicUrls.dedupeKey(page.url)}")
+                    )
+                } else {
+                    val title = extraction.title?.takeIf { it.isNotBlank() }
+                    SourceResult.Success(
+                        episode = episode.copy(
+                            url = page.url,
+                            title = title ?: episode.title
+                        ),
+                        pages = extraction.images,
+                        title = title
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 페이지 하나에서 뽑아낸 이미지 한 장. */
@@ -71,7 +149,9 @@ data class ComicPageImage(
     /** 절대 주소. */
     val url: String,
     /** 이 이미지를 뽑아낸 소스 이름. */
-    val sourceId: String
+    val sourceId: String,
+    /** 이미지 요청에 Referer로 보낼 회차 페이지 주소(소스가 정하면 그 값, 아니면 회차 주소). */
+    val referer: String? = null
 )
 
 /** [ComicSiteSource.extractPages]의 결과. */

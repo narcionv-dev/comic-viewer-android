@@ -10,9 +10,16 @@ import com.kkabi.comicviewer.core.DownloadState
 import com.kkabi.comicviewer.core.download.CookieBridge
 import com.kkabi.comicviewer.core.download.DownloadConfig
 import com.kkabi.comicviewer.core.download.DownloadEngine
+import com.kkabi.comicviewer.core.download.DownloadJobSpec
+import com.kkabi.comicviewer.core.download.DownloadProgress
+import com.kkabi.comicviewer.core.download.DownloadRepository
+import com.kkabi.comicviewer.core.download.DownloadScheduler
 import com.kkabi.comicviewer.core.download.DownloadSettingsStore
 import com.kkabi.comicviewer.core.download.MutableCookieBridge
 import com.kkabi.comicviewer.core.download.MutableDownloadConfig
+import com.kkabi.comicviewer.core.download.StorageSpaceProbe
+import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
+import com.kkabi.comicviewer.core.source.SourceRegistry
 import com.kkabi.comicviewer.core.dig.DigDownloadQueue
 import com.kkabi.comicviewer.core.dig.DigEnqueueRequest
 import com.kkabi.comicviewer.core.dig.DigItemState
@@ -89,6 +96,34 @@ class DownloadCenter private constructor(context: Context) {
     )
 
     /**
+     * 다운로드 엔진의 소스 선택기 — 전용 소스 → 기존 3사 파서 어댑터 → 범용 소스 → 미지원 오류.
+     * 기존 [siteParsers]와 [ComicSiteSourceRegistry]를 감싸기만 한다(파서 재작성 없음).
+     */
+    val sourceRegistry: SourceRegistry = SourceRegistry(
+        comicSources = ComicSiteSourceRegistry.default(),
+        siteParsers = siteParsers
+    )
+
+    /** 다운로드 페이지 영구 기록(`filesDir/download_records/records_v1.json`). */
+    val downloadRepository: DownloadRepository = DownloadRepository(
+        File(appContext.filesDir, DownloadRepository.DIR_NAME)
+    )
+
+    /**
+     * 다운로드 엔진 스케줄러 — 회차 선택·중복 건너뜀·{title}/{episode}/{page} 저장·진행률·취소·
+     * 실패 항목만 재시도. 진행률은 [DownloadProgress]로 구독하며, 백그라운드 알림에도 함께 실린다.
+     */
+    val downloadScheduler: DownloadScheduler = DownloadScheduler(
+        engine = engine,
+        sources = sourceRegistry,
+        repository = downloadRepository,
+        decodeVerifier = AndroidImageDecodeVerifier,
+        storageProbe = StorageSpaceProbe.android(),
+        scope = scope,
+        onJobStarted = { DownloadService.ensureRunning(appContext) }
+    )
+
+    /**
      * P1 영속 다운로드 큐(`filesDir/download_queue/queue_v1.json`).
      *
      * 홈·뷰어가 [snapshot]을 구독해 진행률·부분 완료·누락 장을 보여 주고, [events]로 도메인 변경·
@@ -140,9 +175,10 @@ class DownloadCenter private constructor(context: Context) {
         comicBatch.progress,
         novelBatch.progress,
         chapterStore.states,
-        digQueue.snapshot
-    ) { comic, novel, chapters, dig ->
-        DownloadSnapshots.of(comic, novel, chapters, dig)
+        digQueue.snapshot,
+        downloadScheduler.latestProgress
+    ) { comic, novel, chapters, dig, engineProgress ->
+        DownloadSnapshots.of(comic, novel, chapters, dig, engineProgress)
     }.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
@@ -150,7 +186,8 @@ class DownloadCenter private constructor(context: Context) {
             comicBatch.progress.value,
             novelBatch.progress.value,
             chapterStore.states.value,
-            digQueue.snapshot.value
+            digQueue.snapshot.value,
+            downloadScheduler.latestProgress.value
         )
     )
 
@@ -162,6 +199,7 @@ class DownloadCenter private constructor(context: Context) {
         comicBatch.progress.value?.running == true ||
             novelBatch.progress.value?.running == true ||
             chapterStore.states.value.values.any { it is DownloadState.Downloading } ||
+            downloadScheduler.latestProgress.value?.running == true ||
             digQueue.snapshot.value.running ||
             digQueue.snapshot.value.items.any {
                 it.state == DigItemState.QUEUED || it.state == DigItemState.EXTRACTING ||
@@ -220,6 +258,20 @@ class DownloadCenter private constructor(context: Context) {
      */
     fun updateDownloadSettings(config: DownloadConfig): DownloadConfig = downloadConfig.update(config)
 
+    // ---------------------------------------------------------------- 다운로드 엔진 스케줄러
+
+    /** 다운로드 작업(회차 선택 포함)을 시작하고 작업 ID를 돌려준다. */
+    fun startDownload(spec: DownloadJobSpec): String = downloadScheduler.start(spec)
+
+    /** 진행 중인 작업을 취소한다(임시 파일 정리·기록 CANCELLED). */
+    fun cancelDownloadJob(jobId: String): Boolean = downloadScheduler.cancel(jobId)
+
+    /** 실패한 페이지 Task만 다시 받는다. */
+    fun retryFailedDownload(jobId: String): Boolean = downloadScheduler.retryFailed(jobId)
+
+    /** 작업의 지금 진행 상황. */
+    fun downloadProgress(jobId: String): DownloadProgress? = downloadScheduler.progress(jobId)
+
     // ---------------------------------------------------------------- 알림의 취소 버튼
 
     /**
@@ -233,6 +285,7 @@ class DownloadCenter private constructor(context: Context) {
             .filterValues { it is DownloadState.Downloading }
             .keys
         for (url in downloading) chapterStore.cancelDownload(url)
+        downloadScheduler.cancelAll()
         digQueue.pause()
         val activeDig = digQueue.snapshot.value.items.filter {
             it.state == DigItemState.QUEUED || it.state == DigItemState.EXTRACTING ||

@@ -10,6 +10,7 @@ import com.kkabi.comicviewer.core.download.DownloadResult
 import com.kkabi.comicviewer.core.error.ErrorClassifier
 import com.kkabi.comicviewer.core.error.ViewerError
 import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
+import com.kkabi.comicviewer.core.source.ComicUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -501,7 +502,9 @@ class ChapterDownloadStore(
                         minIntervalMillis = sourceInterval,
                         challengeMarkers = requirement.challengeMarkers,
                         target = target,
-                        label = chapter.title
+                        label = chapter.title,
+                        // 쿠키는 소스가 허용한 도메인에만 보낸다(모든 사이트에 무조건 보내지 않는다).
+                        cookieDomains = source.allowedCookieDomains(chapter.url)
                     )
                 )
                 when (result) {

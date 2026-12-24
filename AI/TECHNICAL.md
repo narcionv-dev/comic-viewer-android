@@ -80,18 +80,30 @@ app/src/main/java/com/kkabi/comicviewer/
 
 ---
 
-## 4-1. 다운로드 정책 (2026-12-13 코어 P0)
+## 4-1. 다운로드 정책 (2026-12-13 코어 P0 · 2026-12-24 다운로드 엔진 리팩터링)
 
 | 항목 | 값·동작 |
 | --- | --- |
-| 동시성 | 전역 8 · 호스트 4(설정 가능). 재시도도 같은 세마포어를 통과한다. 소스가 더 작은 값을 요구하면 그 값(`Manatoki` 4) |
-| 속도 제한 | 호스트별 최소 간격(설정값, 기본 0=사이트 소스 값) |
-| 검증 | HTTP 상태 → `Content-Type` 힌트 → 매직바이트(JPEG/PNG/GIF/WEBP/BMP/AVIF/HEIC/TIFF/ICO) → 최소 128B → HTML 오류 페이지 차단 |
-| 저장 | 파일이면 `target`으로 스트리밍(메모리 적재 없음), 메모리면 64MiB 상한. 실패하면 부분 파일 삭제 |
+| 동시성 | `ConcurrencyLimiter`: 전역 8 · 호스트 4(설정 가능). 재시도도 같은 세마포어를 통과한다. 소스가 더 작은 값을 요구하면 그 값(`Manatoki` 4) |
+| 속도 제한 | `HostRateLimiter`: 호스트별 최소 간격(설정값, 기본 0=사이트 소스 값). 429를 받으면 그 호스트 동시성을 절반(4→2→1)·간격을 배로 늘리고, 30초 성공 후 단계적으로 회복 |
+| 재시도 | `DownloadEngine` 기본 `RetryPolicy.forDownloadEngine()`: 최대 4번 시도, 1초→2초→4초→8초(+지터 ±20%), 429 `Retry-After` 우선. 401·403·404·CAPTCHA는 즉시 중단. 기존 `RetryPolicy()` 6회·`download()` 6회·`viewer()` 3회는 불변 |
+| 검증 | `ResponseValidator`: HTTP 상태 → 차단/CAPTCHA/로그인 표식(`NeedsBrowser`) → `Content-Type` → `Content-Length` 상한/일치 → HTML 오류 페이지 차단 → 매직바이트(JPEG/PNG/GIF/WEBP/BMP/AVIF/HEIC/TIFF/ICO) → 설정 가능한 최소 본문 크기(기본 128B, `DownloadRequest.minBodySize`) |
+| 저장 | 파일이면 `.download` 임시 파일로 스트리밍(메모리 적재 없음) → 검증 통과 뒤 원자적으로 최종 이름으로 이동(`TempFileManager`), 실패·취소 시 임시 파일 삭제. 메모리면 64MiB 상한 |
 | 추적 | 요청마다 `dl-…` traceId, 쿠키·토큰 값은 `***`로 마스킹 |
-| 브라우저 세션 | `CookieBridge`(호스트별 쿠키·UA). 엔진은 WebView·Activity를 소유하지 않는다 |
+| 브라우저 세션 | `CookieBridge`(호스트별 쿠키·UA). **쿠키는 `DownloadRequest.cookieDomains`(소스의 `allowedCookieDomains`)와 요청/Referer 호스트에만 전송**한다. 엔진은 WebView·Activity를 소유하지 않는다 |
 | 설정 키 | `SharedPreferences("kkabi_download")`: `download_global_concurrency`(1~8, 기본 8) · `download_host_concurrency`(1~4, 기본 4) · `download_host_per_second`(0~20, 기본 0) |
 | 화면 노출 | `ChapterDownloadStore.issues`(실패 이유·`BrowserChallenge`), `DownloadCenter.cookieBridge`·`downloadConfig`·`updateDownloadSettings` |
+
+### 4-1-1. 다운로드 스케줄러 (2026-12-24, `core/download/DownloadScheduler.kt`)
+
+- **소스 선택**: `SourceRegistry`가 주소로 전용 소스(`ManatokiComicSiteSource`) → 기존 3사 파서 어댑터(`LegacySiteParserSource`) → `GenericComicSiteSource` → 미지원 오류 순으로 고른다. 기존 `ComicSiteSourceRegistry`(정적 HTML 추출)와 `SiteParserRegistry`(3사 통합 파서)는 그대로 유지한다.
+- **회차 선택**: `EpisodeSelection`(`ALL`·`CURRENT`·`SINGLE`·`MULTIPLE`·`RANGE`)이 고른 회차만 돌려준다.
+- **URL 탐색**: `ImageUrlDiscoverer`(우선순위 `data-pagespeed-lazy-src`→`data-src`→`data-srcset`/`srcset`→`data-aload`→`data-original`→`data-lazy-src`→`src`, placeholder 제외, 랜덤 `data-*` 키, `display:none` 옵션) · `SrcsetParser`(`FIRST`·`HIGHEST`·`CAPPED`).
+- **파일·중복**: `FileNameResolver`(`{title}/{episode}/{page}`, 3자리 페이지 번호) · `DuplicateResolver`(`DownloadIdentity`: sourceId·workId·episodeId·pageIndex·urlHash + 기록 `COMPLETED` + 파일 존재·최소 크기·디코딩 검증) · `DownloadRepository`(`filesDir/download_records/records_v1.json`, 원자적 쓰기·손상 시 `.bad` 백업).
+- **작업 흐름**: `DownloadJobSpec`→회차별 페이지 Task 병렬 다운로드(엔진 상한 공유), 한 장 실패가 다른 장을 죽이지 않음, `DownloadProgress`(회차/페이지/속도/ETA/성공·실패·건너뜀/오류/저장 공간), `pause`/`resume`/`cancel`/`retryFailed`(실패·NEEDS_BROWSER 페이지만).
+- **저장 공간**: 시작 전 `StorageGuard`(장당 예상 1.5MB, `bytesPerPageEstimate`)로 확인, 부족하면 이미지 요청 없이 `STORAGE_ERROR`로 끝낸다.
+- **앱 연결**: `DownloadCenter`의 `sourceRegistry`·`downloadRepository`·`downloadScheduler`·`startDownload`/`cancelDownloadJob`/`retryFailedDownload`. `DownloadSnapshot.Kind.DOWNLOAD_ENGINE`과 `DownloadService` 알림·`isBusy`·`cancelEverything`에 포함. 기존 `DigDownloadQueue`·`ChapterDownloadStore` 경로는 그대로 동작한다.
+- **실사이트 한계**: 단위 테스트는 로컬 HTTP 서버(`LocalHttpServer`)로만 검증한다. 쿡마나·kmana·마루마루·마나토끼 등 실서버 동작은 실기기에서 확인해야 한다.
 
 ## 4-2. 화면 선명화 (2026-12-14, `ui/`)
 
