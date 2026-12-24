@@ -32,7 +32,7 @@
 - [x] `:app:testDebugUnitTest` **1,213건 통과**(기존 1,112 + 신규 101, 실패 0)
 - [x] `:app:lintDebug` **0 errors, 31 warnings**(신규 경고 0)
 - [x] `arm64-v8a` 단독 빌드·권한·고정 서명·기존 UI/파서 무손상
-- [ ] PR 생성·CI `Build APK` success 확인(진행 후 결과를 이 문서와 보고에 추가)
+- [x] PR #42 생성·CI `Build APK` **success**(run `51472952504`, 2026-12-24 00:31 UTC — 단위 테스트·release R8·고정 서명 지문 `203f025e…02fc9`·`zipalign -c -P 16`·arm64-v8a `.so` 16KB 정렬 검증 통과, APK 33,398,942B/`v1.0.135`)
 - [ ] 실사이트·실기기 회귀는 미검증(실서버 접근 없이 로컬 HTTP 서버로만 검증)
 
 ---
