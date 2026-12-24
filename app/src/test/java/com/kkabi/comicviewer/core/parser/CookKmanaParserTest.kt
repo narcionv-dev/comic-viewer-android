@@ -6,9 +6,13 @@ import com.kkabi.comicviewer.core.error.ViewerErrorScope
 import com.kkabi.comicviewer.core.parser.ParserTestSupport.CONFIG_JS_COOK
 import com.kkabi.comicviewer.core.parser.ParserTestSupport.CONFIG_JS_KMANA
 import com.kkabi.comicviewer.core.parser.ParserTestSupport.COOK_API_JSON
+import com.kkabi.comicviewer.core.parser.ParserTestSupport.COOK_API_JSON_10
+import com.kkabi.comicviewer.core.parser.ParserTestSupport.COOK_PAGE_CLIENT_LOADED
 import com.kkabi.comicviewer.core.parser.ParserTestSupport.COOK_PAGE_FOLDER2
 import com.kkabi.comicviewer.core.parser.ParserTestSupport.KMANA_PAGE_FOLDER
 import com.kkabi.comicviewer.core.parser.ParserTestSupport.KMANA_PAGE_HTML
+import com.kkabi.comicviewer.core.parser.ParserTestSupport.KMANA_PAGE_HTML_30
+import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -109,10 +113,14 @@ class CookKmanaParserTest {
     }
 
     @Test
-    fun `쿡마나 스크립트에 urls가 없으면 범용 img 규칙으로 이어 간다`() = runBlocking {
+    fun `쿡마나 스크립트에 urls가 없으면 CDN의 실제 만화 경로 img만 정적 HTML 폴백으로 채택한다`() = runBlocking {
         server.pageHtmlByPath["/api/detail/777"] = """{"code":200,"data":null}"""
-        server.pageHtmlByPath["/detail/777"] =
-            """<html><head><title>이미지 페이지</title></head><body><img src="/img/1.jpg"><img src="/img/2.jpg"></body></html>"""
+        server.pageHtmlByPath["/detail/777"] = """<html><head><title>이미지 페이지</title></head><body>
+            <img src="https://www.pl3040.com/kr/07/37925/777/001.jpg">
+            <img src="/image/icon-full-screen.png">
+            <img src="//wwwimageup.angle777899.com/other/atoona/290x125(GIF)EUROSTAR.gif">
+            <img src="/img/1.jpg">
+            </body></html>"""
 
         val outcome = registry().extractImageUrls("${server.baseUrl}/detail/777")
 
@@ -120,10 +128,84 @@ class CookKmanaParserTest {
         assertNotNull(outcome.toString(), success)
         assertEquals(ExtractionStage.STATIC_HTML, success!!.stage)
         assertEquals(
-            listOf("${server.baseUrl}/img/1.jpg", "${server.baseUrl}/img/2.jpg"),
+            listOf("https://www.pl3040.com/kr/07/37925/777/001.jpg"),
             success.value.images.map { it.url }
         )
         assertEquals("이미지 페이지", success.value.title)
+    }
+
+    // ---------------------------------------------------------------- 쿡마나 클라이언트 로딩 상세 페이지(2026-12-24 실측)
+
+    @Test
+    fun `쿡마나 API와 config가 모두 실패하면 클라이언트 로딩 페이지의 광고 UI 13장을 성공으로 돌려주지 않는다`() = runBlocking {
+        server.pageStatusByPath["/api/detail/1836471"] = 404
+        server.pageStatusByPath["/js/config.js"] = 503
+        server.pageHtmlByPath["/detail/1836471"] = COOK_PAGE_CLIENT_LOADED
+
+        // 이 페이지의 원시 <img> 후보는 13장(UI 아이콘 3 + 광고 배너 10)이다 — 이전 코드는 이것을 Success로 돌려줬다.
+        val raw = ComicSiteSourceRegistry.default().extractPages(COOK_PAGE_CLIENT_LOADED, "${server.baseUrl}/detail/1836471")
+        assertEquals(13, raw.images.size)
+
+        val outcome = registry().extractImageUrls("${server.baseUrl}/detail/1836471")
+
+        val failure = outcome as? ParseOutcome.Failure
+        assertNotNull(outcome.toString(), failure)
+        assertEquals(ViewerErrorCategory.SERVER_ERROR, failure!!.error.category)
+        assertTrue(failure.error.retryable)
+        assertNull((outcome as? ParseOutcome.Success))
+    }
+
+    @Test
+    fun `쿡마나 API가 urls를 줬는데 config가 실패하면 정적 HTML 폴백 없이 configError로 실패한다`() = runBlocking {
+        server.pageHtmlByPath["/api/detail/1836471"] = COOK_API_JSON_10
+        server.pageStatusByPath["/js/config.js"] = 503
+        server.pageHtmlByPath["/detail/1836471"] = COOK_PAGE_CLIENT_LOADED
+
+        val outcome = registry().extractImageUrls("${server.baseUrl}/detail/1836471")
+
+        val failure = outcome as? ParseOutcome.Failure
+        assertNotNull(outcome.toString(), failure)
+        assertEquals(ViewerErrorCategory.SERVER_ERROR, failure!!.error.category)
+        assertEquals(503, failure.error.httpStatus)
+        assertTrue(failure.error.retryable)
+        // API가 urls를 준 경우에는 상세 HTML 정적 폴백을 시도하지 않는다.
+        assertTrue(server.requestsTo("/detail/1836471").isEmpty())
+        assertEquals(1, server.requestsTo("/api/detail/1836471").size)
+    }
+
+    @Test
+    fun `쿡마나 API와 config가 정상이면 클라이언트 로딩 상세 HTML에서도 API 10장으로 성공한다`() = runBlocking {
+        server.pageHtmlByPath["/api/detail/1836471"] = COOK_API_JSON_10
+        server.pageHtmlByPath["/detail/1836471"] = COOK_PAGE_CLIENT_LOADED
+
+        val outcome = registry().extractImageUrls("${server.baseUrl}/detail/1836471")
+
+        val success = outcome as? ParseOutcome.Success
+        assertNotNull(outcome.toString(), success)
+        assertEquals(ExtractionStage.API_JSON, success!!.stage)
+        val value = success.value
+        assertEquals(10, value.images.size)
+        assertEquals(10, value.expectedCount)
+        assertEquals(CountSource.API_COUNT, value.expectedCountSource)
+        assertEquals(
+            "https://www.pl3040.com/kr/07/37925/1836471/153044_e82f5b260feb.jpg",
+            value.images.first().url
+        )
+        assertEquals(
+            "https://www.pl4050.com/kr/07/37925/1836471/153044_e82f5b260feb.jpg",
+            value.images.first().fallbackUrl
+        )
+        assertEquals("https://www.pl3040.com/kr/07/37925/1836471/153047_d607c387bcc6.jpg", value.images.last().url)
+        assertTrue(value.images.all { it.url.matches(Regex("""https://www\.pl3040\.com/kr/07/37925/1836471/[^/]+\.jpg""")) })
+        assertTrue(value.images.none { it.url.contains("icon-") || it.url.contains("290x125") })
+        assertEquals("오크의 술잔에 축복을 13화", value.title)
+        assertEquals("37925", value.workId)
+        assertEquals("1836471", value.episodeId)
+        assertEquals("${server.baseUrl}/detail/1836567", value.nextUrl)
+        assertEquals(listOf("www.pl3040.com"), value.cdnHosts)
+        assertEquals(1, server.requestsTo("/api/detail/1836471").size)
+        assertEquals(1, server.requestsTo("/js/config.js").size)
+        assertTrue(server.requestsTo("/detail/1836471").isEmpty())
     }
 
     @Test
@@ -226,6 +308,30 @@ class CookKmanaParserTest {
         // kmana는 실측에 API 경로가 없으므로 API를 부르지 않는다(하드코딩 금지).
         assertTrue(server.requestsTo("/api/detail/1/252").isEmpty())
         assertTrue(server.requestsTo("/api/detail/252").isEmpty())
+        assertEquals(1, server.requestsTo("/detail/1/252").size)
+        assertEquals(1, server.requestsTo("/js/config.js").size)
+    }
+
+    @Test
+    fun `kmana 실서버 30장 페이지는 정적 HTML 단계에서 30장을 그대로 성공으로 읽는다`() = runBlocking {
+        server.pageHtmlByPath["/js/config.js"] = kmanaConfig
+        server.pageHtmlByPath["/detail/1/252"] = KMANA_PAGE_HTML_30
+
+        val outcome = registry().extractImageUrls("${server.baseUrl}/detail/1/252")
+
+        val success = outcome as? ParseOutcome.Success
+        assertNotNull(outcome.toString(), success)
+        assertEquals(ExtractionStage.STATIC_HTML, success!!.stage)
+        val value = success.value
+        assertEquals(30, value.images.size)
+        assertEquals(30, value.expectedCount)
+        assertEquals(CountSource.PAGE_DISPLAYED, value.expectedCountSource)
+        assertEquals("https://www.pl3040.com/kr/03/1/252/1475296885164.jpg", value.images.first().url)
+        assertEquals("https://www.pl4050.com/kr/03/1/252/1475296885164.jpg", value.images.first().fallbackUrl)
+        assertEquals("https://www.pl3040.com/kr/03/1/252/1475297186353.jpg", value.images.last().url)
+        assertEquals("열혈강호 488화", value.title)
+        assertEquals("1", value.workId)
+        assertEquals("252", value.episodeId)
         assertEquals(1, server.requestsTo("/detail/1/252").size)
         assertEquals(1, server.requestsTo("/js/config.js").size)
     }

@@ -145,40 +145,48 @@ class CookManaSiteParser(
                 val urls = (data?.get("urls") as? String).orEmpty().trim()
                 if (data != null && urls.isNotEmpty()) {
                     val cfg = ensureConfig()
-                    if (cfg != null) {
-                        val folder3 = fieldText(data, "folder3") ?: ""
-                        val folder2 = fieldText(data, "folder2") ?: ""
-                        val folder = fieldText(data, "folder") ?: ""
-                        val parentId = fieldText(data, "parentId") ?: ""
-                        val id = fieldText(data, "id") ?: episodeId
-                        val built = try {
-                            CookManaUrlBuilder.build(urls, folder3, folder2, folder, parentId, id, cfg)
-                        } catch (failure: SiteParserFailure) {
-                            configError = failure.error
-                            emptyList()
-                        }
-                        if (built.isNotEmpty()) {
-                            val prev = fieldText(data, "prev")?.let { "$origin/detail/$it" }
-                            val next = fieldText(data, "next")?.let { "$origin/detail/$it" }
-                            return ParseOutcome.Success(
-                                ExtractedEpisode(
-                                    pageUrl = resolved,
-                                    title = fieldText(data, "title"),
-                                    workId = parentId.takeIf { it.isNotBlank() },
-                                    episodeId = id,
-                                    images = built,
-                                    expectedCount = built.size,
-                                    expectedCountSource = CountSource.API_COUNT,
-                                    prevUrl = prev,
-                                    nextUrl = next,
-                                    cdnHosts = built.mapNotNull { it.cdnHost }.distinct(),
-                                    seriesTitle = fieldText(data, "parentTitle"),
-                                    seriesKey = parentId.takeIf { it.isNotBlank() }?.let { "$origin/episode/$it" }
-                                ),
-                                ExtractionStage.API_JSON
-                            )
-                        }
+                    if (cfg == null) {
+                        // API가 urls를 줬는데 config.js를 못 읽으면 정적 HTML 폴백으로 넘어가지 않는다.
+                        // (클라이언트 로딩 상세 페이지에는 광고·UI 아이콘만 있어 "성공"으로 오분류된다.)
+                        return ParseOutcome.Failure(
+                            configError ?: ErrorClassifier.parseOrEmpty(url = apiUrl, causeCode = "CONFIG_MISSING")
+                        )
                     }
+                    val folder3 = fieldText(data, "folder3") ?: ""
+                    val folder2 = fieldText(data, "folder2") ?: ""
+                    val folder = fieldText(data, "folder") ?: ""
+                    val parentId = fieldText(data, "parentId") ?: ""
+                    val id = fieldText(data, "id") ?: episodeId
+                    val built = try {
+                        CookManaUrlBuilder.build(urls, folder3, folder2, folder, parentId, id, cfg)
+                    } catch (failure: SiteParserFailure) {
+                        configError = failure.error
+                        emptyList()
+                    }
+                    if (built.isNotEmpty()) {
+                        val prev = fieldText(data, "prev")?.let { "$origin/detail/$it" }
+                        val next = fieldText(data, "next")?.let { "$origin/detail/$it" }
+                        return ParseOutcome.Success(
+                            ExtractedEpisode(
+                                pageUrl = resolved,
+                                title = fieldText(data, "title"),
+                                workId = parentId.takeIf { it.isNotBlank() },
+                                episodeId = id,
+                                images = built,
+                                expectedCount = built.size,
+                                expectedCountSource = CountSource.API_COUNT,
+                                prevUrl = prev,
+                                nextUrl = next,
+                                cdnHosts = built.mapNotNull { it.cdnHost }.distinct(),
+                                seriesTitle = fieldText(data, "parentTitle"),
+                                seriesKey = parentId.takeIf { it.isNotBlank() }?.let { "$origin/episode/$it" }
+                            ),
+                            ExtractionStage.API_JSON
+                        )
+                    }
+                    return ParseOutcome.Failure(
+                        configError ?: ErrorClassifier.parseOrEmpty(url = apiUrl, causeCode = "NO_IMAGES")
+                    )
                 }
             }
             is FetchOutcome.Failure -> {
@@ -241,10 +249,11 @@ class CookManaSiteParser(
                                 ExtractionStage.STATIC_HTML
                             )
                         }
+                        if (configError != null) return ParseOutcome.Failure(configError!!)
                     }
                 }
-                // 임베드 스크립트가 없으면 범용 <img> 규칙
-                val staticUrls = FamilyHtml.staticImages(html, resolved, registry)
+                // 임베드 스크립트가 없으면 범용 <img> 규칙 — 단, 설정된 CDN의 실제 만화 경로만 채택한다.
+                val staticUrls = FamilyHtml.staticImages(html, resolved, registry, ensureConfig())
                 if (staticUrls.isNotEmpty()) {
                     val images = staticUrls.take(CookManaUrlBuilder.MAX_IMAGES).mapIndexed { index, url ->
                         DigImage(index = index, url = url, cdnHost = SiteHttp.hostOf(url), referer = resolved)

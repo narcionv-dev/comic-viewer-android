@@ -4,6 +4,19 @@
 
 ---
 
+## 후속 수정 (2026-12-24) — 쿡마나 광고 오분류 수정 (PR #42 보강)
+
+- 배경: PR #42 실서버 스모크에서 `cookmana.com/detail/1836471`이 `const urls` 임베드 없이 `/js/detail-images.js`로 클라이언트 로딩하고 UI 아이콘·광고 13장만 있는데, API·config 실패 시 이 13장을 `Success(STATIC_HTML)`로 반환하는 오분류 확인(`work/pr42-smoke-evidence/REPORT.md` 이슈 A).
+- 수정:
+  - `CookManaSiteParser`: API가 `data.urls`를 준 경우 `config.js` 실패 시 정적 HTML 폴백 금지(`configError` 반환). 임베드 스크립트 조립 실패도 `configError`로 실패.
+  - `FamilyHtml.staticImages` + `isComicContentUrl`: 범용 `<img>` static 폴백은 `config.js` CDN 호스트의 `/kr/`·`/image_pst-123/`·`/toon_pst-123/` 실제 만화 경로만 채택(설정 실패 시 0장). `KmanaSiteParser`에도 같은 규칙 적용.
+  - `ComicExtractor.SKIP_PATTERNS`: `icon-`(경로 조각 시작)·`290x125`·광고 호스트(`angle777899.com`·`live-008.com`) 추가.
+- 회귀 테스트: 2026-12-24 실서버 HTML 최소 픽스처(`COOK_PAGE_CLIENT_LOADED`)로 ① API·config 모두 실패 → `Failure`(광고·UI 13장 미반환) ② API 성공·config 실패 → `Failure` ③ API+config 정상 → `Success` 10장, kmana 실서버 30장 `STATIC_HTML` 성공.
+- 결과: `:app:testDebugUnitTest` **1,217건 통과(실패 0)**, `:app:lintDebug` **0 errors, 25 warnings**. `main` 병합·최종 APK는 이어서 진행.
+- 범위 제외: 마루마루 기본 도메인(`118→120`), `ResponseValidator` 401 죽은 코드.
+
+---
+
 ## Task (2026-12-24) — 다운로드 엔진 리팩터링 (`feat/download-engine-refactor`)
 
 - 기준: `main` `2399c76`(PR #41 병합본, `v1.0.134`) → 브랜치 `feat/download-engine-refactor`

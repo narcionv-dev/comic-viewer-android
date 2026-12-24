@@ -13,6 +13,18 @@
 ---
 
 
+## 2026-12-24 (쿡마나 상세 페이지 광고·UI 이미지 오분류 수정 — `core/parser/*`, `ComicExtractor.kt`, `feat/download-engine-refactor`)
+- **날짜**: 2026-12-24
+- **작업 내용**:
+  - `CookManaSiteParser.extractImageUrls`: API가 `data.urls`를 준 경우 `config.js` 실패 시 정적 HTML 폴백으로 넘어가지 않고 `configError`로 실패. `urls` 임베드가 없는 회차 HTML에서 스크립트 조립이 실패하면 같은 `configError`로 실패
+  - `FamilyHtml.staticImages(html, pageUrl, registry, config)`: 범용 `<img>` 정적 폴백을 `config.js`의 `dnsSrc`·`dnsSrc2`·`dnsSrc3` 호스트 아래 실제 만화 경로(`/kr/`·`/image_pst-123/`·`/toon_pst-123/`)로 엄격 한정(신규 `isComicContentUrl`). 설정 실패(`config` null) 시 후보 0장. `KmanaSiteParser`에도 같은 규칙 적용(회차 HTML에 `urls`가 있는데 config 실패 시 `configError`로 실패)
+  - `ComicExtractor.SKIP_PATTERNS`: UI 아이콘(`/icon-…`·`_icon-…`), 광고 배너(`290x125`), 광고 이미지 호스트(`angle777899.com`·`live-008.com`) 추가
+  - 회귀 테스트 4건 신규(기존 범용 img 테스트 1건은 CDN 경로 한정 검증으로 교체): 2026-12-24 실서버 쿡마나 HTML 최소 픽스처(`COOK_PAGE_CLIENT_LOADED`, UI 아이콘·광고 13장)로 ① API·config 모두 실패 → `Failure` ② API 성공·config 실패 → `Failure`(상세 HTML 요청 없음) ③ API+config 정상 → `Success` API_JSON 10장, kmana 실서버 30장 `STATIC_HTML` 회귀
+- **변경 파일**: 수정 `app/src/main/java/com/kkabi/comicviewer/core/ComicExtractor.kt`, `core/parser/{CookManaSiteParser,KmanaSiteParser,FamilyParserSupport}.kt`, 테스트 `core/parser/{CookKmanaParserTest,ParserTestSupport}.kt`, `AI/CHANGELOG.md`, `AI/CURRENT_TASK.md`
+- **변경 이유**: PR #42 실서버 스모크(`work/pr42-smoke-evidence/REPORT.md` 이슈 A)에서 확인된 쿡마나 오분류 — API·config 실패 시 광고·UI 이미지 13장을 "성공"으로 반환
+- **테스트 결과**: 로컬 `:app:testDebugUnitTest` **1,217건 통과(실패 0·오류 0·스킵 0)** — 기존 1,213건 회귀 0(범용 img 테스트 1건은 새 규칙으로 교체) + 신규 4건. `:app:lintDebug` **0 errors, 25 warnings**(변경 파일 경고 0)
+- **주의사항**: 마루마루 기본 도메인(`118→120`)·`ResponseValidator` 401 죽은 코드는 이번 범위에서 제외. 실제 만화 이미지(`/kr/...`)는 `SKIP_PATTERNS`·CDN 경로 필터에 걸리지 않는다
+
 ## 2026-12-24 (다운로드 엔진 리팩터링 — 표준 모델·소스 확장·검증·제한기·파일 규칙·스케줄러, `feat/download-engine-refactor`)
 - **날짜**: 2026-12-24
 - **작업 내용**:

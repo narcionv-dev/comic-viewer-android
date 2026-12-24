@@ -4,6 +4,7 @@ import com.kkabi.comicviewer.core.ComicExtractor
 import com.kkabi.comicviewer.core.NovelJson
 import com.kkabi.comicviewer.core.error.ErrorClassifier
 import com.kkabi.comicviewer.core.source.ComicSiteSourceRegistry
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 
 /** 파서 공용 JSON 읽기(JVM 단위 테스트에서도 도는 순수 Kotlin 구현 [NovelJson]을 그대로 쓴다). */
@@ -134,11 +135,39 @@ internal object FamilyHtml {
         return prev to next
     }
 
-    /** 정적 HTML 단계 — 기존 `ComicSiteSourceRegistry`(범용 규칙)로 `<img>` 이미지 목록을 뽑는다. */
-    fun staticImages(html: String, pageUrl: String, registry: ComicSiteSourceRegistry): List<String> {
+    /**
+     * 정적 HTML 단계 — 기존 `ComicSiteSourceRegistry`(범용 규칙)로 `<img>` 이미지 목록을 뽑는다.
+     *
+     * 범용 결과를 그대로 채택하지 않고 **실제 만화 CDN 경로**만 남긴다([isComicContentUrl]).
+     * 상세 페이지 HTML에 섞인 UI 아이콘(`/image/icon-*.png`) · 광고 배너(`wwwimageup.*`, `290x125*.gif`)는
+     * 호스트도 경로도 CDN·만화 경로에 맞지 않아 버려진다. [config]가 null(설정 실패)이면 아무것도 채택하지 않는다.
+     */
+    fun staticImages(
+        html: String,
+        pageUrl: String,
+        registry: ComicSiteSourceRegistry,
+        config: ConfigJs?
+    ): List<String> {
         val extracted = runCatching { registry.extractPages(html, pageUrl) }.getOrNull() ?: return emptyList()
         return extracted.images.map { it.url }
             .filter { !ComicExtractor.SKIP_PATTERNS.containsMatchIn(it) }
+            .filter { isComicContentUrl(it, config) }
+            .distinct()
+    }
+
+    /**
+     * [config]의 `dnsSrc`·`dnsSrc2`·`dnsSrc3` 호스트 아래 실제 만화 경로인지 확인한다.
+     * 경로는 `/kr/` · `/image_pst-123/` · `/toon_pst-123/` 중 하나로 시작해야 한다.
+     */
+    fun isComicContentUrl(url: String, config: ConfigJs?): Boolean {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return false
+        if (parsed.scheme != "http" && parsed.scheme != "https") return false
+        val hosts = listOfNotNull(config?.dnsSrc, config?.dnsSrc2, config?.dnsSrc3)
+            .mapNotNull { SiteHttp.hostOf(it)?.lowercase() }
+            .toSet()
+        if (hosts.isEmpty() || parsed.host.lowercase() !in hosts) return false
+        val path = parsed.encodedPath
+        return path.startsWith("/kr/") || path.startsWith("/image_pst-123/") || path.startsWith("/toon_pst-123/")
     }
 
     /** 정적 HTML `<img>` 후보에서 절대 주소만 남기고 일반 이미지 확장자·건너뛸 표식을 거른다. */
